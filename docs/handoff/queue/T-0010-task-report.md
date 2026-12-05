@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: delivered
+status: accepted
 writeSet: [src/core/task-report.ts, tests/rules/task-report.pending]
 accept: [npm run check]
 dependsOn: []
@@ -50,3 +50,8 @@ created: 2026-12-05
 上报处理 15 条全部通过；无对用例期望值的异议。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 写集合合规：7413d98 只改 `src/core/task-report.ts` 并删 `.pending`；没有转型和系统时间。
+- 复跑 `npm run check`：200 / 200，todo 0。
