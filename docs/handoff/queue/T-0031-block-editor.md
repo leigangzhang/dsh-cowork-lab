@@ -1,0 +1,40 @@
+---
+id: T-0031
+title: 工作项块内编辑（CodeMirror）
+from: claude
+to: dsh
+kind: task
+phase: P4
+status: open
+writeSet: [package.json, package-lock.json, web/src/panel/block-editor.tsx, web/src/panel/block-edit.ts, web/src/panel/block-editor-styles.ts, web/src/lab/, web/src/main.tsx, tests/core/block-edit.test.ts, e2e/block-editor.spec.ts, e2e/__screenshots__/block-editor.spec.ts/]
+accept: [npm run check, npm run e2e]
+dependsOn: [T-0030]
+created: 2026-12-05
+---
+
+## 目标
+
+工作项的编辑态：在阅读态里点一个块（带 `data-source-line-start/end` 的块级元素），该块原位换成 CodeMirror 编辑它的 Markdown 源码行，保存后整篇替换、版本 + 1。这一单只做**独立组件 + 纯函数 + 演示页**，接进 `work-item-tab.tsx` 由 Claude 做（Claude 同时在那里写批注层，避免两边同改一个文件）。
+
+1. **纯函数 `web/src/panel/block-edit.ts`**（单测 `tests/core/block-edit.test.ts`）：
+   - `blockSource(text, lineStart, lineEnd): string`：取第 lineStart..lineEnd 行（1 起、闭区间）的原文，不含最后一行的换行。
+   - `replaceBlock(text, lineStart, lineEnd, source): string`：把这几行换成 source，其余字节不变（保留原文末尾换行与否）。
+   - `applyFormat(source, selection { from, to }, format)` → `{ source, selection }`：format ∈ `bold | italic | code | link | heading | bullet | ordered | quote`，只做 Markdown 能表达的格式；行内格式包裹选区（已包裹则去掉），行级格式作用于选区覆盖的整行（再点一次去掉）。空选区时行内格式插入一对标记，光标放中间；link 插入 `[选区](url)` 并选中 `url`。
+   - 越界（lineStart < 1、lineEnd < lineStart、超出总行数）抛 RangeError。用例自己写，覆盖每种格式的加 / 去、空选区、CRLF 不出现（原文只有 `\n`）。
+2. **组件 `web/src/panel/block-editor.tsx`**：`BlockEditor({ text, revision, lineStart, lineEnd, onSave(nextText, baseRevision), onCancel })`。
+   - CodeMirror 6，版本与 dsh-cowork 一致（精确版本，devDependencies）：`@codemirror/state 6.7.6`、`@codemirror/view 6.43.15`、`@codemirror/commands 6.11.1`、`@codemirror/language 6.13.1`、`@codemirror/lang-markdown 6.5.2`。只用这几个包，不引入 basic-setup 或主题包；外观用 `EditorView.theme` 接 `var(--cwk-*)`，字体与阅读态正文一致，自动增高（最少 3 行），不出外框阴影。
+   - 编辑器上方一条格式工具条（共享 `Button` ghost / icon + `Tooltip`，图标用共享图标里已有的，没有就用文字），调 `applyFormat`。
+   - 键盘：Mod-Enter 保存，Escape 取消，Mod-b / Mod-i 加粗 / 斜体。保存时内容没变就等同取消。
+   - 下方「保存」「取消」两个按钮（共享 Button），保存调 `onSave(replaceBlock(...), revision)`。
+3. **演示页**：`?view=block-editor` 渲染一个固定 Markdown 示例（宿主 `MarkdownText` 阅读态），点块进入编辑、保存后更新本地文本与版本号、显示 `r<revision>`；放在 `web/src/lab/`，`main.tsx` 只加路由分支。
+4. **e2e `e2e/block-editor.spec.ts`**：点段落进入编辑 → 选中一段字点加粗 → Mod-Enter 保存 → 阅读态出现 `<strong>` 且版本 + 1；Escape 取消不改；只能同时编辑一个块。截图基线：编辑中的状态 亮 / 暗 × 宽 / 窄（darwin）。
+
+## 约束
+
+- 只拼共享控件，颜色只用 `var(--cwk-*)`，字重 ≤ 500，圆角只用 token；样式放 `block-editor-styles.ts` 导出常量（Claude 接入时并进 `styles.ts`），演示页自己挂上它。
+- 不改 `src/`、`web/src/shared/`、`web/src/host/`、`work-item-tab.tsx`、`kit-styles.ts`、`styles.ts`。
+- 共用检出：只 `git add` 本单 writeSet 里的路径和工单文件，不要 `git add -A`。
+
+## 交付
+
+## 评审
