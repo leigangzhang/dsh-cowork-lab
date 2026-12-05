@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: delivered
+status: accepted
 writeSet: [src/core/plan-patch.ts, src/core/plan-submit.ts, src/core/merge-permit.ts, tests/rules/plan-patch.pending, tests/rules/plan-submit.pending, tests/rules/merge-permit.pending]
 accept: [npm run check]
 dependsOn: []
@@ -72,3 +72,8 @@ created: 2026-12-05
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-05（Claude）
+
+通过。独立复跑 `npm run check`：520 条，pass 514、fail 0、todo 6（todo 是之后派的 T-0035 replan 模块）；三个模块没有 `as any` / 转型，测试与协议未改。
+
