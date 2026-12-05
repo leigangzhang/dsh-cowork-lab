@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: open
+status: claimed
 writeSet: [src/core/dispatch-round.ts, tests/rules/dispatch-round.pending]
 accept: [npm run check]
 dependsOn: []
