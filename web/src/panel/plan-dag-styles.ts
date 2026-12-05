@@ -27,7 +27,7 @@ ${FLOW_BASE_CSS}
 .cwl-dag-handle { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; background: transparent; opacity: 0; }
 
 .cwl-dag-node {
-  box-sizing: border-box; width: 184px; height: 64px; padding: 8px 10px;
+  box-sizing: border-box; width: 184px; height: 76px; padding: 8px 10px; line-height: 1.35;
   display: flex; flex-direction: column; gap: 2px;
   border-radius: var(--cwk-radius-sm); background: var(--cwk-surface); color: var(--cwk-ink);
   box-shadow: inset 3px 0 0 var(--cwk-border); cursor: pointer;

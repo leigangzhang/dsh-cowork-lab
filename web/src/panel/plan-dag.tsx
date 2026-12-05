@@ -5,9 +5,10 @@
  * - 节点：任务号 + 状态 Chip，一行标题，一行观测（活跃耗时 · token）。边：任务依赖实线，Feature 依赖虚线。
  * - 选中节点：底部详情条显示单个任务的运行观测（会话、开工、完成、耗时、token 已用 / 预计、派发次数、前驱）；
  *   与选中节点相连的边高亮。点空白处或「关闭」取消选中。没有选中时详情条显示整个计划的一句提示。
- * - 不可拖动、不可连线；视口按画布大小 fitView（maxZoom 1），截图稳定。
+ * - 不可拖动、不可连线；视口由我们按画布宽度自己算（缩放 ≤ 1、整图居中），不用 React Flow 的 fitView
+ *   （它在首帧量尺寸前后不稳定，截图会漂）；用户平移缩放后保留，画布尺寸变了再重算。
  */
-import { useMemo, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import {
   Handle,
   Position,
@@ -15,6 +16,7 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type Viewport,
 } from '@xyflow/react'
 import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
 import { dagLayout, effectiveRunParams, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
@@ -34,7 +36,7 @@ export interface PlanDagProps {
 }
 
 const NODE_W = 184
-const NODE_H = 64
+const NODE_H = 76
 const GAP_X = 56
 const GAP_Y = 16
 const PAD = 24
@@ -75,6 +77,8 @@ const NODE_TYPES = { task: TaskNodeView }
 
 export function PlanDag({ data }: PlanDagProps): ReactElement {
   const [selected, setSelected] = useState<string | null>(null)
+  const canvasRef = useRef<HTMLDivElement | null>(null)
+  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
   const layout = useMemo(() => dagLayout({ features: data.features, tasks: data.tasks }), [data.features, data.tasks])
   const preds = useMemo(() => taskPredecessors({ features: data.features, tasks: data.tasks }), [data.features, data.tasks])
   const observations = useMemo(
@@ -124,7 +128,25 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
   })
 
   const rows = layout.nodes.reduce((max, node) => Math.max(max, node.order + 1), 0)
-  const height = Math.min(420, Math.max(180, PAD * 2 + rows * (NODE_H + GAP_Y) - GAP_Y))
+  const graphW = PAD * 2 + layout.layers * (NODE_W + GAP_X) - GAP_X
+  const graphH = PAD * 2 + rows * (NODE_H + GAP_Y) - GAP_Y
+  const height = Math.min(420, Math.max(160, graphH))
+
+  // 整图放进画布：缩放 ≤ 1，居中。画布尺寸或图变化时重算。
+  useEffect(() => {
+    const element = canvasRef.current
+    if (element === null) return
+    const fit = (): void => {
+      const width = element.clientWidth
+      if (width === 0) return
+      const zoom = Math.min(1, width / graphW, height / graphH)
+      setViewport({ x: (width - graphW * zoom) / 2, y: (height - graphH * zoom) / 2, zoom })
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [graphW, graphH, height])
 
   if (layout.nodes.length === 0) {
     return (
@@ -136,7 +158,7 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
 
   return (
     <div className="cwl-dag" data-testid="plan-dag">
-      <div className="cwl-dag-canvas" style={{ height }} data-testid="dag-canvas">
+      <div className="cwl-dag-canvas" style={{ height }} data-testid="dag-canvas" ref={canvasRef}>
         <ReactFlow<TaskNode, Edge>
           nodes={nodes}
           edges={edges}
@@ -145,8 +167,8 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
           nodesConnectable={false}
           elementsSelectable
           edgesFocusable={false}
-          fitView
-          fitViewOptions={{ padding: 0.08, maxZoom: 1 }}
+          viewport={viewport}
+          onViewportChange={setViewport}
           minZoom={0.4}
           maxZoom={1.5}
           zoomOnScroll={false}
