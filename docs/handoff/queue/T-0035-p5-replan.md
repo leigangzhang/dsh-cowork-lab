@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: open
+status: claimed
 writeSet: [src/core/replan.ts, tests/rules/replan.pending, web/src/panel/live.ts, tests/core/live-patch.test.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0033, T-0034]
