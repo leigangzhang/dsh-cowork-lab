@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P3
-status: open
+status: delivered
 writeSet: [src/core/plan-observe.ts, src/core/watchdog.ts, src/core/reconcile.ts, tests/rules/active-time.pending]
 accept: [npm run check]
 dependsOn: []
@@ -28,5 +28,31 @@ P2 已知问题：睡眠时间计入 overrun 的墙钟。P3 新事件 `host.susp
 - 不改签名和期望值；`live.ts` 不用改（resumedFrom 可缺省）。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 实现：
+  - `src/core/plan-observe.ts`：`suspensionsFrom` 按 seq 升序取 `host.suspended`、丢弃 `to ≤ from`；`activeMinutes` 把各段睡眠裁到区间内后合并重叠再扣，重叠段只扣一次，`to ≤ from` 返回 0，不取整。
+  - `src/core/watchdog.ts`：overrun 的耗时改为 `activeMinutes(startedAt, now, input.suspensions)`，其余时限仍按墙钟。
+  - `src/core/reconcile.ts`：`reconcile({ dryRun, resumedFrom })` 在 `resumedFrom` 非 null 且早于 now 时先 append + 推送 `host.suspended`（actor `watchdog`，at = now；dry-run 也写），再读事件；`evaluateLeases` 的 `suspensions` 改为 `suspensionsFrom(events)`。
+  - 删除 `tests/rules/active-time.pending`。
+- 覆盖：17 条 active-time 用例全绿（活跃分钟 10 条、suspensionsFrom 1 条、看门狗 3 条、对账 3 条），未改任何期望值。
+- 验收（accept：`npm run check`）：
+
+```text
+1..399
+# tests 399
+# suites 0
+# pass 384
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 15
+```
+
+  15 个 todo 是尚未实现的 plan-observe 用例（T-0025）。
+- `npm run e2e`：`64 passed (3.5s)`（后端改动，界面基线无变化）。
+- diff 摘要：改 `src/core/plan-observe.ts`、`src/core/watchdog.ts`、`src/core/reconcile.ts`，删 `tests/rules/active-time.pending`；+54/−12。实现提交 `1c88f08`。
+- 协议缺口 / 用例异议：无。
 
 ## 评审
