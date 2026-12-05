@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: delivered
+status: accepted
 writeSet: [e2e/__screenshots__/]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -65,3 +65,8 @@ npm run e2e
 ```
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 492b6f1 只新增 4 张 `-darwin` 基线，linux 基线与脚本未动。
+- 云端复跑 `npm run e2e`（linux 基线）：8 / 8 通过。

@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: delivered
+status: accepted
 writeSet: [src/core/router.ts, tests/rules/router.pending]
 accept: [npm run check]
 dependsOn: []
@@ -46,3 +46,8 @@ created: 2026-12-05
 路由器 30 条全部通过；对用例期望值无异议。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 写集合合规：b63873e 只改 `src/core/router.ts` 并删 `tests/rules/router.pending`。
+- 复跑 `npm run check`：94 / 94 通过，todo 0。
