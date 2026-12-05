@@ -67,6 +67,8 @@ import type {
 } from '../protocol/index.ts'
 import { NotImplementedError } from './errors.ts'
 
+const MINUTE_MS = 60_000
+
 // ---------------------------------------------------------------------------
 // 一、活跃时间
 // ---------------------------------------------------------------------------
@@ -78,15 +80,43 @@ export interface Suspension {
 }
 
 export function suspensionsFrom(events: readonly DomainEvent[]): Suspension[] {
-  void events
-  throw new NotImplementedError('suspensionsFrom')
+  const suspensions: Suspension[] = []
+  for (const event of [...events].sort((left, right) => left.seq - right.seq)) {
+    if (event.type !== 'host.suspended') continue
+    if (Date.parse(event.payload.to) <= Date.parse(event.payload.from)) continue
+    suspensions.push({ from: event.payload.from, to: event.payload.to })
+  }
+  return suspensions
 }
 
 export function activeMinutes(from: IsoTime, to: IsoTime, suspensions: readonly Suspension[]): number {
-  void from
-  void to
-  void suspensions
-  throw new NotImplementedError('activeMinutes')
+  const start = Date.parse(from)
+  const end = Date.parse(to)
+  if (end <= start) return 0
+
+  // 先把每段睡眠裁到区间内，再合并重叠区间，保证同一段时间只扣一次。
+  const overlaps = suspensions
+    .map((suspension) => ({
+      start: Math.max(start, Date.parse(suspension.from)),
+      end: Math.min(end, Date.parse(suspension.to)),
+    }))
+    .filter((overlap) => overlap.end > overlap.start)
+    .sort((left, right) => left.start - right.start)
+
+  let suspended = 0
+  let mergedStart = Number.NEGATIVE_INFINITY
+  let mergedEnd = Number.NEGATIVE_INFINITY
+  for (const overlap of overlaps) {
+    if (overlap.start > mergedEnd) {
+      if (mergedEnd > mergedStart) suspended += mergedEnd - mergedStart
+      mergedStart = overlap.start
+      mergedEnd = overlap.end
+    } else if (overlap.end > mergedEnd) {
+      mergedEnd = overlap.end
+    }
+  }
+  if (mergedEnd > mergedStart) suspended += mergedEnd - mergedStart
+  return (end - start - suspended) / MINUTE_MS
 }
 
 // ---------------------------------------------------------------------------

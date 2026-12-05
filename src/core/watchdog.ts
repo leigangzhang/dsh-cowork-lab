@@ -60,7 +60,7 @@ import type {
 } from '../protocol/index.ts'
 export type { WatchdogAction } from '../protocol/index.ts'
 import type { ObservedSession } from '../ports/index.ts'
-import type { Suspension } from './plan-observe.ts'
+import { activeMinutes, type Suspension } from './plan-observe.ts'
 
 /** 审批挂起多久后进收件箱（分钟）；与设计稿 R4 对齐为 3（T-0015）。 */
 export const APPROVAL_ALERT_AFTER_MINUTES = 3
@@ -260,10 +260,10 @@ export function evaluateLeases(input: WatchdogInput): readonly WatchdogFinding[]
       continue
     }
 
-    // 二.5 overrun（墙钟超时）与二.6 policies 补发可以同时出现。
+    // 二.5 overrun（按活跃时间，扣除宿主睡眠）与二.6 policies 补发可以同时出现。
     if (assignment.state === 'running' && assignment.startedAt !== null) {
       const key = `overrun:${assignment.assignmentId}`
-      const running = elapsedMinutes(now, assignment.startedAt)
+      const running = activeMinutes(assignment.startedAt, now, input.suspensions)
       if (running >= assignment.deadlines.startToDoneMinutes && !handled.has(key)) {
         findings.push({
           kind: 'overrun',
