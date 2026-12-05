@@ -99,6 +99,11 @@ const CASES: readonly Case[] = [
     expect: [hit('approval_pending', 'alert')],
   },
   {
+    name: '审批挂起 2 分钟：还不告警（阈值 3 分钟）',
+    sessions: [session('S1', { running: true, pendingApprovalSince: at('05:58') })],
+    expect: [],
+  },
+  {
     name: '审批挂起 1 分钟：不告警，也不按停滞询问（审批期间不注入）',
     assignments: [assignment('X1', 'T1', { sessionId: 'S1', lastProgressAt: null })],
     sessions: [session('S1', { pendingApprovalSince: at('05:59') })],

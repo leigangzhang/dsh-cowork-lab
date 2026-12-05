@@ -4,7 +4,8 @@
  * 不重启宿主、不中止回合、不归档会话；只经 SessionHost.prompt（steer）向主题会话注入。
  *
  * 一、watchdogLedger(input)（纯函数）：从历史 watchdog.signal 事件还原 evaluateLeases 的三个去重输入。
- *    只看 type 为 watchdog.signal 的事件，按 seq 顺序；dry-run 的信号与真实执行的同样计入（dry-run 期间也不重复记同一信号）。
+ *    只看 type 为 watchdog.signal、且 payload.dryRun 等于 input.dryRun 的事件，按 seq 顺序（P2 T-0024：dry-run 与实跑各记各的，
+ *    dry-run 期间不重复记同一信号，切到实跑后也不会因为 dry-run 的「询问」直接升级成 mark_suspect）。
  *    - openQueries：action = status_query 的信号，每个 assignment 只留最晚一条 { assignmentId, at: 事件 at }；
  *      该 assignment 在快照里已 released、或 lastProgressAt 不早于询问时间（已回应）的不算。
  *    - injections：action 为 status_query 或 resend_policies、且 sessionId 非 null 的信号 → { sessionId, at: 事件 at }，按 seq 顺序。
@@ -57,6 +58,7 @@ import type {
 import type { Ports } from '../ports/index.ts'
 import { evaluateLeases, type WatchdogFinding, type WatchdogInput } from './watchdog.ts'
 import { canTransition } from './task-state.ts'
+import { NotImplementedError } from './errors.ts'
 import type { PlanStore } from './plan-store.ts'
 
 export interface LedgerInput {
@@ -64,6 +66,8 @@ export interface LedgerInput {
   readonly events: readonly DomainEvent[]
   readonly assignments: readonly Assignment[]
   readonly inbox: readonly InboxItem[]
+  /** 本次对账的模式：只计同模式的历史信号。 */
+  readonly dryRun: boolean
 }
 
 export type WatchdogLedger = Pick<WatchdogInput, 'openQueries' | 'injections' | 'handledKeys'>
@@ -116,6 +120,22 @@ export function watchdogLedger(input: LedgerInput): WatchdogLedger {
   }
 
   return { openQueries, injections, handledKeys }
+}
+
+/**
+ * 看门狗 tick 的模式（P2 T-0024，纯函数；侦察 probes/P2-a.md）：宿主在启动和每个 tick 调一次，再按结果调 reconcile。
+ * resumed = lastTickAt 为 null（进程刚启动）或 now − lastTickAt > max(2 × tickSeconds, 120) 秒（刚从睡眠醒来或卡住过）；
+ * dryRun = 配置的 dryRun 或 resumed（宽限 tick 只记信号，不注入、不回收）。调用方每次调用后把 lastTickAt 记成 now。
+ */
+export interface TickModeInput {
+  readonly lastTickAt: IsoTime | null
+  readonly now: IsoTime
+  readonly tickSeconds: number
+  readonly dryRun: boolean
+}
+
+export function watchdogTickMode(_input: TickModeInput): { readonly dryRun: boolean; readonly resumed: boolean } {
+  throw new NotImplementedError('watchdogTickMode')
 }
 
 export interface ReconcileDeps {
@@ -209,7 +229,7 @@ export function createReconciler(deps: ReconcileDeps): Reconciler {
         tasks: [...snapshot.tasks.values()],
         assignments,
         sessions,
-        ...watchdogLedger({ events, assignments, inbox: [...snapshot.inbox.values()] }),
+        ...watchdogLedger({ events, assignments, inbox: [...snapshot.inbox.values()], dryRun }),
       })
 
       for (const finding of findings) {

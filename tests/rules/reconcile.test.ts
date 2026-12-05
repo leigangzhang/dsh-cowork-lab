@@ -136,12 +136,12 @@ const LEDGER: readonly LedgerCase[] = [
   },
   {
     name: 'dry-run 的告警（没有条目）也算已处理，避免重复记信号',
-    input: { events: [signal(1, 'alert', 'overrun:X1', { dryRun: true, inboxItemId: null })] },
+    input: { dryRun: true, events: [signal(1, 'alert', 'overrun:X1', { dryRun: true, inboxItemId: null })] },
     expect: { openQueries: [], injections: [], handledKeys: ['overrun:X1'] },
   },
   {
     name: 'dry-run 的询问同样计入',
-    input: { events: [signal(1, 'status_query', 'stalled:X1', { dryRun: true })] },
+    input: { dryRun: true, events: [signal(1, 'status_query', 'stalled:X1', { dryRun: true })] },
     expect: { openQueries: [{ assignmentId: 'X1', at: at(1) }], injections: [{ sessionId: 'S1', at: at(1) }], handledKeys: [] },
   },
   {
@@ -161,7 +161,7 @@ const LEDGER: readonly LedgerCase[] = [
     input: {
       events: [
         signal(1, 'resend_policies', 'policies_behind:X1@2'),
-        signal(2, 'alert', 'overrun:X1', { inboxItemId: null, dryRun: true }),
+        signal(2, 'alert', 'overrun:X1', { inboxItemId: null }),
         signal(30, 'resend_policies', 'policies_behind:X1@2'),
       ],
     },
@@ -178,7 +178,7 @@ const LEDGER: readonly LedgerCase[] = [
 
 for (const c of LEDGER) {
   test(`对账 ledger：${c.name}`, opts, () => {
-    assert.deepEqual(watchdogLedger({ events: [], assignments: [X1], inbox: [], ...c.input }), c.expect)
+    assert.deepEqual(watchdogLedger({ events: [], assignments: [X1], inbox: [], dryRun: false, ...c.input }), c.expect)
   })
 }
 

@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P2
-status: delivered
+status: accepted
 writeSet: [src/core/reconcile.ts, tests/rules/reconcile.pending]
 accept: [npm run check]
 dependsOn: [T-0016]
@@ -25,8 +25,6 @@ created: 2026-12-05
 - 期望 `npm run check` 全绿。
 
 ## 交付
-
-## 评审
 
 ### 2026-12-05 第 1 轮（dsh）
 
@@ -48,3 +46,11 @@ created: 2026-12-05
   317 个通过里含本工单的 20 条对账用例；39 个 todo 是 T-0019 收件箱操作与 T-0022 运行参数的用例，与本工单无关。
 - diff 摘要：`src/core/reconcile.ts` +233/-8，删 `tests/rules/reconcile.pending`；新增 ledger 纯函数、按 finding 的处置与收件箱条目生成，没有改协议和用例期望值。
 - 协议缺口 / 用例异议：无。20 条用例一次通过，未改任何期望值。
+
+## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 2 轮（约 2 分 17 秒）。写集合合规：只改 `src/core/reconcile.ts`，删 `.pending`。
+- 云端复跑 check：317 通过、0 失败；20 条对账用例全绿。
+- 后续：T-0015 的侦察要求 ledger 按 dry-run / 实跑分开计、加启动唤醒宽限，另开 T-0024，不在本工单返工。

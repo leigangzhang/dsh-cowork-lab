@@ -60,8 +60,8 @@ import type {
 export type { WatchdogAction } from '../protocol/index.ts'
 import type { ObservedSession } from '../ports/index.ts'
 
-/** 审批挂起多久后进收件箱（分钟）。 */
-export const APPROVAL_ALERT_AFTER_MINUTES = 2
+/** 审批挂起多久后进收件箱（分钟）；与设计稿 R4 对齐为 3（T-0015）。 */
+export const APPROVAL_ALERT_AFTER_MINUTES = 3
 /** 两次注入同一会话的最小间隔（分钟）。 */
 export const INJECTION_COOLDOWN_MINUTES = 10
 /** 同一会话每 60 分钟最多注入次数；超过就不再注入，直接上报。 */
