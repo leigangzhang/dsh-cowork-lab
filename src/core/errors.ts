@@ -51,3 +51,15 @@ export class TaskReportError extends Error {
     this.code = code
   }
 }
+
+export type BusErrorCode = 'topic_to_topic'
+
+/** 消息总线拒绝的消息：主题之间不互发消息。 */
+export class BusError extends Error {
+  readonly code: BusErrorCode
+  constructor(code: BusErrorCode, detail: string) {
+    super(detail)
+    this.name = 'BusError'
+    this.code = code
+  }
+}

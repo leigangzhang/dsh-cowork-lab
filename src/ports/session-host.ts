@@ -20,6 +20,8 @@ export interface ObservedSession {
   readonly totalTokens: number | null
   /** 已排队、尚未被处理的消息 id。 */
   readonly queuedMessageIds: readonly string[]
+  /** 会话正挂在宿主审批上时，审批开始的时间；没有待决审批为 null（P2 加）。 */
+  readonly pendingApprovalSince: IsoTime | null
 }
 
 export type DeliveryMode = 'queue' | 'steer'

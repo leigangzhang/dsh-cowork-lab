@@ -118,6 +118,7 @@ export class MemorySessionHost implements SessionHost {
       contextWindow: 1_000_000,
       totalTokens: 0,
       queuedMessageIds: [],
+      pendingApprovalSince: null,
       inbox: [{ hostMessageId: `m-${this.#nextId++}`, text: input.seed, mode: 'queue' }],
     })
     return sessionId

@@ -13,7 +13,7 @@
 | `plan-state.ts` | 计划状态转换表 `PLAN_TRANSITIONS`（draft → approved → active ⇄ paused → done / cancelled） |
 | `patch.ts` | PlanDraft（导入或规划器产出）、PlanPatch 与 7 种补丁操作、PlanIssue（校验结果） |
 | `tools.ts` | 四个新工具的参数与结果、调用者门禁 |
-| `events.ts` | 事件目录（20 种）、DomainEvent 信封、看门狗信号 |
+| `events.ts` | 事件目录（20 种）、DomainEvent 信封、看门狗信号（P2 加 `approval_pending`） |
 | `panel.ts` | 收件箱条目、面板快照、HTTP 路由、SSE 事件、`PROTOCOL_VERSION` |
 | `defaults.ts` | 运行参数与预算的默认值 |
 
@@ -71,12 +71,14 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 
 ## 7. 核心模块与端口
 
-- 端口（`src/ports/`）：Clock、EventLog、SessionHost、Ticker、KvStore、PanelPublisher。核心代码只依赖端口；测试用注入时钟，不用 sleep。
+- 端口（`src/ports/`）：Clock、EventLog、SessionHost、Ticker、KvStore、PanelPublisher。`ObservedSession.pendingApprovalSince`（P2 加）：会话挂在宿主审批上的开始时间，没有为 null。核心代码只依赖端口；测试用注入时钟，不用 sleep。
 - 核心（`src/core/`）：scheduler、router、watchdog、bus 是纯函数，plan-store 是事件之上的投影与命令。规则写在各文件头，表格用例在 `tests/rules/`。
 - PlanStore（`plan-store.ts`）：命令层，每条命令「校验 → 一次 `events.append` 写入 → 逐条经 publisher 推送」。P0 三条命令：`snapshot`、`importPlan`（返回 `planId` 或 null 与问题列表；有 error 不入库，featureId / taskId 项目内唯一）、`setPlanStatus`（按 `PLAN_TRANSITIONS`）。拒绝抛 `PlanCommandError`（`unknown_plan` / `illegal_status`）。`applyPatch` 留到 P5。
 - 派发轮（`dispatch-round.ts`，P1）：scheduleRound → 逐个 routeTask → 事件（晋升、assignment.reserved、ready→reserved）+ 投递清单；宿主调用由编排器做。
 - 上报处理（`task-report.ts`，P1）：`cowork_task_report` → message.posted、assignment.progress、状态转换；done 先确定性复核（HEAD、越界、命令退出码），不过进收件箱。
 - 调度器（P0 规则）：候选 → 依赖 → 人工门 → 禁开时段 → 排序（关键路径、计划优先级、等待时长、taskId）→ Feature 串行 → 路径锁 → 槽位。P0 用字典序排序，加权打分推迟到并行阶段（P5）。
+- 看门狗（`watchdog.ts`，P2）：`evaluateLeases` 每个 tick 比较 assignment 与 session/list，只产生 finding（kind、key、action）：lost_session → reclaim；approval_pending → alert（会话挂在宿主审批上 ≥ 2 分钟；审批期间不注入、时限暂停）；stale_dispatch / silent_idle / stalled 走阶梯（status_query → 询问 10 分钟无回应 mark_suspect；每会话每小时最多 3 次注入、冷却 10 分钟，超限直接 mark_suspect）；overrun → alert；policies_behind → resend_policies。去重靠调用方传入的 openQueries、injections、handledKeys。orphan_reviewer 由对账处理。
+- 消息总线（`bus.ts`，P2）：`classifyMessage` → record / inject / wake / inbox / deliver；blocker 只进收件箱不唤醒 master（与 P1 一致）；`takeWakeBatch` 去重（dedupeKey 留最新）、排序（优先级 → 时间）、60 秒窗口合批、每批 ≤ 5。
 - 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
 
 ## 8. 版本
