@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { CoworkPanel } from './panel/cowork-panel.tsx'
 import { HostShell } from './host/shell.tsx'
 import { Gallery } from './gallery/gallery.tsx'
+import { BlockEditorDemo } from './lab/block-editor-demo.tsx'
 import {
   registerWorkItemTabFactory,
   SimulatedEventStream,
@@ -46,6 +47,8 @@ if (container === null) throw new Error('缺少 #root')
 const view = new URLSearchParams(window.location.search).get('view')
 if (view === 'gallery') {
   createRoot(container).render(<Gallery />)
+} else if (view === 'block-editor') {
+  createRoot(container).render(<BlockEditorDemo />)
 } else {
   createRoot(container).render(<HostShell context={host} />)
   if (live === null) {
