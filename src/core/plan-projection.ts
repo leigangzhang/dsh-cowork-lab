@@ -14,6 +14,7 @@
  * | plan.status_changed | plan.status = to，rev = event.payload.rev，updatedAt = at；当前 status ≠ from 则抛错 |
  * | plan.patched | 当前 rev ≠ fromRev 则抛错；plan.rev = toRev，updatedAt = at；features、tasks 按 id 覆盖或插入 |
  * | plan.policy_changed | rev、policiesRev 取载荷；added 追加到 policies；removedPolicyId 从 policies 删除（不存在则抛错）；updatedAt = at |
+ * | plan.run_params_changed | P2：rev 取载荷；runParams = 载荷 runParams（整体替换）；updatedAt = at；计划不存在则抛错 |
  * | feature.topic_bound | feature.topicId = topicId |
  * | task.status_changed | 当前 status ≠ from、或 canTransition(from, to) 为 false 则抛错；status = to；进入 ready 时 readySince = at，进入 pending 时 readySince = null，其他保持；进入 dispatched 时 attempts + 1 |
  * | assignment.reserved | 插入 assignment |
@@ -254,6 +255,9 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
         inbox.set(event.payload.itemId, { ...current, resolvedAt: event.at })
         break
       }
+      case 'plan.run_params_changed':
+        // P2（T-0022）：按文件头的表实现。
+        throw new ProjectionError(event.seq, '未实现：plan.run_params_changed')
       // 这些事件不在 Projection 里，只推进 seq。
       case 'plan.validated':
       case 'message.posted':

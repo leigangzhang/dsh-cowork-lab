@@ -19,6 +19,7 @@ import type {
   PlanStatus,
   Policy,
   ProjectId,
+  RunParams,
   SessionId,
   Task,
   TaskId,
@@ -78,6 +79,8 @@ export interface EventPayloads {
     readonly added: Policy | null
     readonly removedPolicyId: string | null
   }
+  /** 本计划覆盖的运行参数整体替换（P2）；rev + 1。 */
+  'plan.run_params_changed': { readonly planId: PlanId; readonly rev: number; readonly runParams: Partial<RunParams> }
   'feature.topic_bound': { readonly featureId: FeatureId; readonly topicId: TopicId }
   'task.status_changed': {
     readonly taskId: TaskId
@@ -138,6 +141,7 @@ export const EVENT_TYPES = [
   'plan.status_changed',
   'plan.patched',
   'plan.policy_changed',
+  'plan.run_params_changed',
   'feature.topic_bound',
   'task.status_changed',
   'assignment.reserved',
