@@ -81,6 +81,8 @@
 
 Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/queue/`，机制见 [docs/handoff/README.md](handoff/README.md)；`npm run handoff -- list --to <claude|dsh>` 看待办。用户在任一边说「处理交接队列」即可触发。
 
+**每个执行阶段一个新的项目线程（2026-12-05 用户定）**：避免单线程上下文过长；阶段收尾时把下一阶段的开工上下文写进它的阶段文档。
+
 **自动开工（2026-12-05 用户定）**：两边拿到工单或「下一步」后直接开始，不再问用户确认；只有不可撤销或越界的操作仍先问：删除、对外发布、改 ~/.agents/AGENTS.md 等外部文件或配置、改已定的决定。推到本仓库 main 属于正常交付，不用问。在 Claude 会话里说「处理交接队列」时，Claude 验收完接着做下一步，不等「继续下一步」（细则见 README 第 5 节）。
 
 过程数据（交付清单、状态、各阶段新增的决定、发现的问题、下一步、探针）按阶段放在 `docs/handoff/` 下，主文档只留跨阶段的决定和这张索引。新会话读完主文档后，只读当前阶段的文档。
@@ -88,8 +90,8 @@ Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/qu
 | 阶段 | 文档 | 状态 |
 |---|---|---|
 | P0 基础 | [docs/handoff/P0.md](handoff/P0.md) | 完成（2026-12-05）：五个核心模块 check 167/167；壳与展示页 linux + darwin 基线齐全 |
-| P1 串行调度 | [docs/handoff/P1.md](handoff/P1.md) | 进行中：派发轮、上报、cowork_plan、编排器完成（check 221/221）；ee194f02 验收场景已写，等 T-0013 计划收尾；剩收件箱卡片界面 |
-| P2 看门狗与消息总线 | docs/handoff/P2.md | 未开始 |
+| P1 串行调度 | [docs/handoff/P1.md](handoff/P1.md) | 完成（2026-12-05）：ee194f02 验收场景通过；check 225/225，e2e 34/34 |
+| P2 看门狗与消息总线 | [docs/handoff/P2.md](handoff/P2.md) | 未开工：开工上下文已写；由新项目线程接手（每个阶段一个新线程） |
 | P3 计划可视化 | docs/handoff/P3.md | 未开始 |
 | P4 工作项迁右侧栏 | docs/handoff/P4.md | 未开始 |
 | P5 规划器与重规划 | docs/handoff/P5.md | 未开始 |

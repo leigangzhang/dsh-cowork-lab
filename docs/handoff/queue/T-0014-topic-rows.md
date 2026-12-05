@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: delivered
+status: accepted
 writeSet: [web/src/panel/topic-list.tsx, web/src/panel/cowork-panel.tsx, web/src/kit/kit-styles.ts, e2e/topics.spec.ts, e2e/__screenshots__/topics.spec.ts/, e2e/__screenshots__/inbox.spec.ts/]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -65,3 +65,9 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 4 轮（会话 0a20c13f 的第 3 轮，约 4 分钟）。写集合合规。
+- Claude 补了 topics 的 4 张 linux 基线并看过；复跑 `npm run check` 225 / 225、`npm run e2e`（linux）34 / 34。
+- 空闲行「空闲」出现两次（任务位与状态标记）：留到 P2 收件箱统一时一起改，不单开工单。
