@@ -24,6 +24,8 @@ const options = {
   charset: 'utf8',
   sourcemap: true,
   define: { 'process.env.NODE_ENV': '"production"' },
+  // React Flow 的结构样式（base.css）以文本引入，拼进样式表（web/src/panel/plan-dag-styles.ts）。
+  loader: { '.css': 'text' },
   logLevel: 'warning',
 }
 

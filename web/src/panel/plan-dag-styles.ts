@@ -1,0 +1,63 @@
+/**
+ * DAG 视图样式（P3，Claude 写）。React Flow 的结构样式（base.css，不含主题）经构建以文本引入，
+ * 它自己的 --xy-* 颜色变量全部改指到 --cwk-* token；节点、边、详情条的外观都在这里。
+ * 规则：颜色只用 var(--cwk-*)；字重 ≤ 500；圆角只用 var(--cwk-radius-*)。
+ */
+import FLOW_BASE_CSS from '@xyflow/react/dist/base.css'
+
+export const DAG_CSS = `
+${FLOW_BASE_CSS}
+.cwl-dag { display: flex; flex-direction: column; gap: 8px; }
+.cwl-dag-canvas {
+  position: relative; border-radius: var(--cwk-radius-md); background: var(--cwk-surfaceMuted); overflow: hidden;
+  --xy-background-color: transparent;
+  --xy-edge-stroke: var(--cwk-border);
+  --xy-edge-stroke-width: 1.25;
+  --xy-edge-stroke-selected: var(--cwk-accent);
+  --xy-node-color: var(--cwk-ink);
+  --xy-node-border: 0;
+  --xy-node-border-selected: 0;
+  --xy-handle-background-color: transparent;
+  --xy-selection-background-color: var(--cwk-accentSoft);
+  --xy-selection-border: 1px solid var(--cwk-accent);
+}
+.cwl-dag-canvas .react-flow__node { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.cwl-dag-canvas .react-flow__node:focus-visible { outline: none; }
+.cwl-dag-canvas .react-flow__node:focus-visible .cwl-dag-node { outline: 2px solid var(--cwk-accent); outline-offset: 2px; }
+.cwl-dag-handle { width: 1px; height: 1px; min-width: 0; min-height: 0; border: 0; background: transparent; opacity: 0; }
+
+.cwl-dag-node {
+  box-sizing: border-box; width: 184px; height: 64px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 2px;
+  border-radius: var(--cwk-radius-sm); background: var(--cwk-surface); color: var(--cwk-ink);
+  box-shadow: inset 3px 0 0 var(--cwk-border); cursor: pointer;
+}
+.cwl-dag-node[data-tone="accent"] { box-shadow: inset 3px 0 0 var(--cwk-accent); }
+.cwl-dag-node[data-tone="ok"] { box-shadow: inset 3px 0 0 var(--cwk-success); }
+.cwl-dag-node[data-tone="warn"] { box-shadow: inset 3px 0 0 var(--cwk-warn); }
+.cwl-dag-node[data-tone="danger"] { box-shadow: inset 3px 0 0 var(--cwk-danger); }
+.cwl-dag-node[data-tone="model"] { box-shadow: inset 3px 0 0 var(--cwk-model); }
+.cwl-dag-node[data-status="cancelled"] { color: var(--cwk-muted); }
+.cwl-dag-node[data-selected="true"] { background: var(--cwk-accentSoft); }
+.cwl-dag-node[data-dim="true"] { opacity: 0.45; }
+.cwl-dag-node-h { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cwl-dag-node-id { font-size: 11.5px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
+.cwl-dag-node-h .cwl-chip { margin-left: auto; flex-shrink: 0; }
+.cwl-dag-node-title { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-dag-node[data-status="cancelled"] .cwl-dag-node-title { text-decoration: line-through; }
+.cwl-dag-node-meta { font-size: 11.5px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
+
+.cwl-dag-canvas .cwl-dag-edge .react-flow__edge-path { stroke: var(--cwk-border); }
+.cwl-dag-canvas .cwl-dag-edge-feature .react-flow__edge-path { stroke-dasharray: 4 4; }
+.cwl-dag-canvas .cwl-dag-edge-hot .react-flow__edge-path { stroke: var(--cwk-accent); stroke-width: 1.75; }
+
+.cwl-dag-hint { margin: 0; font-size: 12px; color: var(--cwk-muted); }
+.cwl-dag-detail { padding: 10px 12px; border-radius: var(--cwk-radius-md); background: var(--cwk-surfaceMuted); }
+.cwl-dag-detail-h { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 6px; }
+.cwl-dag-detail-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.cwl-dag-detail-h .cwl-btn { flex-shrink: 0; height: 24px; padding: 0 8px; }
+.cwl-dag-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; margin: 0; }
+.cwl-dag-fact { display: flex; gap: 6px; min-width: 0; font-size: 12px; }
+.cwl-dag-fact dt { color: var(--cwk-muted); flex-shrink: 0; }
+.cwl-dag-fact dd { margin: 0; color: var(--cwk-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+`

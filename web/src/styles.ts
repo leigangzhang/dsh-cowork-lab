@@ -5,6 +5,7 @@
  */
 import { CWK_CSS } from './shared/ui/styles.ts'
 import { KIT_CSS } from './kit/kit-styles.ts'
+import { DAG_CSS } from './panel/plan-dag-styles.ts'
 import { COWORK_ALIASES, COWORK_DARK_OVERRIDES, type CoworkColorRole } from './shared/theme.ts'
 
 /**
@@ -122,4 +123,4 @@ const GALLERY_CSS = `
 }
 `
 
-export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`
+export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${DAG_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`
