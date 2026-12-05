@@ -4,6 +4,7 @@
  */
 export * from './model.ts'
 export * from './task-state.ts'
+export * from './plan-state.ts'
 export * from './patch.ts'
 export * from './tools.ts'
 export * from './events.ts'

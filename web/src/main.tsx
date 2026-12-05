@@ -2,6 +2,7 @@
 import { createRoot } from 'react-dom/client'
 import { CoworkPanel } from './panel/cowork-panel.tsx'
 import { HostShell } from './host/shell.tsx'
+import { Gallery } from './gallery/gallery.tsx'
 import { SimulatedEventStream, readHostContext, sidebarRightTabs } from './host/host-sim.ts'
 import { LAB_STYLESHEET } from './styles.ts'
 
@@ -21,5 +22,10 @@ sidebarRightTabs.register({
 
 const container = document.getElementById('root')
 if (container === null) throw new Error('缺少 #root')
-createRoot(container).render(<HostShell context={host} />)
-stream.open()
+const view = new URLSearchParams(window.location.search).get('view')
+if (view === 'gallery') {
+  createRoot(container).render(<Gallery />)
+} else {
+  createRoot(container).render(<HostShell context={host} />)
+  stream.open()
+}

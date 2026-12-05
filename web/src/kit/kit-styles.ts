@@ -1,0 +1,74 @@
+/**
+ * lab 控件外观：共享控件（web/src/shared/ui）只管行为和无障碍，外观由调用方的类决定。
+ * 这里给每种控件一套 `cwl-*` 类，面板原型统一用它们，不各写一套。
+ *
+ * 规则：颜色只用 var(--cwk-*)；字重 ≤ 500；圆角只用 var(--cwk-radius-*)；少边框，靠底色区分层级。
+ * 定稿后随界面迁回 dsh-cowork，由那边决定是否并入 src/client/ui/styles.ts。
+ */
+export const KIT_CSS = `
+.cwl-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px; padding: 0 12px;
+  border: 0; border-radius: var(--cwk-radius-sm);
+  font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+  background: var(--cwk-surfaceMuted); color: var(--cwk-ink);
+}
+.cwl-btn[data-variant="primary"] { background: var(--cwk-accent); color: var(--cwk-surface); }
+.cwl-btn[data-variant="ghost"] { background: transparent; color: var(--cwk-accent); }
+.cwl-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--cwk-accent) 10%, var(--cwk-surfaceMuted)); }
+.cwl-btn[data-variant="primary"]:hover:not(:disabled) { background: color-mix(in srgb, var(--cwk-accent) 88%, var(--cwk-ink)); }
+.cwl-btn[data-variant="ghost"]:hover:not(:disabled) { background: var(--cwk-accentSoft); }
+.cwl-btn:disabled { opacity: 0.45; cursor: default; }
+.cwl-btn:focus-visible, .cwl-icon-btn:focus-visible, .cwl-input:focus-visible, .cwl-card[role="button"]:focus-visible, button.cwl-card:focus-visible {
+  outline: 2px solid var(--cwk-accent); outline-offset: 2px;
+}
+
+.cwl-icon-btn {
+  width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: var(--cwk-radius-sm); background: transparent; color: var(--cwk-muted);
+  font: inherit; cursor: pointer;
+}
+.cwl-icon-btn:hover:not(:disabled) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+
+.cwl-chip {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px;
+  border-radius: var(--cwk-radius-xs); font-size: 11.5px; font-weight: 500;
+  background: var(--cwk-surfaceMuted); color: var(--cwk-muted);
+}
+.cwl-chip[data-tone="accent"] { background: var(--cwk-accentSoft); color: var(--cwk-accent); }
+.cwl-chip[data-tone="ok"] { background: var(--cwk-successSoft); color: var(--cwk-success); }
+.cwl-chip[data-tone="warn"] { background: var(--cwk-warnSoft); color: var(--cwk-warn); }
+.cwl-chip[data-tone="danger"] { background: var(--cwk-dangerSoft); color: var(--cwk-danger); }
+.cwl-chip[data-tone="model"] { background: var(--cwk-modelSoft); color: var(--cwk-model); }
+
+.cwl-card {
+  display: block; width: 100%; box-sizing: border-box; text-align: left;
+  padding: 12px 14px; border: 0; border-radius: var(--cwk-radius-md);
+  background: var(--cwk-surface); color: var(--cwk-ink); font: inherit;
+  box-shadow: 0 0 0 0.5px var(--cwk-borderSoft);
+}
+button.cwl-card { cursor: pointer; }
+button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
+.cwl-card-title { font-weight: 500; margin-bottom: 4px; }
+.cwl-card-meta { color: var(--cwk-muted); font-size: 12px; }
+
+.cwl-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--cwk-muted); }
+.cwl-input {
+  height: 30px; padding: 0 10px; box-sizing: border-box;
+  border: 0; border-radius: var(--cwk-radius-sm);
+  background: var(--cwk-surfaceMuted); color: var(--cwk-ink); font: inherit; font-size: 13px;
+}
+.cwl-input::placeholder { color: var(--cwk-soft); }
+.cwl-input:disabled { opacity: 0.5; }
+
+.cwl-skeleton-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; }
+.cwl-skeleton-title, .cwl-skeleton-line { height: 10px; border-radius: var(--cwk-radius-xs); background: var(--cwk-surfaceMuted); }
+.cwl-skeleton-title { width: 40%; }
+.cwl-skeleton-line { width: 80%; }
+
+.cwl-menu-anchor { position: relative; display: inline-block; }
+.cwl-empty .cwl-btn { margin-top: 12px; background: var(--cwk-surface); }
+/* 共享表没给不可用菜单项样式；先在 lab 补上，迁回时并入 CWK_CSS。 */
+.cwk-menu-item:disabled { opacity: 0.45; cursor: default; }
+.cwk-menu-item:disabled:hover { background: transparent; }
+`
