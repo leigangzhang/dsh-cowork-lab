@@ -275,7 +275,9 @@ export function PlanDag({ data, onResolveInbox }: PlanDagProps): ReactElement {
       </div>
       {current === null ? (
         <p className="cwl-dag-hint" data-testid="dag-detail-empty">
-          选中一个任务查看运行观测。实线是任务依赖，虚线是 Feature 依赖。
+          {shown === null
+            ? '选中一个任务查看运行观测。实线是任务依赖，虚线是 Feature 依赖。'
+            : '补丁预览：绿色是新增，黄色是修改，红色是取消的任务和删掉的依赖。批准前计划不变。'}
         </p>
       ) : (
         <section className="cwl-dag-detail" data-testid="dag-detail" aria-label={`${current.taskId} 运行观测`}>

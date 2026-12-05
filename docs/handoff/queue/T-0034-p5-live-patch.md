@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: delivered
+status: accepted
 writeSet: [web/src/panel/live.ts, web/src/main.tsx, tests/core/live-patch.test.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0033]
@@ -71,3 +71,8 @@ T-0033 完成后做。把补丁命令接进 `?demo=live` 的浏览器内核心�
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-05（Claude）
+
+通过。独立复跑：check 524 条（pass 518、todo 6 属 T-0035），e2e 125 全过。Claude 生成了 `e2e/__screenshots__/plan-patch.spec.ts/plan-patch-{light,dark}-{wide,narrow}-darwin.png`（补丁预览），并把预览打开时的提示行改为说明颜色含义。
+
