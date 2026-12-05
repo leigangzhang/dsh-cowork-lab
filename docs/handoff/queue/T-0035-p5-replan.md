@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: delivered
+status: accepted
 writeSet: [src/core/replan.ts, tests/rules/replan.pending, web/src/panel/live.ts, tests/core/live-patch.test.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0033, T-0034]
@@ -61,3 +61,8 @@ created: 2026-12-05
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-05（Claude）
+
+通过。独立复跑：check 525 / 525（todo 0），e2e 125 全过；没有转型绕过。
+
