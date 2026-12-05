@@ -69,10 +69,14 @@ export class SimulatedEventStream {
     return () => this.#listeners.delete(listener)
   }
 
-  open(): void {
+  /**
+   * 开始推送 hello 与心跳。`seq` 是服务端快照对应的最后一条事件序号（协议第 6 节：先拉快照再续传）；
+   * 演示数据没有事件日志，保持默认 0。
+   */
+  open(seq = 0): void {
     queueMicrotask(() => {
       if (this.#closed) return
-      this.#hello = { type: 'hello', protocolVersion: PROTOCOL_VERSION, seq: 0 }
+      this.#hello = { type: 'hello', protocolVersion: PROTOCOL_VERSION, seq }
       this.emit(this.#hello)
       if (this.heartbeatMs > 0) {
         this.#timer = setInterval(() => this.emit({ type: 'heartbeat', at: new Date().toISOString() }), this.heartbeatMs)

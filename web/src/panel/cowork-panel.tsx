@@ -1,5 +1,6 @@
 /**
- * Cowork 面板路由（P0：空壳）。标签顺序按界面决定：计划（默认）、主题、工作项、项目记忆、活动。
+ * Cowork 面板路由（P0：空壳；P2：live 计划的收件箱来自浏览器内投影）。
+ * 标签顺序按界面决定：计划（默认）、主题、工作项、项目记忆、活动。
  * 只拼共享控件（web/src/shared/ui），颜色只用 --cwk-*，字重 ≤ 500，圆角只用 4/8/12/16/20/28。
  */
 import { useEffect, useState, type ReactElement } from 'react'
@@ -9,6 +10,7 @@ import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
 import type { HostContext, SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
+import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
 import { TopicList } from './topic-list.tsx'
 
 export const PANEL_TABS = [
@@ -23,16 +25,19 @@ export type PanelTabId = (typeof PANEL_TABS)[number]['id']
 interface StreamState {
   readonly connected: boolean
   readonly protocolVersion: string | null
+  /** hello 带的快照 seq：面板据此判断要不要重拉快照。 */
+  readonly seq: number | null
   readonly heartbeats: number
 }
 
 function useStream(stream: SimulatedEventStream): StreamState {
-  const [state, setState] = useState<StreamState>({ connected: false, protocolVersion: null, heartbeats: 0 })
+  const [state, setState] = useState<StreamState>({ connected: false, protocolVersion: null, seq: null, heartbeats: 0 })
   useEffect(
     () =>
       stream.subscribe((event: PanelStreamEvent) => {
-        if (event.type === 'hello') setState((s) => ({ ...s, connected: true, protocolVersion: event.protocolVersion }))
-        else if (event.type === 'heartbeat') setState((s) => ({ ...s, heartbeats: s.heartbeats + 1 }))
+        if (event.type === 'hello') {
+          setState((s) => ({ ...s, connected: true, protocolVersion: event.protocolVersion, seq: event.seq }))
+        } else if (event.type === 'heartbeat') setState((s) => ({ ...s, heartbeats: s.heartbeats + 1 }))
       }),
     [stream],
   )
@@ -43,17 +48,29 @@ export function CoworkPanel({
   context,
   stream,
   demo = null,
+  live = null,
 }: {
   readonly context: HostContext
   readonly stream: SimulatedEventStream
-  /** 演示数据（?demo=p1）；没有时面板是空壳。 */
+  /** 演示数据（?demo=p1 / p2）；没有时面板是空壳。 */
   readonly demo?: PanelDemo | null
+  /** ?demo=live：浏览器里的内存核心；计划页从它的本地投影渲染。 */
+  readonly live?: LiveCore | null
 }): ReactElement {
   const [active, setActive] = useState<PanelTabId>('plan')
   const state = useStream(stream)
+  const liveState = useLivePanel(stream, live)
+  const livePlan = liveState.loaded ? pickPlan(liveState.projection) : null
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
+  // live 的计划页有真实投影时不再显示「还没有计划」；演示数据保持现行基线。
+  const emptyHidden = (tab.id === 'plan' && live !== null) || (tab.id === 'topics' && demo !== null)
   return (
-    <section className="cwk-root cwl-panel" data-testid="cowork-panel" aria-label="Cowork">
+    <section
+      className="cwk-root cwl-panel"
+      data-testid="cowork-panel"
+      data-projection-seq={liveState.loaded ? liveState.projection.seq : undefined}
+      aria-label="Cowork"
+    >
       <div className="cwl-panel-tabs" role="tablist" aria-label="Cowork 视图">
         {PANEL_TABS.map((t) => (
           <Button
@@ -71,17 +88,29 @@ export function CoworkPanel({
         ))}
       </div>
       <div className="cwl-panel-body" id={`cwl-panel-${tab.id}`} role="tabpanel" data-testid={`panel-body-${tab.id}`}>
+        {tab.id === 'plan' && live !== null && livePlan !== null ? (
+          <Inbox
+            items={[...liveState.projection.inbox.values()]}
+            onResolve={(itemId, actionId, note) => {
+              void live.resolveInbox(itemId, actionId, note).catch((error: unknown) => {
+                console.error('收件箱操作失败', error)
+              })
+            }}
+          />
+        ) : null}
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
         {tab.id === 'topics' && demo !== null ? <TopicList items={demo.topics} /> : null}
-        {/* 主题页有演示数据时列表替换空状态；计划页保持 Claude 现行基线里的呈现。 */}
-        {tab.id === 'topics' && demo !== null ? null : (
+        {/* 主题页有演示数据时列表替换空状态；计划页 live 有投影时不再显示空状态。 */}
+        {emptyHidden ? null : (
           <EmptyState className="cwl-empty" role="status" testId="panel-empty">
             {tab.empty}
           </EmptyState>
         )}
       </div>
       <footer className="cwl-panel-status" data-testid="stream-status">
-        <span data-testid="stream-connected">{state.connected ? '已连接' : '连接中'}</span>
+        <span data-testid="stream-connected" data-seq={state.seq ?? undefined}>
+          {state.connected ? '已连接' : '连接中'}
+        </span>
         <span className="cwl-dot" aria-hidden="true">·</span>
         <span>协议 {state.protocolVersion ?? '—'}</span>
         <span className="cwl-dot" aria-hidden="true">·</span>
