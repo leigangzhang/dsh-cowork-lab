@@ -61,5 +61,7 @@ export const TASK_TRANSITION_CAUSES = [
   'replan',
   'patch_applied',
   'cancelled',
+  /** 用户在收件箱选「重新派发」（P2）。 */
+  'requeued',
 ] as const
 export type TaskTransitionCause = (typeof TASK_TRANSITION_CAUSES)[number]

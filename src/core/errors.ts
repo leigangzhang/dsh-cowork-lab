@@ -63,3 +63,15 @@ export class BusError extends Error {
     this.code = code
   }
 }
+
+export type InboxResolveErrorCode = 'unknown_item' | 'already_resolved' | 'unknown_action' | 'note_required' | 'illegal_state'
+
+/** 收件箱操作被拒：不写任何事件。 */
+export class InboxResolveError extends Error {
+  readonly code: InboxResolveErrorCode
+  constructor(code: InboxResolveErrorCode, detail: string) {
+    super(detail)
+    this.name = 'InboxResolveError'
+    this.code = code
+  }
+}
