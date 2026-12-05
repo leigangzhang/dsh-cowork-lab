@@ -110,6 +110,7 @@ export function assignment(assignmentId: string, taskId: string, overrides: Part
     resets: 0,
     tokensAtStart: null,
     tokensAtEnd: null,
+    releasedAt: null,
     ...overrides,
   }
 }

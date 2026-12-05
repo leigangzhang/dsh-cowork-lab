@@ -18,6 +18,8 @@
  *      reserved → dispatched（delivered）。
  *    - 任何一步抛错：事件 assignment.released { reason: 'dispatch_failed' }、task.status_changed reserved → ready
  *      （cause dispatch_failed，note = 错误的 message）；继续下一个投递。
+ *    P3：assignment.dispatched 的 sessionTokens = 投递成功后 sessions.listSessions() 里该 sessionId 那一行的 totalTokens
+ *    （没有该行为 null）；用例在 tests/rules/plan-observe.test.ts。
  *    每个投递的事件一次 append。
  * 4. 计划收尾（tests/rules/plan-completion.test.ts）：本轮投递完成后，对每个 status 为 active 的计划（按快照顺序，重新取快照），
  *    若它至少有一个任务、且全部任务都是 done 或 cancelled，则 store.setPlanStatus(planId, 'done', 'all_tasks_done')。
@@ -208,7 +210,8 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           projectId,
           type: 'assignment.dispatched',
           actor: 'plugin',
-          payload: { assignmentId, topicId, sessionId, route: dispatch.route.kind },
+          // T-0025：sessionTokens 按文件头第 3 步取会话读数，DSH 补实现前先写 null。
+          payload: { assignmentId, topicId, sessionId, route: dispatch.route.kind, sessionTokens: null },
         })
         events.push(statusChanged(now, taskId, 'reserved', 'dispatched', 'delivered'))
         await appendAndPublish(events)

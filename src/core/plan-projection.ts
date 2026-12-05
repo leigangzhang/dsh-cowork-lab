@@ -5,7 +5,8 @@
  * - 事件 seq 必须严格大于当前 seq（base.seq 及前一条事件）。
  * - 引用的 plan / feature / task / assignment / inbox 条目必须已存在；插入的 id 不能已存在。
  *
- * 每种事件的折叠（未列出的事件只推进 seq）：
+ * 每种事件的折叠（未列出的事件只推进 seq）。标 P3 的三处（tokensAtStart 取派发读数、tokensAtEnd、releasedAt）的用例在
+ * tests/rules/plan-observe.test.ts（模块 plan-observe）：
  *
  * | 事件 | 投影变化 |
  * |---|---|
@@ -18,12 +19,12 @@
  * | feature.topic_bound | feature.topicId = topicId |
  * | task.status_changed | 当前 status ≠ from、或 canTransition(from, to) 为 false 则抛错；status = to；进入 ready 时 readySince = at，进入 pending 时 readySince = null，其他保持；进入 dispatched 时 attempts + 1 |
  * | assignment.reserved | 插入 assignment |
- * | assignment.dispatched | state = dispatched，topicId、sessionId 取载荷，dispatchedAt = at；当前 state ≠ reserved 则抛错 |
- * | assignment.progress | lastProgressAt = 载荷 at；state 为 dispatched 时改为 running 并 startedAt = 载荷 at；tokensAtStart 为 null 且载荷 sessionTokens 非 null 时记下；已 released 则抛错 |
- * | assignment.released | state = released；已 released 则抛错（tokensAtEnd 由后续协议补，P0 不动） |
+ * | assignment.dispatched | state = dispatched，topicId、sessionId 取载荷，dispatchedAt = at；P3：载荷 sessionTokens 非 null 时 tokensAtStart = sessionTokens；当前 state ≠ reserved 则抛错 |
+ * | assignment.progress | lastProgressAt = 载荷 at；state 为 dispatched 时改为 running 并 startedAt = 载荷 at；tokensAtStart 为 null 且载荷 sessionTokens 非 null 时记下；P3：载荷 sessionTokens 非 null 时 tokensAtEnd = sessionTokens（最近读数）；已 released 则抛错 |
+ * | assignment.released | state = released；P3：releasedAt = at；已 released 则抛错 |
  * | inbox.item_added | 插入 item |
  * | inbox.item_resolved | resolvedAt = at；已 resolved 则抛错 |
- * | message.* / timer.* / watchdog.signal | 无（这些不在 Projection 里） |
+ * | message.* / timer.* / watchdog.signal / host.suspended | 无（这些不在 Projection 里） |
  */
 import type {
   Assignment,
@@ -274,6 +275,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       case 'timer.fired':
       case 'timer.cleared':
       case 'watchdog.signal':
+      case 'host.suspended':
         break
       default:
         unknownEvent(event)

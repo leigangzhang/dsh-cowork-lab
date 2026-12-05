@@ -249,9 +249,15 @@ export interface Assignment {
   readonly lastProgressAt: IsoTime | null
   readonly stalls: number
   readonly resets: number
-  /** 开工时会话的累计 token 用量；完成时再记一次相减得到本任务用量。 */
+  /**
+   * 按任务记 token（P3）：tokensAtStart = 派发时会话的累计用量（assignment.dispatched 的 sessionTokens；
+   * 派发时没有读数则取第一条有读数的 assignment.progress）；tokensAtEnd = 最近一次 assignment.progress 的读数，
+   * released 之后就是完成时的读数。本任务用量 = tokensAtEnd − tokensAtStart。
+   */
   readonly tokensAtStart: number | null
   readonly tokensAtEnd: number | null
+  /** 释放时间（P3，甘特与运行观测用）；未释放为 `null`。 */
+  readonly releasedAt: IsoTime | null
 }
 
 // ---------------------------------------------------------------------------

@@ -17,7 +17,7 @@
  *           reservedAt: now, dispatchedAt: null, startedAt: null,
  *           leaseUntil: now + params.deadlines.dispatchToStartMinutes 分钟（ISO，毫秒精度，同 Date#toISOString）,
  *           deadlines: { ...params.deadlines, startToDoneMinutes: SIZE_ESTIMATE_MINUTES[estimate.size] × 2 },
- *           lastProgressAt: null, stalls: 0, resets: 0, tokensAtStart: null, tokensAtEnd: null }
+ *           lastProgressAt: null, stalls: 0, resets: 0, tokensAtStart: null, tokensAtEnd: null, releasedAt: null }
  *      b. task.status_changed { from: 'ready', to: 'reserved', cause: 'scheduled', note: null }
  *      并记入 dispatches { assignmentId, taskId, featureId, route }。
  * 4. 同一轮内占用：一个主题被 reuse 或 rotate 之后，本轮后续路由把它当作正在运行（runtime.running = true；
@@ -174,6 +174,7 @@ export function planDispatchRound(input: DispatchRoundInput): DispatchRound {
       resets: 0,
       tokensAtStart: null,
       tokensAtEnd: null,
+      releasedAt: null,
     }
 
     events.push({
