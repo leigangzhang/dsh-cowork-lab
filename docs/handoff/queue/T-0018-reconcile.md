@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P2
-status: open
+status: delivered
 writeSet: [src/core/reconcile.ts, tests/rules/reconcile.pending]
 accept: [npm run check]
 dependsOn: [T-0016]
@@ -27,3 +27,24 @@ created: 2026-12-05
 ## 交付
 
 ## 评审
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 实现：`src/core/reconcile.ts` 补全 `watchdogLedger`（从 `watchdog.signal` 历史还原 openQueries / injections / handledKeys，释放与已回应的询问作废）和 `createReconciler().reconcile({ dryRun })`（调 `evaluateLeases`，每条 finding 一次 append 后逐条推送；状态询问与 policies 补发在 append 后 prompt 且吞掉注入错误；mark_suspect / reclaim / alert 写状态与收件箱条目）。删 `tests/rules/reconcile.pending`。实现提交 `a7805b2`。
+- 约束核对：只改 `src/core/reconcile.ts`、删 `.pending`，未改 orchestrator.ts、导出类型和签名；状态转换全部经 `canTransition`；协议用了现成的 `watchdog.signal` 新载荷与 `InboxItem.sessionId`。
+- 验收（accept：`npm run check`）：
+
+```text
+1..356
+# tests 356
+# suites 0
+# pass 317
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 39
+```
+
+  317 个通过里含本工单的 20 条对账用例；39 个 todo 是 T-0019 收件箱操作与 T-0022 运行参数的用例，与本工单无关。
+- diff 摘要：`src/core/reconcile.ts` +233/-8，删 `tests/rules/reconcile.pending`；新增 ledger 纯函数、按 finding 的处置与收件箱条目生成，没有改协议和用例期望值。
+- 协议缺口 / 用例异议：无。20 条用例一次通过，未改任何期望值。
