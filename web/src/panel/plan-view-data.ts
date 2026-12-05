@@ -5,7 +5,7 @@
  * - 状态的中文标签和色调三种视图一致，统一从这里取，不在各视图里各写一份。
  * - 宿主睡眠区间（host.suspended）不在投影里：原型的面板先传空数组；迁回宿主时由 GET /snapshot 补上（P3 已记为协议缺口）。
  */
-import type { Assignment, Feature, IsoTime, Plan, PlanId, Task, TaskStatus } from '../../../src/protocol/index.ts'
+import type { Assignment, Feature, IsoTime, PatchProposal, Plan, PlanId, Task, TaskStatus } from '../../../src/protocol/index.ts'
 import { observePlan, type PlanObservation, type Projection, type Suspension } from '../../../src/core/index.ts'
 import type { ChipTone } from '../shared/ui/chip.tsx'
 
@@ -28,6 +28,8 @@ export interface PlanViewData {
   /** 视图的「现在」：live 里是核心的时钟，不是浏览器时间，保证截图稳定。 */
   readonly now: IsoTime
   readonly observation: PlanObservation
+  /** P5：本计划待批准的补丁提案（status = open，取最新一份）；没有为 null。DAG 叠加预览。 */
+  readonly proposal: PatchProposal | null
 }
 
 export function planViewData(
@@ -43,7 +45,11 @@ export function planViewData(
   const taskIds = new Set(tasks.map((task) => task.taskId))
   const assignments = [...projection.assignments.values()].filter((assignment) => taskIds.has(assignment.taskId))
   const observation = observePlan({ now, plan, features, tasks, assignments, suspensions })
-  return { plan, features, tasks, assignments, now, observation }
+  const open = [...projection.proposals.values()].filter(
+    (proposal) => proposal.planId === planId && proposal.status === 'open',
+  )
+  const proposal = open[open.length - 1] ?? null
+  return { plan, features, tasks, assignments, now, observation, proposal }
 }
 
 export const TASK_STATUS_LABEL: Readonly<Record<TaskStatus, string>> = {

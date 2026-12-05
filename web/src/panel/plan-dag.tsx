@@ -7,6 +7,9 @@
  *   与选中节点相连的边高亮。点空白处或「关闭」取消选中。没有选中时详情条显示整个计划的一句提示。
  * - 不可拖动、不可连线；视口由我们按画布宽度自己算（缩放 ≤ 1、整图居中），不用 React Flow 的 fitView
  *   （它在首帧量尺寸前后不稳定，截图会漂）；用户平移缩放后保留，画布尺寸变了再重算。
+ * - 补丁预览（P5）：计划有待批准的补丁提案时，画布上方一条补丁条（原因、增删改计数、预览开关、批准 / 驳回）。
+ *   预览打开时按 patchOverlay 叠加：新增节点虚线绿框、改动节点黄框、取消节点变淡加删除线；新增的边绿色、删掉的边红色虚线。
+ *   批准 / 驳回走收件箱同一个条目的 apply_patch / reject_patch。新增任务还没有观测，节点和详情条显示「补丁新增」。
  */
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import {
@@ -21,6 +24,7 @@ import {
 import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
 import { dagLayout, effectiveRunParams, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
 import { openWorkItem } from '../host/host-sim.ts'
+import { patchOverlay, type NodeDiff } from './patch-preview.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import {
@@ -34,6 +38,14 @@ import {
 
 export interface PlanDagProps {
   readonly data: PlanViewData
+  readonly onResolveInbox?: (itemId: string, actionId: string) => void
+}
+
+const DIFF_LABEL: Readonly<Record<NodeDiff, string>> = { added: '补丁新增', changed: '补丁修改', removed: '补丁取消' }
+
+function patchTitle(reason: string): string {
+  const line = reason.split('\n')[0]?.trim() ?? ''
+  return line === '' ? '未说明原因' : line
 }
 
 const NODE_W = 184
@@ -42,7 +54,7 @@ const GAP_X = 56
 const GAP_Y = 16
 const PAD = 24
 
-type TaskNodeData = { readonly obs: TaskObservation; readonly dim: boolean }
+type TaskNodeData = { readonly obs: TaskObservation; readonly dim: boolean; readonly diff: NodeDiff | null }
 type TaskNode = Node<TaskNodeData, 'task'>
 
 function TaskNodeView({ data, selected }: NodeProps<TaskNode>): ReactElement {
@@ -55,6 +67,7 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>): ReactElement {
       data-tone={TASK_STATUS_TONE[obs.status]}
       data-selected={selected ? 'true' : undefined}
       data-dim={data.dim ? 'true' : undefined}
+      data-diff={data.diff ?? undefined}
     >
       <Handle type="target" position={Position.Left} isConnectable={false} className="cwl-dag-handle" />
       <div className="cwl-dag-node-h">
@@ -67,7 +80,7 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>): ReactElement {
         {obs.title}
       </div>
       <div className="cwl-dag-node-meta">
-        {formatMinutes(obs.activeMinutes)} · {formatTokens(obs.tokens)}
+        {data.diff === null ? `${formatMinutes(obs.activeMinutes)} · ${formatTokens(obs.tokens)}` : DIFF_LABEL[data.diff]}
       </div>
       <Handle type="source" position={Position.Right} isConnectable={false} className="cwl-dag-handle" />
     </div>
@@ -76,29 +89,62 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>): ReactElement {
 
 const NODE_TYPES = { task: TaskNodeView }
 
-export function PlanDag({ data }: PlanDagProps): ReactElement {
+export function PlanDag({ data, onResolveInbox }: PlanDagProps): ReactElement {
   const [selected, setSelected] = useState<string | null>(null)
+  const [previewOn, setPreviewOn] = useState(true)
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
-  const layout = useMemo(() => dagLayout({ features: data.features, tasks: data.tasks }), [data.features, data.tasks])
-  const preds = useMemo(() => taskPredecessors({ features: data.features, tasks: data.tasks }), [data.features, data.tasks])
-  const observations = useMemo(
-    () => new Map(data.observation.tasks.map((obs) => [obs.taskId, obs])),
-    [data.observation],
+  const { proposal } = data
+  const overlay = useMemo(
+    () => (proposal === null ? null : patchOverlay(data.features, data.tasks, proposal)),
+    [data.features, data.tasks, proposal],
   )
+  const shown = previewOn && overlay !== null ? overlay : null
+  const features = shown?.features ?? data.features
+  const tasks = shown?.tasks ?? data.tasks
+  const layout = useMemo(() => dagLayout({ features, tasks }), [features, tasks])
+  const preds = useMemo(() => taskPredecessors({ features, tasks }), [features, tasks])
+  const observations = useMemo(() => {
+    const map = new Map(data.observation.tasks.map((obs) => [obs.taskId, obs]))
+    // 补丁新增的任务还没有观测：按任务本身补一条空观测。
+    for (const task of tasks) {
+      if (map.has(task.taskId)) continue
+      map.set(task.taskId, {
+        taskId: task.taskId,
+        featureId: task.featureId,
+        title: task.title,
+        status: task.status,
+        attempts: task.attempts,
+        sessionId: null,
+        topicId: null,
+        dispatchedAt: null,
+        finishedAt: null,
+        lastProgressAt: null,
+        activeMinutes: null,
+        tokens: null,
+        estimateTokens: task.contract.estimate.tokens,
+      })
+    }
+    return map
+  }, [data.observation, tasks])
   const utcOffset = effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params.utcOffsetMinutes
   const current = selected === null ? null : (observations.get(selected) ?? null)
 
   // 与选中节点相连的任务（含自己）；其余节点变淡。
+  // 预览时边取叠加结果（含删掉的边），否则取布局的边。
+  const drawnEdges = useMemo(
+    () => shown?.edges ?? layout.edges.map((edge) => ({ ...edge, diff: 'kept' as const })),
+    [shown, layout.edges],
+  )
   const linked = useMemo(() => {
     if (selected === null) return null
     const set = new Set<string>([selected])
-    for (const edge of layout.edges) {
+    for (const edge of drawnEdges) {
       if (edge.from === selected) set.add(edge.to)
       if (edge.to === selected) set.add(edge.from)
     }
     return set
-  }, [layout.edges, selected])
+  }, [drawnEdges, selected])
 
   const nodes: TaskNode[] = layout.nodes.flatMap((node) => {
     const obs = observations.get(node.taskId)
@@ -107,7 +153,7 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
       id: node.taskId,
       type: 'task' as const,
       position: { x: PAD + node.layer * (NODE_W + GAP_X), y: PAD + node.order * (NODE_H + GAP_Y) },
-      data: { obs, dim: linked !== null && !linked.has(node.taskId) },
+      data: { obs, dim: linked !== null && !linked.has(node.taskId), diff: shown?.nodes.get(node.taskId) ?? null },
       width: NODE_W,
       height: NODE_H,
       selected: node.taskId === selected,
@@ -116,13 +162,14 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
       ariaLabel: `${node.taskId} ${obs.title} ${TASK_STATUS_LABEL[obs.status]}`,
     }]
   })
-  const edges: Edge[] = layout.edges.map((edge) => {
+  const edges: Edge[] = drawnEdges.map((edge) => {
     const hot = selected !== null && (edge.from === selected || edge.to === selected)
+    const diff = edge.diff === 'kept' ? '' : ` cwl-dag-edge-${edge.diff}`
     return {
       id: `${edge.from}->${edge.to}`,
       source: edge.from,
       target: edge.to,
-      className: `cwl-dag-edge cwl-dag-edge-${edge.via}${hot ? ' cwl-dag-edge-hot' : ''}`,
+      className: `cwl-dag-edge cwl-dag-edge-${edge.via}${diff}${hot ? ' cwl-dag-edge-hot' : ''}`,
       selectable: false,
       focusable: false,
     }
@@ -150,6 +197,46 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
   }, [graphW, graphH, height])
 
   const currentWorkItem = current === null ? null : (data.tasks.find((task) => task.taskId === current.taskId)?.workItemId ?? null)
+  const currentDiff = current === null ? null : (shown?.nodes.get(current.taskId) ?? null)
+
+  const patchBar = proposal === null || overlay === null ? null : (
+    <div className="cwl-dag-patch" data-testid="dag-patch" role="group" aria-label="待批准的补丁">
+      <Chip className="cwl-chip" tone="warn">待批准</Chip>
+      <span className="cwl-dag-patch-title" title={proposal.patch.reason}>补丁：{patchTitle(proposal.patch.reason)}</span>
+      <span className="cwl-dag-patch-counts" data-testid="dag-patch-counts">
+        新增 {overlay.counts.added} · 修改 {overlay.counts.changed} · 取消 {overlay.counts.removed}
+      </span>
+      <Button
+        className="cwl-btn"
+        variant="ghost"
+        testId="dag-patch-toggle"
+        ariaPressed={previewOn}
+        onClick={() => setPreviewOn((on) => !on)}
+      >
+        {previewOn ? '隐藏预览' : '预览补丁'}
+      </Button>
+      {onResolveInbox === undefined ? null : (
+        <>
+          <Button
+            className="cwl-btn"
+            variant="secondary"
+            testId="dag-patch-reject"
+            onClick={() => onResolveInbox(proposal.inboxItemId, 'reject_patch')}
+          >
+            驳回
+          </Button>
+          <Button
+            className="cwl-btn"
+            variant="primary"
+            testId="dag-patch-apply"
+            onClick={() => onResolveInbox(proposal.inboxItemId, 'apply_patch')}
+          >
+            批准补丁
+          </Button>
+        </>
+      )}
+    </div>
+  )
 
   if (layout.nodes.length === 0) {
     return (
@@ -161,6 +248,7 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
 
   return (
     <div className="cwl-dag" data-testid="plan-dag">
+      {patchBar}
       <div className="cwl-dag-canvas" style={{ height }} data-testid="dag-canvas" ref={canvasRef}>
         <ReactFlow<TaskNode, Edge>
           nodes={nodes}
@@ -197,6 +285,11 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
             <Chip className="cwl-chip" tone={TASK_STATUS_TONE[current.status]}>
               {TASK_STATUS_LABEL[current.status]}
             </Chip>
+            {currentDiff === null ? null : (
+              <Chip className="cwl-chip" tone={currentDiff === 'removed' ? 'danger' : currentDiff === 'added' ? 'ok' : 'warn'}>
+                {DIFF_LABEL[currentDiff]}
+              </Chip>
+            )}
             {currentWorkItem === null ? null : (
               <Button
                 className="cwl-btn"

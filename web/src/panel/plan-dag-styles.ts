@@ -60,4 +60,20 @@ ${FLOW_BASE_CSS}
 .cwl-dag-fact { display: flex; gap: 6px; min-width: 0; font-size: 12px; }
 .cwl-dag-fact dt { color: var(--cwk-muted); flex-shrink: 0; }
 .cwl-dag-fact dd { margin: 0; color: var(--cwk-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* P5 补丁预览 */
+.cwl-dag-patch {
+  display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap;
+  padding: 6px 8px 6px 10px; border-radius: var(--cwk-radius-md); background: var(--cwk-warnSoft);
+}
+.cwl-dag-patch-title { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--cwk-ink); }
+.cwl-dag-patch-counts { font-size: 12px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
+.cwl-dag-patch .cwl-btn { flex-shrink: 0; height: 26px; padding: 0 10px; }
+.cwl-dag-node[data-diff="added"] { outline: 1.5px dashed var(--cwk-success); outline-offset: -1.5px; background: var(--cwk-successSoft); }
+.cwl-dag-node[data-diff="changed"] { outline: 1.5px solid var(--cwk-warn); outline-offset: -1.5px; }
+.cwl-dag-node[data-diff="removed"] { opacity: 0.55; outline: 1.5px dashed var(--cwk-danger); outline-offset: -1.5px; }
+.cwl-dag-node[data-diff="removed"] .cwl-dag-node-title { text-decoration: line-through; }
+.cwl-dag-node[data-diff] .cwl-dag-node-meta { color: var(--cwk-ink); }
+.cwl-dag-canvas .cwl-dag-edge-added .react-flow__edge-path { stroke: var(--cwk-success); stroke-width: 1.75; }
+.cwl-dag-canvas .cwl-dag-edge-removed .react-flow__edge-path { stroke: var(--cwk-danger); stroke-dasharray: 3 3; opacity: 0.7; }
 `

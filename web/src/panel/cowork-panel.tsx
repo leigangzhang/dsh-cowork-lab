@@ -107,7 +107,16 @@ export function CoworkPanel({
                 })
               }}
             />
-            {livePlanView === null ? null : <PlanViews data={livePlanView} />}
+            {livePlanView === null ? null : (
+              <PlanViews
+                data={livePlanView}
+                onResolveInbox={(itemId, actionId) => {
+                  void live.resolveInbox(itemId, actionId, '').catch((error: unknown) => {
+                    console.error('补丁操作失败', error)
+                  })
+                }}
+              />
+            )}
             <RunParamsCard plan={livePlan} onSave={(patch) => live.setRunParams(livePlan.planId, patch)} />
           </>
         ) : null}
