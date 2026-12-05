@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: open
+status: claimed
 writeSet: [src/core/plan-patch.ts, src/core/plan-submit.ts, src/core/merge-permit.ts, tests/rules/plan-patch.pending, tests/rules/plan-submit.pending, tests/rules/merge-permit.pending]
 accept: [npm run check]
 dependsOn: []
