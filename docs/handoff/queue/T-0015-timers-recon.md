@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: recon
 phase: P2
-status: open
+status: delivered
 writeSet: [docs/handoff/probes/P2-a.md]
 accept: [npm run handoff -- check]
 dependsOn: []
@@ -29,3 +29,20 @@ P0 留下的两项实测，P2 开工前要补；外加一项对照。结果写�
 ## 交付
 
 ## 评审
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 交付物：新建 `docs/handoff/probes/P2-a.md`（结论 → 证据 → 本会话实测）。提交 `4fb4a66`。
+- 覆盖：
+  - 休眠/唤醒：`ctx.interval` 是 `setInterval` 包装，醒来只补一次、不补跑历史周期；`ctx.schedule` 持久化、醒来/重启后按 due 扫描补投一次，重复任务只补最近一次；看门狗第一 tick 会因墙钟跳变误报，报告给了“恢复 tick 抑制 + overrun 活跃时间”建议。
+  - 冷恢复：interval 进程内、需重建；schedule 由宿主持久化并在启动时 `requestDrive()`；`session/list` 重启后能列出会话，但冷会话 `running` 恒 false、没有 `lastEventAt`（`updatedAt` 不是最后事件时间）；待决审批没有持久化状态，重启后只剩未配对的 `approval/asked`，`pendingApprovalSince` 不能从 `session/list` 直接取；另记了“打开回合在下一条输入到达时才补 `turn/end interrupted`”。
+  - 对照设计稿：R1、R2、R3、R6–R11 规则没有；R4 审批 2 vs 3 分钟且只提醒一次；R5 停滞 15 vs 10 分钟且不看后台作业/用户交互；注入冷却 10 vs 5 分钟；规则多出 stale_dispatch / silent_idle / policies_behind / 超限 mark_suspect。每条一行，建议已写进报告。
+- 证据来源：运行中的宿主是 dsh 0.2.1-rc.2；源码按 tag `dsh-v0.2.1-rc.2` 取行号。日志扫了 `~/.dsh/sessions` 下 1142 个会话，只读事件类型和时间，未落盘解压副本；实测用 `SIGSTOP` 冻结 6 秒验证 interval 只补一次。真实合盖与真实重启按约束未做，报告里写了「待用户实测」的操作步骤。
+- 验收（accept：`npm run handoff -- check`）：
+
+```text
+✓ 23 张工单，格式与写集合检查通过
+```
+
+- diff 摘要：只新增 `docs/handoff/probes/P2-a.md`；未改宿主源码、未改规则/用例/协议，未读凭据或 profile。
+- 协议缺口 / 用例异议：无规则用例异议。协议缺口已写进报告：`ObservedSession.pendingApprovalSince` 没有现成数据源，且 `ask_user_question` / 计划批准这类用户等待没有对应字段；是否扩成 `pendingInteractionSince` 需 Claude 决定（另开 protocol-gap 或由 P2 决定）。
