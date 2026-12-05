@@ -9,6 +9,7 @@ import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
 import type { HostContext, SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
+import { TopicList } from './topic-list.tsx'
 
 export const PANEL_TABS = [
   { id: 'plan', label: '计划', empty: '还没有计划。在主会话里描述目标，或导入一份外部计划。' },
@@ -71,9 +72,13 @@ export function CoworkPanel({
       </div>
       <div className="cwl-panel-body" id={`cwl-panel-${tab.id}`} role="tabpanel" data-testid={`panel-body-${tab.id}`}>
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
-        <EmptyState className="cwl-empty" role="status" testId="panel-empty">
-          {tab.empty}
-        </EmptyState>
+        {tab.id === 'topics' && demo !== null ? <TopicList items={demo.topics} /> : null}
+        {/* 主题页有演示数据时列表替换空状态；计划页保持 Claude 现行基线里的呈现。 */}
+        {tab.id === 'topics' && demo !== null ? null : (
+          <EmptyState className="cwl-empty" role="status" testId="panel-empty">
+            {tab.empty}
+          </EmptyState>
+        )}
       </div>
       <footer className="cwl-panel-status" data-testid="stream-status">
         <span data-testid="stream-connected">{state.connected ? '已连接' : '连接中'}</span>
