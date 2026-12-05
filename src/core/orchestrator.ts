@@ -230,6 +230,18 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       }
     }
 
+    // 计划收尾：重新取快照，全部任务都已结束（且至少一个 done）的 active 计划置为 done。
+    // 全部 cancelled 说明没人正常完成，留给 master 决定。
+    const after = await store.snapshot()
+    for (const plan of after.plans.values()) {
+      if (plan.status !== 'active') continue
+      const planTasks = [...after.tasks.values()].filter((task) => task.planId === plan.planId)
+      if (planTasks.length === 0) continue
+      if (!planTasks.every((task) => task.status === 'done' || task.status === 'cancelled')) continue
+      if (!planTasks.some((task) => task.status === 'done')) continue
+      await store.setPlanStatus(plan.planId, 'done', 'all_tasks_done')
+    }
+
     return { dispatched, failed, waiting: round.waiting, skipped: round.skipped }
   }
 
