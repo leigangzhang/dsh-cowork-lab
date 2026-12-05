@@ -82,7 +82,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 .cwl-host-tab:focus-visible, .cwl-panel-tab:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: -2px; border-radius: var(--cwk-radius-xs); }
 .cwl-host-tab-body { flex: 1; min-height: 0; display: flex; }
 
-.cwl-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.cwl-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .cwl-panel-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
 .cwl-empty {
   padding: 24px 16px;
