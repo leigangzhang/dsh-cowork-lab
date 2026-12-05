@@ -20,6 +20,7 @@ import {
   anchorFromRange,
   createInboxResolver,
   createOrchestrator,
+  createPatchCommands,
   createPlanStore,
   createReconciler,
   createRunParamsCommand,
@@ -32,9 +33,11 @@ import {
   projectWorkItems,
   workItemView,
   type InboxResolver,
+  type PatchCommands,
   type PlanStore,
   type Projection,
   type SetRunParamsResult,
+  type SubmitPatchResult,
   type WorkItemCommands,
   type WorkItemProjection,
 } from '../../../src/core/index.ts'
@@ -48,6 +51,7 @@ import {
   type PanelSnapshot,
   type Plan,
   type PlanDraft,
+  type PlanPatch,
   type Policy,
   type ProjectId,
   type RunParams,
@@ -207,6 +211,62 @@ function seedDraft(): PlanDraft {
   }
 }
 
+/** T-0034 的演示补丁：T2 拆成亮 / 暗两步，并补一条回归任务；manual 计划会把它变成待批准提案。 */
+function seedPatch(baseRev: number): PlanPatch {
+  const inScope = ['e2e/inbox-unified.spec.ts']
+  return {
+    planId: PLAN_ID,
+    baseRev,
+    reason: '收件箱截图基线拆成两步，并补一个回归任务',
+    ops: [
+      {
+        op: 'split',
+        taskId: 'T2',
+        into: [
+          {
+            taskId: 'T2a',
+            featureId: 'F-inbox',
+            title: '收件箱亮色基线',
+            dependsOn: [BLOCKED_TASK],
+            contract: taskContract({
+              objective: '补齐统一收件箱的亮色截图基线',
+              acceptance: ['亮色宽 / 窄'],
+              inScope,
+            }),
+          },
+          {
+            taskId: 'T2b',
+            featureId: 'F-inbox',
+            title: '收件箱暗色基线',
+            dependsOn: ['T2a'],
+            contract: taskContract({
+              objective: '补齐统一收件箱的暗色截图基线',
+              acceptance: ['暗色宽 / 窄'],
+              inScope,
+            }),
+          },
+        ],
+      },
+      {
+        op: 'add',
+        tasks: [
+          {
+            taskId: 'T5',
+            featureId: 'F-inbox',
+            title: '收件箱回归',
+            dependsOn: ['T2b'],
+            contract: taskContract({
+              objective: '补一条统一收件箱的回归用例',
+              acceptance: ['拆成两步后收件箱仍可用'],
+              inScope,
+            }),
+          },
+        ],
+      },
+    ],
+  }
+}
+
 export interface LiveSnapshot {
   readonly projection: Projection
   readonly plan: Plan | null
@@ -221,6 +281,8 @@ export interface LiveCore {
   now(): IsoTime
   snapshot(): Promise<PanelSnapshot>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
+  /** 提交补丁（actor planner）：直接应用或变成待批准提案。 */
+  submitPatch(patch: PlanPatch): Promise<SubmitPatchResult>
   setRunParams(planId: string, patch: Partial<RunParams>): Promise<SetRunParamsResult>
   /** 工作项的七条命令：加批注、回复、解决、让主题修改、提建议、处理建议、改版。 */
   readonly workItems: WorkItemCommands
@@ -251,13 +313,17 @@ export function pickPlan(projection: Projection): Plan | null {
   return plans[0] ?? null
 }
 
-export function createLiveCore(stream: SimulatedEventStream): LiveCore {
+export function createLiveCore(
+  stream: SimulatedEventStream,
+  options: { readonly demoPatch?: boolean } = {},
+): LiveCore {
   const ports = createMemoryPorts(START)
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
   let assignmentSeq = 0
   let messageSeq = 0
   let inboxSeq = 0
+  let proposalSeq = 0
   const newInboxItemId = (): InboxItemId => `I${++inboxSeq}`
 
   const orchestrator = createOrchestrator({
@@ -280,6 +346,13 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
   })
   const reconciler = createReconciler({ projectId: PROJECT_ID, ports, store, newInboxItemId })
   const resolver: InboxResolver = createInboxResolver({ projectId: PROJECT_ID, ports, store })
+  const patches: PatchCommands = createPatchCommands({
+    projectId: PROJECT_ID,
+    ports,
+    pathExists: () => true,
+    newProposalId: () => `PP${++proposalSeq}`,
+    newInboxItemId,
+  })
   const runParams = createRunParamsCommand({ projectId: PROJECT_ID, ports, store })
 
   let threadSeq = 0
@@ -489,6 +562,16 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
       rationale: '把「选择视图」说清楚，避免和切换计划混淆。',
     })
 
+    // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。
+    if (options.demoPatch === true) {
+      const current = (await store.snapshot()).plans.get(PLAN_ID)
+      if (current === undefined) throw new Error(`live 演示补丁的计划不存在：${PLAN_ID}`)
+      const submitted = await patches.submitPatch(seedPatch(current.rev), 'planner')
+      if (submitted.status !== 'proposed') {
+        throw new Error(`live 演示补丁未成为提案：${submitted.status}`)
+      }
+    }
+
     return ports.events.head()
   }
 
@@ -528,7 +611,29 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
     },
 
     async resolveInbox(itemId, actionId, note) {
+      // 补丁提案的批准 / 驳回走 plan-submit，不走通用收件箱处置器。
+      if (actionId === 'apply_patch' || actionId === 'reject_patch') {
+        const projection = await store.snapshot()
+        const item = projection.inbox.get(itemId)
+        if (item?.kind === 'replan') {
+          const proposal = [...projection.proposals.values()].find(
+            (candidate) => candidate.inboxItemId === itemId,
+          )
+          if (proposal !== undefined) {
+            await patches.resolveProposal(
+              proposal.proposalId,
+              actionId === 'apply_patch' ? 'apply' : 'reject',
+              note,
+            )
+            return
+          }
+        }
+      }
       await resolver.resolve({ itemId, actionId, note })
+    },
+
+    submitPatch(patch) {
+      return patches.submitPatch(patch, 'planner')
     },
 
     setRunParams(planId, patch) {
