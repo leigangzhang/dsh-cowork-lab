@@ -28,7 +28,7 @@ T-0033 完成后做。把补丁命令接进 `?demo=live` 的浏览器内核心�
 ## 约束
 
 - 不改 `src/`、`web/src/panel/plan-dag*.tsx`、`patch-preview.ts`、`web/src/shared/`；协议不够用写 protocol-gap。
-- e2e 全绿且现有基线不变（`npm run e2e`）；本单不新增截图基线（补丁预览的 e2e 和基线由 Claude 写）。
+- e2e 全绿且现有基线不变（`npm run e2e`）。`e2e/plan-patch.spec.ts` 是 Claude 写的验收：它的行为用例必须通过；它的 4 个截图基线用例（`plan-patch-*.png`）在基线生成前会报缺基线，属预期，不要生成或提交这些基线，在交付里注明即可（基线由 Claude 生成）。
 - 共用检出：只 `git add` writeSet 里的路径和本工单文件；提交推到 main。
 
 ## 交付
