@@ -4,6 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { MemorySessionHost } from '../../src/adapters/memory/index.ts'
 import { SimulatedEventStream } from '../../web/src/host/host-sim.ts'
 import { createLiveCore, type LiveCore } from '../../web/src/panel/live.ts'
 
@@ -83,4 +84,49 @@ test('live 演示补丁：驳回后计划不变、新任务不出现、提案 re
     after.inbox.find((item) => item.itemId === proposal.inboxItemId)?.resolvedAt !== null,
     true,
   )
+})
+
+type PromptInput = Parameters<MemorySessionHost['prompt']>[0]
+
+test('live 演示补丁：批准取消在跑任务后给它的会话 steer 一句', async () => {
+  const calls: PromptInput[] = []
+  const original = MemorySessionHost.prototype.prompt
+  MemorySessionHost.prototype.prompt = async function (this: MemorySessionHost, input: PromptInput) {
+    calls.push(input)
+    return original.call(this, input)
+  }
+  try {
+    const live = await setup()
+    const before = await live.snapshot()
+    const livePlan = before.plans[0]
+    assert.ok(livePlan !== undefined)
+
+    const submitted = await live.submitPatch({
+      planId: livePlan.planId,
+      baseRev: livePlan.rev,
+      reason: '方向变了',
+      ops: [{ op: 'cancel', taskIds: ['T3'], reason: '' }],
+    })
+    assert.equal(submitted.status, 'proposed')
+
+    const withCancel = await live.snapshot()
+    const proposal = withCancel.patchProposals.find(
+      (candidate) => candidate.status === 'open' && candidate.patch.ops.some((op) => op.op === 'cancel'),
+    )
+    assert.ok(proposal !== undefined)
+
+    calls.length = 0
+    await live.resolveInbox(proposal.inboxItemId, 'apply_patch', '')
+
+    assert.equal(calls.length, 1)
+    const prompt = calls[0]
+    assert.ok(prompt !== undefined)
+    assert.equal(prompt.mode, 'steer')
+    assert.match(
+      prompt.text,
+      /^【取消】T3：计划补丁 rev \d+ 取消了这个任务（方向变了），请停止相关工作，不用再上报。$/,
+    )
+  } finally {
+    MemorySessionHost.prototype.prompt = original
+  }
 })

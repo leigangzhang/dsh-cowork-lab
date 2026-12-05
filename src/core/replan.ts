@@ -37,7 +37,6 @@ import type {
   SessionId,
   TaskId,
 } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
 import type { PatchInput, PatchResult } from './plan-patch.ts'
 import type { PlanStore } from './plan-store.ts'
 
@@ -53,22 +52,111 @@ export interface PatchNotice {
   readonly text: string
 }
 
-export function replanBrief(_input: Pick<PatchInput, 'plan' | 'features' | 'tasks'>, _request: ReplanRequest): string {
-  throw new NotImplementedError('replanBrief（P5）')
+function joinOrNone(values: readonly string[]): string {
+  return values.length === 0 ? '无' : values.join('、')
+}
+
+function planEnded(plan: PatchInput['plan']): CoworkPlanResult {
+  return {
+    ok: false,
+    planId: plan.planId,
+    rev: plan.rev,
+    status: plan.status,
+    summary: `计划已结束：${plan.status}`,
+    issues: [],
+  }
+}
+
+export function replanBrief(input: Pick<PatchInput, 'plan' | 'features' | 'tasks'>, request: ReplanRequest): string {
+  const { plan, features, tasks } = input
+  const reason = request.reason.trim()
+  const lines = [
+    `【重规划】计划 ${plan.planId} rev ${plan.rev}：${plan.goal}`,
+    `原因：${reason === '' ? '未说明' : reason}`,
+    `相关任务：${joinOrNone(request.taskIds)}`,
+    'Feature：',
+    ...features.map(
+      (feature) => `- ${feature.featureId}｜${feature.title}｜依赖 ${joinOrNone(feature.dependsOn)}｜范围 ${joinOrNone(feature.ownedScope)}`,
+    ),
+    '任务：',
+    ...tasks
+      .filter((task) => task.status !== 'cancelled')
+      .map(
+        (task) => `- ${task.taskId}｜${task.featureId}｜${task.status}｜依赖 ${joinOrNone(task.dependsOn)}｜${task.title}`,
+      ),
+  ]
+  const cancelled = tasks.filter((task) => task.status === 'cancelled').map((task) => task.taskId)
+  if (cancelled.length > 0) lines.push(`已取消（id 不能再用）：${cancelled.join('、')}`)
+  lines.push('可改：pending、ready、replanning 的任务；其他未结束的任务只能 cancel。')
+  lines.push(
+    `只提交增量：cowork_plan_submit { kind: 'patch', patch: { planId: '${plan.planId}', baseRev: ${plan.rev}, reason, ops } }`,
+  )
+  return lines.join('\n')
 }
 
 export async function replanAction(
-  _store: PlanStore,
-  _params: Extract<CoworkPlanParams, { readonly action: 'replan' }>,
+  store: PlanStore,
+  params: Extract<CoworkPlanParams, { readonly action: 'replan' }>,
 ): Promise<CoworkPlanResult> {
-  throw new NotImplementedError('replanAction（P5）')
+  const snapshot = await store.snapshot()
+  const plan = snapshot.plans.get(params.planId)
+  if (plan === undefined) {
+    return {
+      ok: false,
+      planId: null,
+      rev: null,
+      status: null,
+      summary: `计划不存在：${params.planId}`,
+      issues: [],
+    }
+  }
+  if (plan.status === 'done' || plan.status === 'cancelled') return planEnded(plan)
+
+  const features = [...snapshot.features.values()].filter((feature) => feature.planId === plan.planId)
+  const tasks = [...snapshot.tasks.values()].filter((task) => task.planId === plan.planId)
+  const taskIds = params.taskIds ?? []
+  const taskIdSet = new Set(tasks.map((task) => task.taskId))
+  const unknown = taskIds.filter((taskId) => !taskIdSet.has(taskId))
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      planId: plan.planId,
+      rev: plan.rev,
+      status: plan.status,
+      summary: `任务不在计划里：${unknown.join('、')}`,
+      issues: [],
+    }
+  }
+
+  return {
+    ok: true,
+    planId: plan.planId,
+    rev: plan.rev,
+    status: plan.status,
+    summary: `已准备重规划：${plan.planId} rev ${plan.rev}。派生 planner 子代理并把 plannerBrief 交给它。`,
+    issues: [],
+    plannerBrief: replanBrief({ plan, features, tasks }, { reason: params.reason, taskIds }),
+  }
 }
 
 export function patchNotices(
-  _patch: PlanPatch,
-  _toRev: number,
-  _result: Pick<PatchResult, 'releases'>,
-  _assignments: readonly Assignment[],
+  patch: PlanPatch,
+  toRev: number,
+  result: Pick<PatchResult, 'releases'>,
+  assignments: readonly Assignment[],
 ): PatchNotice[] {
-  throw new NotImplementedError('patchNotices（P5）')
+  const firstLine = (patch.reason.split('\n')[0] ?? '').trim()
+  const title = firstLine === '' ? '未说明原因' : firstLine
+  const notices: PatchNotice[] = []
+  for (const release of result.releases) {
+    const assignment = assignments.find((candidate) => candidate.assignmentId === release.assignmentId)
+    if (assignment === undefined || assignment.sessionId === null) continue
+    notices.push({
+      taskId: assignment.taskId,
+      sessionId: assignment.sessionId,
+      mode: 'steer',
+      text: `【取消】${assignment.taskId}：计划补丁 rev ${toRev} 取消了这个任务（${title}），请停止相关工作，不用再上报。`,
+    })
+  }
+  return notices
 }
