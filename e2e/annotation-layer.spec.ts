@@ -3,7 +3,8 @@
  * 种子：批注 TH1（你 + 主题回复）、回应它的建议 SG1、主题主动建议 SG2。
  * 行为：贴边卡与高亮、展开卡片回复与「让主题修改」、选中文字加批注 / 提建议、接受建议后批注失效、
  * 修订视图拒绝建议、窄栏收成标记轨。
- * 截图基线：批注展开（阅读）与修订视图 × 亮 / 暗 × 宽 / 窄。
+ * 编辑态：点块就地编辑（T-0031 的 BlockEditor），保存后批注重定位。
+ * 截图基线：批注展开（阅读）、修订视图、编辑态 × 亮 / 暗 × 宽 / 窄。
  */
 import { expect, test, type Page } from '@playwright/test'
 
@@ -188,6 +189,29 @@ test('窄栏：卡片收成标记轨，点标记浮出当前卡', async ({ page 
   await expect(page.getByTestId('annotation-card-TH1')).toHaveCount(0)
 })
 
+test('编辑态：点块就地编辑，保存后版本 + 1，批注随改动重定位', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  await page.getByTestId('work-item-mode-edit').click()
+  await expect(page.getByTestId('editable-document')).toBeVisible()
+  // 代码块（第 15–18 行）是一个顶层块。
+  await expect(page.getByTestId('edit-block-15')).toContainText('store.snapshot()')
+  await page.getByTestId('edit-block-3').click()
+  const editor = page.getByTestId('edit-block-active').locator('.cm-content')
+  await expect(editor).toContainText('列表视图把 Feature 分组')
+  await editor.click()
+  await page.keyboard.press('ControlOrMeta+Home')
+  await page.keyboard.type('注意：')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect(page.getByTestId('edit-block-active')).toHaveCount(0)
+  await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
+  await expect(page.getByTestId('edit-block-3')).toContainText('注意：列表视图把 Feature 分组')
+
+  await page.getByTestId('work-item-mode-read').click()
+  await expect(page.getByTestId('annotation-moved-TH1')).toHaveText('位置已更新')
+  await expect(page.getByTestId('work-item-suggestion-count')).toHaveText('2 条待处理建议')
+})
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     test(`截图基线：批注展开 / ${theme} / ${size}`, async ({ page }) => {
@@ -205,6 +229,16 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByTestId('work-item-mode-review').click()
       await expect(page.getByTestId('suggestion-source')).toBeVisible()
       await expect(page).toHaveScreenshot(`suggestion-review-${theme}-${size}.png`, { fullPage: true })
+    })
+
+    test(`截图基线：编辑态 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await openWorkItem(page, theme === 'dark' ? '&theme=dark' : '')
+      await page.getByTestId('work-item-mode-edit').click()
+      await page.getByTestId('edit-block-3').click()
+      await expect(page.getByTestId('edit-block-active').locator('.cm-content')).toBeVisible()
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`work-item-edit-${theme}-${size}.png`, { fullPage: true })
     })
   }
 }
