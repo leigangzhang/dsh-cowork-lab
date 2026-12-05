@@ -46,9 +46,19 @@
  * 三、finding 字段：kind、key、assignmentId、taskId、sessionId（assignment 的，可为 null）、action、evidence。
  *    evidence 是给人看的一句话，用例不比对。孤儿评审（orphan_reviewer）不在这里判断，由对账按评审记录处理。
  */
-import type { Assignment, AssignmentId, IsoTime, Plan, SessionId, Task, TaskId, WatchdogSignalKind } from '../protocol/index.ts'
+import type {
+  Assignment,
+  AssignmentId,
+  IsoTime,
+  Plan,
+  SessionId,
+  Task,
+  TaskId,
+  WatchdogAction,
+  WatchdogSignalKind,
+} from '../protocol/index.ts'
+export type { WatchdogAction } from '../protocol/index.ts'
 import type { ObservedSession } from '../ports/index.ts'
-import { NotImplementedError } from './errors.ts'
 
 /** 审批挂起多久后进收件箱（分钟）。 */
 export const APPROVAL_ALERT_AFTER_MINUTES = 2
@@ -81,8 +91,6 @@ export interface WatchdogInput {
   readonly handledKeys: readonly string[]
 }
 
-export type WatchdogAction = 'status_query' | 'mark_suspect' | 'reclaim' | 'resend_policies' | 'alert'
-
 export interface WatchdogFinding {
   readonly kind: WatchdogSignalKind
   /** 去重键，见文件头。 */
@@ -95,6 +103,210 @@ export interface WatchdogFinding {
   readonly evidence: string
 }
 
-export function evaluateLeases(_input: WatchdogInput): readonly WatchdogFinding[] {
-  throw new NotImplementedError('evaluateLeases')
+const MINUTE_MS = 60_000
+
+/** 不计时的任务状态：主题已交付，时限暂停。 */
+const UNTIMED_TASK_STATUSES: ReadonlySet<Task['status']> = new Set(['blocked', 'reported', 'in_review', 'merge_ready'])
+
+function elapsedMinutes(now: IsoTime, at: IsoTime): number {
+  return (Date.parse(now) - Date.parse(at)) / MINUTE_MS
+}
+
+/** 时限比较：elapsed ≥ limit 即触发。 */
+function reached(now: IsoTime, at: IsoTime, limitMinutes: number): boolean {
+  return elapsedMinutes(now, at) >= limitMinutes
+}
+
+/** 滑动窗口：at > now − windowMinutes（严格大于）。 */
+function withinWindow(now: IsoTime, at: IsoTime, windowMinutes: number): boolean {
+  return Date.parse(at) > Date.parse(now) - windowMinutes * MINUTE_MS
+}
+
+/** 证据里的分钟数；不用精确到毫秒。 */
+function formatMinutes(minutes: number): string {
+  return `${Math.round(minutes * 10) / 10}`
+}
+
+interface LeaseSignal {
+  readonly kind: WatchdogSignalKind
+  /** 用来算 elapsed 的时间点。 */
+  readonly at: IsoTime
+  readonly limitMinutes: number
+}
+
+/** 第 4 步：取第一个成立的时限信号。 */
+function leaseSignal(assignment: Assignment, session: ObservedSession, now: IsoTime): LeaseSignal | null {
+  const { deadlines } = assignment
+  const dispatchedAt = assignment.dispatchedAt ?? assignment.reservedAt
+
+  if (assignment.state === 'dispatched' && !session.running) {
+    if (reached(now, dispatchedAt, deadlines.dispatchToStartMinutes)) {
+      return { kind: 'stale_dispatch', at: dispatchedAt, limitMinutes: deadlines.dispatchToStartMinutes }
+    }
+  }
+
+  if (assignment.state === 'running' && !session.running && session.lastEventAt !== null) {
+    const idleSince = session.lastEventAt
+    const reportedAfterIdle =
+      assignment.lastProgressAt !== null && Date.parse(assignment.lastProgressAt) >= Date.parse(idleSince)
+    if (!reportedAfterIdle && reached(now, idleSince, deadlines.reportGraceMinutes)) {
+      return { kind: 'silent_idle', at: idleSince, limitMinutes: deadlines.reportGraceMinutes }
+    }
+  }
+
+  if (assignment.state === 'running' && session.running) {
+    const lastProgressAt = assignment.lastProgressAt ?? assignment.startedAt ?? dispatchedAt
+    if (reached(now, lastProgressAt, deadlines.heartbeatMinutes)) {
+      return { kind: 'stalled', at: lastProgressAt, limitMinutes: deadlines.heartbeatMinutes }
+    }
+  }
+
+  return null
+}
+
+/** 注入限频：60 分钟内 ≥ INJECTIONS_PER_HOUR 次。 */
+function injectionCapReached(now: IsoTime, sessionId: SessionId, injections: WatchdogInput['injections']): boolean {
+  const recentCount = injections.filter(
+    (injection) => injection.sessionId === sessionId && withinWindow(now, injection.at, 60),
+  ).length
+  return recentCount >= INJECTIONS_PER_HOUR
+}
+
+/** 冷却内：最近一次注入在 INJECTION_COOLDOWN_MINUTES 分钟内。 */
+function inInjectionCooldown(now: IsoTime, sessionId: SessionId, injections: WatchdogInput['injections']): boolean {
+  const lastAt = mostRecentAt(
+    injections.filter((injection) => injection.sessionId === sessionId).map((injection) => injection.at),
+  )
+  return lastAt !== null && withinWindow(now, lastAt, INJECTION_COOLDOWN_MINUTES)
+}
+
+function mostRecentAt(times: readonly IsoTime[]): IsoTime | null {
+  let latest: IsoTime | null = null
+  for (const at of times) {
+    if (latest === null || Date.parse(at) > Date.parse(latest)) latest = at
+  }
+  return latest
+}
+
+export function evaluateLeases(input: WatchdogInput): readonly WatchdogFinding[] {
+  const { now, handledKeys, openQueries, injections } = input
+  const handled = new Set(handledKeys)
+  const tasksById = new Map(input.tasks.map((task) => [task.taskId, task]))
+  const plansById = new Map(input.plans.map((plan) => [plan.planId, plan]))
+  const sessionsById = new Map(input.sessions.map((session) => [session.sessionId, session]))
+  const findings: WatchdogFinding[] = []
+
+  for (const assignment of input.assignments) {
+    // 一、候选：只看 dispatched / running，任务必须存在且未结束。
+    if (assignment.state !== 'dispatched' && assignment.state !== 'running') continue
+    const task = tasksById.get(assignment.taskId)
+    if (task === undefined || task.status === 'done' || task.status === 'cancelled') continue
+
+    const sessionId = assignment.sessionId
+    const session = sessionId === null ? undefined : sessionsById.get(sessionId)
+    const base = { assignmentId: assignment.assignmentId, taskId: task.taskId, sessionId }
+
+    // 二.1 会话丢失：任务 blocked / suspect 也照样回收。
+    if (sessionId === null || session === undefined || session.archived) {
+      findings.push({
+        kind: 'lost_session',
+        key: `lost_session:${assignment.assignmentId}`,
+        ...base,
+        action: 'reclaim',
+        evidence: `会话 ${sessionId ?? '（未绑定）'} 不存在或已归档，回收租约`,
+      })
+      continue
+    }
+
+    // 二.2 审批挂起：停止后续所有检查（审批期间不注入、时限暂停）。
+    if (session.pendingApprovalSince !== null) {
+      const key = `approval_pending:${assignment.assignmentId}`
+      const waiting = elapsedMinutes(now, session.pendingApprovalSince)
+      if (waiting >= APPROVAL_ALERT_AFTER_MINUTES && !handled.has(key)) {
+        findings.push({
+          kind: 'approval_pending',
+          key,
+          ...base,
+          action: 'alert',
+          evidence: `会话 ${sessionId} 审批挂起 ${formatMinutes(waiting)} 分钟（≥ ${APPROVAL_ALERT_AFTER_MINUTES} 分钟）`,
+        })
+      }
+      continue
+    }
+
+    // 二.3 不计时的任务状态。
+    if (UNTIMED_TASK_STATUSES.has(task.status)) continue
+
+    // 二.4 时限信号与处置阶梯。
+    const signal = leaseSignal(assignment, session, now)
+    if (signal !== null) {
+      if (task.status !== 'suspect') {
+        const key = `${signal.kind}:${assignment.assignmentId}`
+        const action = decideLadderAction(assignment, sessionId, now, openQueries, injections)
+        if (action !== null) {
+          findings.push({
+            kind: signal.kind,
+            key,
+            ...base,
+            action,
+            evidence: `${signal.kind}：距 ${signal.at} 已 ${formatMinutes(elapsedMinutes(now, signal.at))} 分钟（≥ ${signal.limitMinutes} 分钟）`,
+          })
+        }
+      }
+      continue
+    }
+
+    // 二.5 overrun（墙钟超时）与二.6 policies 补发可以同时出现。
+    if (assignment.state === 'running' && assignment.startedAt !== null) {
+      const key = `overrun:${assignment.assignmentId}`
+      const running = elapsedMinutes(now, assignment.startedAt)
+      if (running >= assignment.deadlines.startToDoneMinutes && !handled.has(key)) {
+        findings.push({
+          kind: 'overrun',
+          key,
+          ...base,
+          action: 'alert',
+          evidence: `开工 ${formatMinutes(running)} 分钟未完成（≥ ${assignment.deadlines.startToDoneMinutes} 分钟）`,
+        })
+      }
+    }
+
+    const plan = plansById.get(task.planId)
+    if (plan !== undefined && plan.policiesRev > task.contract.policiesRev) {
+      const key = `policies_behind:${assignment.assignmentId}@${plan.policiesRev}`
+      const limited = injectionCapReached(now, sessionId, injections) || inInjectionCooldown(now, sessionId, injections)
+      if (!handled.has(key) && !limited) {
+        findings.push({
+          kind: 'policies_behind',
+          key,
+          ...base,
+          action: 'resend_policies',
+          evidence: `计划 policies 版本 ${plan.policiesRev} 比契约 ${task.contract.policiesRev} 新`,
+        })
+      }
+    }
+  }
+
+  return findings
+}
+
+/** 第 4 步的阶梯：null 表示本次不产生 finding。 */
+function decideLadderAction(
+  assignment: Assignment,
+  sessionId: SessionId,
+  now: IsoTime,
+  openQueries: WatchdogInput['openQueries'],
+  injections: WatchdogInput['injections'],
+): WatchdogAction | null {
+  const queryAt = mostRecentAt(
+    openQueries.filter((item) => item.assignmentId === assignment.assignmentId).map((item) => item.at),
+  )
+  if (queryAt !== null) {
+    // 询问后已过宽限期仍无回应：升级为 suspect；否则等回应。
+    return reached(now, queryAt, assignment.deadlines.reportGraceMinutes) ? 'mark_suspect' : null
+  }
+  // 限频超出：不再注入，直接上报；冷却内：等待下一次注入机会。
+  if (injectionCapReached(now, sessionId, injections)) return 'mark_suspect'
+  if (inInjectionCooldown(now, sessionId, injections)) return null
+  return 'status_query'
 }
