@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P2
-status: open
+status: delivered
 writeSet: [e2e/__screenshots__/inbox.spec.ts/, e2e/__screenshots__/inbox-unified.spec.ts/]
 accept: [npm run e2e]
 dependsOn: []
@@ -22,5 +22,19 @@ created: 2026-12-05
 - 交付时列出改了 / 新增了哪些基线，并看一张展开态（例如 `inbox-unified-expanded-light-narrow-darwin.png`）确认留言框和按钮位置与 linux 版一致。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 基线：`inbox.spec.ts` 更新 6 张既有 darwin 基线（`inbox-collapsed-{light,dark}-narrow-darwin.png`、`inbox-expanded-{light,dark}-{wide,narrow}-darwin.png`）；`inbox-unified.spec.ts` 新增 8 张 darwin 基线（`inbox-unified-{collapsed,expanded}-{light,dark}-{wide,narrow}-darwin.png`）。提交 `d964d7d`。
+- 验收（accept：`npm run e2e`）：
+
+```text
+  46 passed (2.4s)
+```
+
+  包含两份 inbox spec 的 24 个用例；`npm run check` 同时为 367 条 / 367 通过 / 0 失败 / 0 todo。
+- 截图检查：看了 `inbox-unified-expanded-light-narrow-darwin.png` 与对应的 linux 基线；受阻项展开后留言框、主操作「回复」与「取消任务」的位置和 linux 版一致，行首为「告警」，1024 窄屏没有撑出面板。
+- diff 摘要：只新增 / 更新 `e2e/__screenshots__/inbox.spec.ts/` 与 `e2e/__screenshots__/inbox-unified.spec.ts/` 下的 `-darwin.png`；未动 linux 基线、e2e 脚本和组件。
+- 协议缺口 / 用例异议：无。
 
 ## 评审
