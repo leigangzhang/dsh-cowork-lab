@@ -1,6 +1,6 @@
 # AGENTS.md — dsh-cowork-lab
 
-**新会话先读 [docs/super-agent-handoff.md](docs/super-agent-handoff.md)**（Claude 与 DSH 共用的交接文档），会话结束前把新决定补回去。
+**新会话先读 [docs/super-agent-handoff.md](docs/super-agent-handoff.md)**（Claude 与 DSH 共用的交接文档），再读它索引里当前阶段的 `docs/handoff/P*.md`；会话结束前把新决定和状态补进阶段文档。
 
 本仓库是 dsh-cowork Super-Agent 的原型。协议和核心代码定稿后原样迁回 dsh-cowork；原型壳、模拟适配器、演示数据可以丢弃。流程从轻：不走 PR 评审，不跑 dsh-cowork 的 invariants、fallow、change-scope、覆盖率门禁。
 
@@ -18,7 +18,7 @@
 | `web/src/panel/` | DSH（DAG、收件箱原位展开、批注层三个界面由 Claude 写） | 界面原型，定稿后迁回。 |
 | `web/src/shared/` | **不改** | 从 dsh-cowork 复制的共享控件和 theme.ts，见该目录 README。 |
 | `e2e/` | 脚本：两边都可以加；截图基线：按第 4 节更新 | 定稿后原样带回 dsh-cowork 当验收。 |
-| `docs/` | 两边 | `docs/protocol.md` 只有 Claude 改。`docs/super-agent-handoff.md` 两边都补，只追加新决定和状态；改已定的决定要先问用户。 |
+| `docs/` | 两边 | `docs/protocol.md` 只有 Claude 改。`docs/super-agent-handoff.md` 与 `docs/handoff/` 两边都补，只追加新决定和状态；改已定的决定要先问用户。 |
 
 并行会话按上表划分写集合；同一时刻一个目录只有一个会话在写。
 
