@@ -39,15 +39,20 @@ import type {
   CoworkTaskReportResult,
   InboxItemId,
   MessageId,
+  NewDomainEvent,
   ProjectId,
   SessionId,
   TaskId,
+  TaskStatus,
   TopicId,
 } from '../protocol/index.ts'
 import type { Ports, TopicDirectory } from '../ports/index.ts'
-import type { DispatchRound, DispatchRoundInput } from './dispatch-round.ts'
-import { NotImplementedError } from './errors.ts'
+import { renderDispatchText } from './contract-text.ts'
+import { planDispatchRound, type DispatchRound, type DispatchRoundInput } from './dispatch-round.ts'
+import { IllegalTransitionError } from './errors.ts'
 import type { PlanStore } from './plan-store.ts'
+import type { RouteCandidateScore } from './router.ts'
+import { handleTaskReport } from './task-report.ts'
 
 export interface OrchestratorDeps {
   readonly projectId: ProjectId
@@ -81,6 +86,219 @@ export interface Orchestrator {
   recordReview(taskId: TaskId, verdict: 'pass' | 'needs_revision', note: string): Promise<void>
 }
 
-export function createOrchestrator(_deps: OrchestratorDeps): Orchestrator {
-  throw new NotImplementedError('createOrchestrator')
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
+  const { projectId, ports, store, topics, masterSessionId, params } = deps
+
+  /** 一次 append；写入后把每条事件逐条推给面板。空批不调用 append。 */
+  const appendAndPublish = async (events: readonly NewDomainEvent[]): Promise<void> => {
+    if (events.length === 0) return
+    const written = await ports.events.append(events)
+    for (const event of written) ports.publisher.publish(projectId, { type: 'event', event })
+  }
+
+  const statusChanged = (
+    at: string,
+    taskId: TaskId,
+    from: TaskStatus,
+    to: TaskStatus,
+    cause: 'delivered' | 'dispatch_failed' | 'review_pass' | 'merged' | 'needs_revision',
+    note: string | null = null,
+  ): NewDomainEvent => ({
+    at,
+    projectId,
+    type: 'task.status_changed',
+    actor: 'plugin',
+    payload: { taskId, from, to, cause, note },
+  })
+
+  const runRound = async (): Promise<RoundReport> => {
+    const snapshot = await store.snapshot()
+    const plans = [...snapshot.plans.values()]
+    const features = [...snapshot.features.values()]
+    const tasks = [...snapshot.tasks.values()]
+    const assignments = [...snapshot.assignments.values()]
+    const now = ports.clock.now()
+
+    // 只给 active 计划里待调度、且所属 Feature 未绑定主题的任务打分，按快照顺序逐个调用。
+    const activePlanIds = new Set(plans.filter((plan) => plan.status === 'active').map((plan) => plan.planId))
+    const candidates: Record<TaskId, readonly RouteCandidateScore[]> = {}
+    for (const task of tasks) {
+      if (task.status !== 'pending' && task.status !== 'ready') continue
+      if (!activePlanIds.has(task.planId)) continue
+      const feature = snapshot.features.get(task.featureId)
+      if (feature === undefined || feature.topicId !== null) continue
+      candidates[task.taskId] = await topics.score(task, feature)
+    }
+
+    const topicList = await topics.list()
+    const round = planDispatchRound({
+      projectId,
+      now,
+      params,
+      plans,
+      features,
+      tasks,
+      assignments,
+      topics: topicList,
+      runtime: await topics.runtime(),
+      candidates,
+      newAssignmentId: deps.newAssignmentId,
+    })
+    await appendAndPublish(round.events)
+
+    const dispatched: {
+      taskId: TaskId
+      assignmentId: AssignmentId
+      topicId: TopicId
+      sessionId: SessionId
+      route: 'reuse' | 'create' | 'rotate'
+    }[] = []
+    const failed: { taskId: TaskId; assignmentId: AssignmentId; error: string }[] = []
+
+    for (const dispatch of round.dispatches) {
+      const { taskId, assignmentId, featureId } = dispatch
+      try {
+        const task = snapshot.tasks.get(taskId)
+        const feature = snapshot.features.get(featureId)
+        if (task === undefined) throw new Error(`任务不存在：${taskId}`)
+        if (feature === undefined) throw new Error(`Feature 不存在：${featureId}`)
+        const plan = snapshot.plans.get(task.planId)
+        if (plan === undefined) throw new Error(`计划不存在：${task.planId}`)
+        const text = renderDispatchText({ masterSessionId, plan, feature, task, previousHandoff: null })
+
+        const events: NewDomainEvent[] = []
+        let topicId: TopicId
+        let sessionId: SessionId
+        if (dispatch.route.kind === 'create') {
+          topicId = await topics.create(dispatch.route.profile)
+          sessionId = await ports.sessions.createTopicSession({
+            topicId,
+            title: dispatch.route.profile.title,
+            seed: text,
+          })
+          await topics.bindSession(topicId, sessionId)
+          events.push({
+            at: now,
+            projectId,
+            type: 'feature.topic_bound',
+            actor: 'plugin',
+            payload: { featureId: feature.featureId, topicId },
+          })
+        } else if (dispatch.route.kind === 'rotate') {
+          topicId = dispatch.route.topicId
+          const existing = topicList.find((topic) => topic.topicId === topicId)
+          if (existing === undefined) throw new Error(`主题不存在：${topicId}`)
+          sessionId = await ports.sessions.createTopicSession({ topicId, title: existing.title, seed: text })
+          await topics.bindSession(topicId, sessionId)
+        } else {
+          topicId = dispatch.route.topicId
+          sessionId = dispatch.route.sessionId
+          await ports.sessions.prompt({ sessionId, text, mode: 'queue' })
+        }
+
+        events.push({
+          at: now,
+          projectId,
+          type: 'assignment.dispatched',
+          actor: 'plugin',
+          payload: { assignmentId, topicId, sessionId, route: dispatch.route.kind },
+        })
+        events.push(statusChanged(now, taskId, 'reserved', 'dispatched', 'delivered'))
+        await appendAndPublish(events)
+        dispatched.push({ taskId, assignmentId, topicId, sessionId, route: dispatch.route.kind })
+      } catch (error) {
+        // 失败只回滚这一条：释放指派、退回 ready；后面的投递继续。
+        const message = errorMessage(error)
+        await appendAndPublish([
+          {
+            at: now,
+            projectId,
+            type: 'assignment.released',
+            actor: 'plugin',
+            payload: { assignmentId, reason: 'dispatch_failed' },
+          },
+          statusChanged(now, taskId, 'reserved', 'ready', 'dispatch_failed', message),
+        ])
+        failed.push({ taskId, assignmentId, error: message })
+      }
+    }
+
+    return { dispatched, failed, waiting: round.waiting, skipped: round.skipped }
+  }
+
+  const taskReport = async (
+    caller: { readonly topicId: TopicId; readonly sessionId: SessionId },
+    report: CoworkTaskReportParams,
+  ): Promise<CoworkTaskReportResult> => {
+    const snapshot = await store.snapshot()
+    const task = snapshot.tasks.get(report.taskId) ?? null
+    const assignments = [...snapshot.assignments.values()].filter((assignment) => assignment.taskId === report.taskId)
+    const session = (await ports.sessions.listSessions()).find((row) => row.sessionId === caller.sessionId)
+    // TaskReportError 在写事件前抛出，原样传给主题会话。
+    const outcome = handleTaskReport({
+      projectId,
+      now: ports.clock.now(),
+      report,
+      caller,
+      task,
+      assignments,
+      sessionTokens: session?.totalTokens ?? null,
+      newMsgId: deps.newMsgId,
+      newInboxItemId: deps.newInboxItemId,
+    })
+    await appendAndPublish(outcome.events)
+    if (outcome.wakeMaster) {
+      await ports.sessions.wakeMaster(`【任务上报】${report.taskId} ${report.kind}：${report.body}`)
+    }
+    return outcome.result
+  }
+
+  const recordReview = async (
+    taskId: TaskId,
+    verdict: 'pass' | 'needs_revision',
+    note: string,
+  ): Promise<void> => {
+    const snapshot = await store.snapshot()
+    const task = snapshot.tasks.get(taskId)
+    const target: TaskStatus = verdict === 'pass' ? 'merge_ready' : 'running'
+    if (task === undefined) throw new IllegalTransitionError('missing', target)
+    if (task.status !== 'in_review') throw new IllegalTransitionError(task.status, target)
+
+    const assignment = [...snapshot.assignments.values()].find(
+      (candidate) => candidate.taskId === taskId && candidate.state !== 'released',
+    )
+    if (assignment === undefined) throw new Error(`任务 ${taskId} 没有未释放的指派`)
+    const sessionId = assignment.sessionId
+    if (verdict === 'needs_revision' && sessionId === null) {
+      throw new Error(`任务 ${taskId} 的指派没有会话，无法退回`)
+    }
+
+    const now = ports.clock.now()
+    const events: NewDomainEvent[] = []
+    if (verdict === 'pass') {
+      // P1 简化：评审通过即视为已合并，两次状态转换一次写完。
+      events.push(statusChanged(now, taskId, 'in_review', 'merge_ready', 'review_pass'))
+      events.push(statusChanged(now, taskId, 'merge_ready', 'done', 'merged'))
+      events.push({
+        at: now,
+        projectId,
+        type: 'assignment.released',
+        actor: 'plugin',
+        payload: { assignmentId: assignment.assignmentId, reason: 'done' },
+      })
+    } else {
+      events.push(statusChanged(now, taskId, 'in_review', 'running', 'needs_revision', note))
+    }
+    await appendAndPublish(events)
+
+    if (verdict === 'needs_revision' && sessionId !== null) {
+      await ports.sessions.prompt({ sessionId, text: `【评审退回】${taskId}：${note}`, mode: 'queue' })
+    }
+  }
+
+  return { runRound, taskReport, recordReview }
 }
