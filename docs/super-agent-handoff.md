@@ -88,7 +88,7 @@ Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/qu
 | 阶段 | 文档 | 状态 |
 |---|---|---|
 | P0 基础 | [docs/handoff/P0.md](handoff/P0.md) | 完成（2026-12-05）：五个核心模块 check 167/167；壳与展示页 linux + darwin 基线齐全 |
-| P1 串行调度 | [docs/handoff/P1.md](handoff/P1.md) | 进行中：派发轮、上报处理的规则与用例已写（T-0009、T-0010 交 DSH）；下一批编排器、契约正文、cowork_plan、ee194f02 场景 |
+| P1 串行调度 | [docs/handoff/P1.md](handoff/P1.md) | 进行中：派发轮、上报、cowork_plan、编排器完成（check 221/221）；ee194f02 验收场景已写，等 T-0013 计划收尾；剩收件箱卡片界面 |
 | P2 看门狗与消息总线 | docs/handoff/P2.md | 未开始 |
 | P3 计划可视化 | docs/handoff/P3.md | 未开始 |
 | P4 工作项迁右侧栏 | docs/handoff/P4.md | 未开始 |

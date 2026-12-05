@@ -58,7 +58,7 @@ npm run e2e     # 构建前端 + Playwright 端到端与截图对比
 
 Claude 与 DSH 之间的任务、问题、协议缺口、侦察结果都走交接队列（`docs/handoff/queue/`，说明见 [docs/handoff/README.md](docs/handoff/README.md)）。会话开头 `npm run handoff -- list --to dsh` 看待办，结尾 `npm run handoff -- check` 再提交。
 
-**自动开工**：拿到工单或「下一步」直接做，不用再问用户确认；只有删除、改外部文件或配置、改已定的决定这类不可撤销或越界的事先问（见第 7 节）。
+**自动开工**：Claude 经 dsh-any-agent MCP 给 DSH 派工、验收，全程不等用户指令（2026-12-05 用户定）；拿到工单或「下一步」直接做，不用再问用户确认；只有删除、改外部文件或配置、改已定的决定这类不可撤销或越界的事先问（见第 7 节）。
 
 每次交付（推到 main 前）在说明里附上：
 

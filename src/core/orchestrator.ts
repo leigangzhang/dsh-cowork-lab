@@ -19,7 +19,10 @@
  *    - 任何一步抛错：事件 assignment.released { reason: 'dispatch_failed' }、task.status_changed reserved → ready
  *      （cause dispatch_failed，note = 错误的 message）；继续下一个投递。
  *    每个投递的事件一次 append。
- * 4. 返回 { dispatched: [{ taskId, assignmentId, topicId, sessionId, route: route.kind }], failed: [{ taskId, assignmentId, error }],
+ * 4. 计划收尾（tests/rules/plan-completion.test.ts）：本轮投递完成后，对每个 status 为 active 的计划（按快照顺序，重新取快照），
+ *    若它至少有一个任务、且全部任务都是 done 或 cancelled，则 store.setPlanStatus(planId, 'done', 'all_tasks_done')。
+ *    全部 cancelled（没有 done）时不改，留给 master 决定。
+ * 5. 返回 { dispatched: [{ taskId, assignmentId, topicId, sessionId, route: route.kind }], failed: [{ taskId, assignmentId, error }],
  *    waiting, skipped }（waiting、skipped 取派发轮的）。
  *
  * taskReport(caller, report)：
