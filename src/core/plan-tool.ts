@@ -25,12 +25,239 @@
  * 5. propose、policy：P1 不支持 → ok false，summary `P1 还不支持 <action>`。
  * 6. 所有 summary 超过 600 字符时截到 599 个字符再加「…」。issues 除 import 外都是 []。
  */
-import type { CoworkPlanParams, CoworkPlanResult, ToolCaller } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import {
+  PLAN_TRANSITIONS,
+  TOOL_ACCESS,
+  type CoworkPlanParams,
+  type CoworkPlanResult,
+  type InboxItem,
+  type Plan,
+  type PlanId,
+  type PlanIssue,
+  type PlanStatus,
+  type PlanStatusLine,
+  type Task,
+  type TaskStatus,
+  type ToolCaller,
+} from '../protocol/index.ts'
 import type { PlanStore } from './plan-store.ts'
 
 export const PLAN_SUMMARY_MAX_CHARS = 600
 
-export async function handleCoworkPlan(_store: PlanStore, _caller: ToolCaller, _params: CoworkPlanParams): Promise<CoworkPlanResult> {
-  throw new NotImplementedError('handleCoworkPlan')
+const TRUNCATION_MARK = '…'
+
+type ImportParams = Extract<CoworkPlanParams, { readonly action: 'import' }>
+type ApproveParams = Extract<CoworkPlanParams, { readonly action: 'approve' }>
+type ChangeStatusParams = Extract<CoworkPlanParams, { readonly action: 'pause' | 'resume' | 'cancel' }>
+type StatusParams = Extract<CoworkPlanParams, { readonly action: 'status' }>
+
+function limitSummary(summary: string): string {
+  return summary.length > PLAN_SUMMARY_MAX_CHARS
+    ? `${summary.slice(0, PLAN_SUMMARY_MAX_CHARS - 1)}${TRUNCATION_MARK}`
+    : summary
+}
+
+interface PlanResultInput {
+  readonly ok: boolean
+  readonly planId: PlanId | null
+  readonly rev: number | null
+  readonly status: PlanStatus | null
+  readonly summary: string
+  readonly issues?: readonly PlanIssue[]
+  readonly snapshot?: readonly PlanStatusLine[]
+}
+
+/** 只带用例会检查的字段；可选字段缺省时不出现，避免往结果里塞 undefined。 */
+function planResult(input: PlanResultInput): CoworkPlanResult {
+  const base: CoworkPlanResult = {
+    ok: input.ok,
+    planId: input.planId,
+    rev: input.rev,
+    status: input.status,
+    summary: limitSummary(input.summary),
+    issues: input.issues ?? [],
+  }
+  return input.snapshot === undefined ? base : { ...base, snapshot: input.snapshot }
+}
+
+function unknownPlan(planId: PlanId): CoworkPlanResult {
+  return planResult({ ok: false, planId, rev: null, status: null, summary: `计划不存在：${planId}` })
+}
+
+/** 协议新增 action 却没在这里处理：让类型检查先失败，运行到这里的只能是越界的值。 */
+function unknownAction(action: never): never {
+  throw new Error(`未处理的 cowork_plan action：${(action as { readonly action: string }).action}`)
+}
+
+async function importPlan(store: PlanStore, params: ImportParams): Promise<CoworkPlanResult> {
+  const { planId, issues } = await store.importPlan({ draft: params.draft, sourceRef: params.sourceRef })
+  if (planId === null) {
+    const errors = issues.filter((issue) => issue.severity === 'error')
+    const summary = [`计划未导入：${errors.length} 个错误`, ...errors.map((issue) => `- ${issue.message}`)].join('\n')
+    return planResult({ ok: false, planId: null, rev: null, status: null, summary, issues })
+  }
+  const warnings = issues.filter((issue) => issue.severity === 'warning').length
+  const summary = `已导入计划 ${planId}「${params.draft.goal}」：${params.draft.features.length} 个 Feature、${params.draft.tasks.length} 个任务，${warnings} 条提醒。批准后开始调度。`
+  return planResult({ ok: true, planId, rev: 1, status: 'draft', summary, issues })
+}
+
+async function approvePlan(store: PlanStore, params: ApproveParams): Promise<CoworkPlanResult> {
+  const plan = (await store.snapshot()).plans.get(params.planId)
+  if (plan === undefined) return unknownPlan(params.planId)
+  if (plan.rev !== params.rev) {
+    return planResult({
+      ok: false,
+      planId: plan.planId,
+      rev: plan.rev,
+      status: plan.status,
+      summary: `计划版本已变：当前 rev ${plan.rev}`,
+    })
+  }
+  if (plan.status !== 'draft') {
+    return planResult({
+      ok: false,
+      planId: plan.planId,
+      rev: plan.rev,
+      status: plan.status,
+      summary: `计划不是草稿：${plan.status}`,
+    })
+  }
+  await store.setPlanStatus(plan.planId, 'approved', 'approved')
+  await store.setPlanStatus(plan.planId, 'active', 'started')
+  return planResult({
+    ok: true,
+    planId: plan.planId,
+    rev: plan.rev,
+    status: 'active',
+    summary: `已批准并开始调度：「${plan.goal}」`,
+  })
+}
+
+interface StatusChange {
+  readonly to: PlanStatus
+  readonly reason: string
+  readonly summary: string
+}
+
+function statusChange(params: ChangeStatusParams): StatusChange {
+  if (params.action === 'pause') return { to: 'paused', reason: params.reason, summary: '已暂停' }
+  if (params.action === 'resume') return { to: 'active', reason: 'resumed', summary: '已恢复' }
+  return { to: 'cancelled', reason: params.reason, summary: '已取消' }
+}
+
+async function changeStatus(store: PlanStore, params: ChangeStatusParams): Promise<CoworkPlanResult> {
+  const plan = (await store.snapshot()).plans.get(params.planId)
+  if (plan === undefined) return unknownPlan(params.planId)
+  const change = statusChange(params)
+  if (!PLAN_TRANSITIONS[plan.status].includes(change.to)) {
+    return planResult({
+      ok: false,
+      planId: plan.planId,
+      rev: plan.rev,
+      status: plan.status,
+      summary: `不能从 ${plan.status} 变为 ${change.to}`,
+    })
+  }
+  await store.setPlanStatus(plan.planId, change.to, change.reason)
+  return planResult({
+    ok: true,
+    planId: plan.planId,
+    rev: plan.rev,
+    status: change.to,
+    summary: change.summary,
+  })
+}
+
+function comparePlans(left: Plan, right: Plan): number {
+  if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? -1 : 1
+  if (left.planId !== right.planId) return left.planId < right.planId ? -1 : 1
+  return 0
+}
+
+function taskCounts(tasks: readonly Task[], planId: PlanId): {
+  readonly counts: Partial<Record<TaskStatus, number>>
+  readonly total: number
+} {
+  const counts: Partial<Record<TaskStatus, number>> = {}
+  let total = 0
+  for (const task of tasks) {
+    if (task.planId !== planId) continue
+    total += 1
+    counts[task.status] = (counts[task.status] ?? 0) + 1
+  }
+  return { counts, total }
+}
+
+/** 一个计划的一行快照，同时给出摘要里的那一行文字。 */
+function statusLine(plan: Plan, tasks: readonly Task[], inbox: readonly InboxItem[]): {
+  readonly line: PlanStatusLine
+  readonly text: string
+} {
+  const { counts, total } = taskCounts(tasks, plan.planId)
+  const pendingDecisions = inbox.filter((item) => item.planId === plan.planId && item.resolvedAt === null).length
+  const line: PlanStatusLine = {
+    planId: plan.planId,
+    goal: plan.goal,
+    status: plan.status,
+    rev: plan.rev,
+    counts,
+    pendingDecisions,
+  }
+  const text = `${plan.planId} ${plan.status} rev${plan.rev}：完成 ${counts.done ?? 0}/${total}，待决 ${pendingDecisions}`
+  return { line, text }
+}
+
+async function planStatus(store: PlanStore, params: StatusParams): Promise<CoworkPlanResult> {
+  const projection = await store.snapshot()
+  const tasks = [...projection.tasks.values()]
+  const inbox = [...projection.inbox.values()]
+
+  if (params.planId !== undefined) {
+    const plan = projection.plans.get(params.planId)
+    if (plan === undefined) return unknownPlan(params.planId)
+    const { line, text } = statusLine(plan, tasks, inbox)
+    return planResult({
+      ok: true,
+      planId: plan.planId,
+      rev: plan.rev,
+      status: plan.status,
+      summary: text,
+      snapshot: [line],
+    })
+  }
+
+  const rows = [...projection.plans.values()].sort(comparePlans).map((plan) => statusLine(plan, tasks, inbox))
+  return planResult({
+    ok: true,
+    planId: null,
+    rev: null,
+    status: null,
+    summary: rows.length === 0 ? '没有计划' : rows.map((row) => row.text).join('\n'),
+    snapshot: rows.map((row) => row.line),
+  })
+}
+
+export async function handleCoworkPlan(store: PlanStore, caller: ToolCaller, params: CoworkPlanParams): Promise<CoworkPlanResult> {
+  const access = TOOL_ACCESS.cowork_plan
+  if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
+    return planResult({ ok: false, planId: null, rev: null, status: null, summary: '无权调用 cowork_plan' })
+  }
+
+  switch (params.action) {
+    case 'import':
+      return importPlan(store, params)
+    case 'approve':
+      return approvePlan(store, params)
+    case 'pause':
+    case 'resume':
+    case 'cancel':
+      return changeStatus(store, params)
+    case 'status':
+      return planStatus(store, params)
+    case 'propose':
+    case 'policy':
+      return planResult({ ok: false, planId: null, rev: null, status: null, summary: `P1 还不支持 ${params.action}` })
+    default:
+      return unknownAction(params)
+  }
 }
