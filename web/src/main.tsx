@@ -7,6 +7,7 @@ import { SimulatedEventStream, readHostContext, sidebarRightTabs } from './host/
 import { LAB_STYLESHEET } from './styles.ts'
 import { P1_DEMO } from './panel/demo.ts'
 import { P2_DEMO } from './panel/demo-p2.ts'
+import { createLiveCore } from './panel/live.ts'
 
 const host = readHostContext(window.location.search)
 if (host.theme === 'dark') document.body.setAttribute('data-ds-dark-theme', '')
@@ -18,10 +19,11 @@ document.head.appendChild(style)
 const stream = new SimulatedEventStream(host.heartbeatMs)
 const demoParam = new URLSearchParams(window.location.search).get('demo')
 const demo = demoParam === 'p1' ? P1_DEMO : demoParam === 'p2' ? P2_DEMO : null
+const live = demoParam === 'live' ? createLiveCore(stream) : null
 sidebarRightTabs.register({
   id: 'cowork',
   title: 'Cowork',
-  render: (context) => <CoworkPanel context={context} stream={stream} demo={demo} />,
+  render: (context) => <CoworkPanel context={context} stream={stream} demo={demo} live={live} />,
 })
 
 const container = document.getElementById('root')
@@ -31,5 +33,16 @@ if (view === 'gallery') {
   createRoot(container).render(<Gallery />)
 } else {
   createRoot(container).render(<HostShell context={host} />)
-  stream.open()
+  if (live === null) {
+    stream.open()
+  } else {
+    // 先跑完种子场景，再按当时的快照 seq 开流；面板收到 hello 后拉快照、续传后续事件。
+    void live.start().then(
+      (seq) => stream.open(seq),
+      async (error: unknown) => {
+        console.error('live 种子失败', error)
+        stream.open(await live.headSeq())
+      },
+    )
+  }
 }
