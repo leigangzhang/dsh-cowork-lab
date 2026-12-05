@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: delivered
+status: accepted
 writeSet: [src/core/dispatch-round.ts, tests/rules/dispatch-round.pending]
 accept: [npm run check]
 dependsOn: []
@@ -49,3 +49,8 @@ created: 2026-12-05
 派发轮 11 条全部通过；无对用例期望值的异议。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 写集合合规：ffbaef1 只改 `src/core/dispatch-round.ts` 并删 `.pending`；复用 scheduleRound / routeTask，没有转型和系统时间。
+- 复跑 `npm run check`：200 / 200，todo 0。
