@@ -58,7 +58,6 @@ import type {
 import type { Ports } from '../ports/index.ts'
 import { evaluateLeases, type WatchdogFinding, type WatchdogInput } from './watchdog.ts'
 import { canTransition } from './task-state.ts'
-import { NotImplementedError } from './errors.ts'
 import type { PlanStore } from './plan-store.ts'
 
 export interface LedgerInput {
@@ -92,6 +91,8 @@ export function watchdogLedger(input: LedgerInput): WatchdogLedger {
 
   for (const event of signals) {
     const payload = event.payload
+    // dry-run 与实跑各记各的：切到实跑后不继承 dry-run 的询问与注入计数。
+    if (payload.dryRun !== input.dryRun) continue
     if (payload.action === 'status_query') {
       if (payload.assignmentId === null) continue
       latestQueries.set(payload.assignmentId, { assignmentId: payload.assignmentId, at: event.at })
@@ -134,8 +135,12 @@ export interface TickModeInput {
   readonly dryRun: boolean
 }
 
-export function watchdogTickMode(_input: TickModeInput): { readonly dryRun: boolean; readonly resumed: boolean } {
-  throw new NotImplementedError('watchdogTickMode')
+export function watchdogTickMode(input: TickModeInput): { readonly dryRun: boolean; readonly resumed: boolean } {
+  const gapSeconds = input.lastTickAt === null
+    ? Number.POSITIVE_INFINITY
+    : (Date.parse(input.now) - Date.parse(input.lastTickAt)) / 1000
+  const resumed = input.lastTickAt === null || gapSeconds > Math.max(2 * input.tickSeconds, 120)
+  return { dryRun: input.dryRun || resumed, resumed }
 }
 
 export interface ReconcileDeps {
