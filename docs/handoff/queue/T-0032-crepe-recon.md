@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: recon
 phase: P4
-status: open
+status: delivered
 writeSet: [docs/handoff/probes/crepe-recon.md, docs/handoff/probes/crepe/]
 accept: []
 dependsOn: [T-0031]
@@ -32,5 +32,19 @@ created: 2026-12-05
 - 只 `git add` 写集合路径和工单文件。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 报告：`docs/handoff/probes/crepe-recon.md`（版本/体积/依赖、Markdown 往返保真、块内编辑与源码行号、主题、工具条、React/esbuild 兼容性、结论与风险）。
+- 试做环境：`/tmp/crepe-trial`（仓库外，未进 git），`@milkdown/crepe@7.23.1`、`esbuild@0.28.2`、React 18.3.1；加载与 T-0031 演示页相同的 24 行 Markdown，另有 light / dark / escape 三个页面。
+- 关键数据：
+  - JS 2,793,564 B min / 929,702 B gzip；CSS 78,926 B / 11,891 B gzip；KaTeX 字体 1,076,572 B；lockfile 243 个包（4 个直接依赖之外 239 个传递）。
+  - T-0031 CodeMirror 方案的 app 增量：+544,606 B min / +185,614 B gzip；Crepe 约为其 5 倍。
+  - 关闭 `TopBar / AI / Latex / ImageBlock` 后体积只差 102 B，feature 开关不 tree-shake；主入口静态带 Vue 3.5.47、KaTeX、CodeMirror language-data。
+  - 未编辑导出已改写列表标记（`-` → `*`）、表格对齐（`---` → `--`）并丢掉文末空行；转义收尾反斜杠丢失（`\<tag\>` → `\<tag>`）。DOM 中 0 个 `data-source-line-start`，整篇 ProseMirror contenteditable。
+- 截图：`docs/handoff/probes/crepe/crepe-{light,dark,narrow}.png`；同目录还有 `roundtrip*.md`、`roundtrip.diff`、`edited.diff`、`escape*.md`、`escape.diff`。
+- 结论：建议 P4 继续用 CodeMirror 块内编辑；Crepe 只作为以后「整篇所见即所得」模式候选，需先接受保存会规范化 Markdown、补 source position 映射、做大量主题覆盖并承担 ~0.93 MB gzip 预算。
+- 约束核对：未改仓库 `package.json` / 锁文件 / `src` / `web` 代码；未在仓库加依赖。只新增本单 writeSet 路径。试做目录留在 `/tmp/crepe-trial`。
+- 本单 `accept` 为空（只出报告），没有新增 check / e2e 基线；交付提交 `4713fac`。
 
 ## 评审
