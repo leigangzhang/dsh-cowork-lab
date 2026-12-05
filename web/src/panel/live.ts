@@ -29,6 +29,7 @@ import {
   EMPTY_PROJECTION,
   EMPTY_WORK_ITEMS,
   handleCoworkPlan,
+  patchNotices,
   projectEvents,
   projectWorkItems,
   workItemView,
@@ -355,6 +356,32 @@ export function createLiveCore(
   })
   const runParams = createRunParamsCommand({ projectId: PROJECT_ID, ports, store })
 
+  /** 补丁应用后给被取消任务的主题会话 steer 一句；投递失败吞掉，不回滚补丁。 */
+  const notifyCancelled = async (patch: PlanPatch, toRev: number, sinceSeq: number): Promise<void> => {
+    const events = await ports.events.read(sinceSeq)
+    const releaseIds: string[] = []
+    for (const event of events) {
+      if (event.type === 'assignment.released' && event.payload.reason === 'cancelled') {
+        releaseIds.push(event.payload.assignmentId)
+      }
+    }
+    if (releaseIds.length === 0) return
+    const projection = await store.snapshot()
+    const notices = patchNotices(
+      patch,
+      toRev,
+      { releases: releaseIds.map((assignmentId) => ({ assignmentId, reason: 'cancelled' as const })) },
+      [...projection.assignments.values()],
+    )
+    for (const notice of notices) {
+      try {
+        await ports.sessions.prompt({ sessionId: notice.sessionId, text: notice.text, mode: notice.mode })
+      } catch {
+        // 会话可能已关闭；通知失败不回滚补丁。
+      }
+    }
+  }
+
   let threadSeq = 0
   let commentSeq = 0
   let suggestionSeq = 0
@@ -620,11 +647,15 @@ export function createLiveCore(
             (candidate) => candidate.inboxItemId === itemId,
           )
           if (proposal !== undefined) {
-            await patches.resolveProposal(
+            const sinceSeq = await ports.events.head()
+            const resolved = await patches.resolveProposal(
               proposal.proposalId,
               actionId === 'apply_patch' ? 'apply' : 'reject',
               note,
             )
+            if (resolved.status === 'applied' && resolved.rev !== null) {
+              await notifyCancelled(proposal.patch, resolved.rev, sinceSeq)
+            }
             return
           }
         }
@@ -632,8 +663,13 @@ export function createLiveCore(
       await resolver.resolve({ itemId, actionId, note })
     },
 
-    submitPatch(patch) {
-      return patches.submitPatch(patch, 'planner')
+    async submitPatch(patch) {
+      const sinceSeq = await ports.events.head()
+      const result = await patches.submitPatch(patch, 'planner')
+      if (result.status === 'applied' && result.rev !== null) {
+        await notifyCancelled(patch, result.rev, sinceSeq)
+      }
+      return result
     },
 
     setRunParams(planId, patch) {
