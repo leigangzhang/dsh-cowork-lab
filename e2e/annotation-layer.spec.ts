@@ -1,0 +1,210 @@
+/**
+ * P4 批注层与建议模式（Claude）：?demo=live 的工作项 W1。
+ * 种子：批注 TH1（你 + 主题回复）、回应它的建议 SG1、主题主动建议 SG2。
+ * 行为：贴边卡与高亮、展开卡片回复与「让主题修改」、选中文字加批注 / 提建议、接受建议后批注失效、
+ * 修订视图拒绝建议、窄栏收成标记轨。
+ * 截图基线：批注展开（阅读）与修订视图 × 亮 / 暗 × 宽 / 窄。
+ */
+import { expect, test, type Page } from '@playwright/test'
+
+const VIEWPORTS = {
+  wide: { width: 1440, height: 900 },
+  narrow: { width: 1024, height: 720 },
+} as const
+
+async function openWorkItem(page: Page, query = ''): Promise<void> {
+  await page.goto(`/?hb=0&demo=live${query}`)
+  await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+  await page.getByTestId('plan-view-tab-list').click()
+  await page.getByTestId('plan-list-task-T4').hover()
+  await page.getByTestId('plan-open-work-item-T4').click()
+  await expect(page.getByTestId('annotated-document')).toBeVisible()
+}
+
+/** 在阅读态正文里选中一段文字（单个文本节点内），并触发批注层读选区。 */
+async function selectText(page: Page, needle: string): Promise<void> {
+  await page.evaluate((text) => {
+    const doc = document.querySelector('[data-testid="annotated-doc"]')
+    if (doc === null) throw new Error('没有正文')
+    const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const at = (node.nodeValue ?? '').indexOf(text)
+      if (at < 0) continue
+      const range = document.createRange()
+      range.setStart(node, at)
+      range.setEnd(node, at + text.length)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+      doc.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      return
+    }
+    throw new Error(`正文里没有：${text}`)
+  }, needle)
+}
+
+const highlightSizes = (page: Page): Promise<Record<string, number>> =>
+  page.evaluate(() => {
+    const sizes: Record<string, number> = {}
+    CSS.highlights.forEach((highlight, name) => {
+      let count = 0
+      highlight.forEach(() => {
+        count += 1
+      })
+      sizes[name] = count
+    })
+    return sizes
+  })
+
+test('阅读态：种子批注与建议贴边显示，文字有高亮', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  await expect(page.getByTestId('annotated-document')).toHaveAttribute('data-layout', 'gutter')
+  const card = page.getByTestId('annotation-card-TH1')
+  await expect(card).toContainText('这句话有点长，拆开更好读。')
+  await expect(card).toContainText('1 条回复')
+  await expect(card).toContainText('1 条建议')
+  await expect(page.getByTestId('suggestion-card-SG2')).toContainText('默认展示当前计划，不额外选择视图')
+  // 回应批注的 SG1 收在 TH1 卡里，不单独占一张卡。
+  await expect(page.getByTestId('suggestion-card-SG1')).toHaveCount(0)
+  expect(await highlightSizes(page)).toEqual({ 'cwl-anno': 1, 'cwl-anno-sugg': 2 })
+
+  // 卡片贴着锚点：TH1 卡顶部与批注句子所在行在同一高度附近。
+  const sentence = await page.evaluate(() => {
+    let top = Number.NaN
+    CSS.highlights.forEach((highlight, name) => {
+      if (name !== 'cwl-anno') return
+      highlight.forEach((range) => {
+        if (range instanceof Range) top = range.getBoundingClientRect().top
+      })
+    })
+    return top
+  })
+  const cardTop = (await card.boundingBox())?.y ?? 0
+  expect(Math.abs(cardTop - sentence)).toBeLessThan(12)
+})
+
+test('批注卡：展开后回复、让主题修改、解决', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  const card = page.getByTestId('annotation-card-TH1')
+  await card.click()
+  await expect(card).toHaveAttribute('data-active', 'true')
+  await expect(card).toContainText('好，我提一个短一点的版本。')
+  await expect(page.getByTestId('linked-suggestion-SG1')).toContainText('让用户一眼看清任务在跑还是在等依赖')
+  expect(await highlightSizes(page)).toEqual({ 'cwl-anno-active': 1, 'cwl-anno-sugg': 2 })
+
+  await page.getByTestId('annotation-reply-TH1').fill('再短一点也行')
+  await page.getByTestId('annotation-reply-TH1').press('Enter')
+  await expect(card).toContainText('再短一点也行')
+  await expect(page.getByTestId('annotation-reply-TH1')).toHaveValue('')
+
+  await page.getByTestId('annotation-ask-TH1').click()
+  await expect(page.getByTestId('annotation-asked-TH1')).toContainText('已请主题修改')
+
+  await page.getByTestId('annotation-resolve-TH1').click()
+  await expect(card).toHaveCount(0)
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('0 条批注')
+  await page.getByTestId('annotation-resolved-toggle').click()
+  await expect(page.getByTestId('annotation-resolved')).toContainText('这句话有点长')
+})
+
+test('选中工具条：选中文字加批注、提建议', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+
+  await selectText(page, '活跃时间与 token')
+  await expect(page.getByTestId('selection-toolbar')).toBeVisible()
+  await page.getByTestId('selection-comment').click()
+  await expect(page.getByTestId('selection-toolbar')).toHaveCount(0)
+  await expect(page.getByTestId('annotation-draft')).toBeVisible()
+  await expect(page.getByTestId('annotation-draft-input')).toBeFocused()
+  await page.getByTestId('annotation-draft-input').fill('token 是本任务用量吗？')
+  await page.getByTestId('annotation-draft-input').press('Enter')
+  const added = page.getByTestId('annotation-card-TH2')
+  await expect(added).toHaveAttribute('data-active', 'true')
+  await expect(added).toContainText('token 是本任务用量吗？')
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('2 条批注')
+
+  // 跨行内代码的选区：源码里是「`ts`」之外的普通段落，这里选表格一格。
+  await selectText(page, '扣除宿主睡眠')
+  await page.getByTestId('selection-suggest').click()
+  await expect(page.getByTestId('annotation-draft-input')).toHaveValue('扣除宿主睡眠')
+  await page.getByTestId('annotation-draft-input').fill('扣除宿主睡眠与卡住')
+  await page.getByTestId('annotation-draft-save').click()
+  await expect(page.getByTestId('suggestion-card-SG3')).toContainText('扣除宿主睡眠与卡住')
+  await expect(page.getByTestId('work-item-suggestion-count')).toHaveText('3 条待处理建议')
+
+  // Escape 取消正在写的批注。
+  await selectText(page, '窄面板')
+  await page.getByTestId('selection-comment').click()
+  await page.getByTestId('annotation-draft-input').press('Escape')
+  await expect(page.getByTestId('annotation-draft')).toHaveCount(0)
+})
+
+test('接受建议：文档版本 + 1，原文被替换的批注收进「找不到原文」', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  await page.getByTestId('annotation-card-TH1').click()
+  await page.getByTestId('suggestion-accept-SG1').click()
+  await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
+  await expect(page.getByTestId('annotated-doc')).toContainText('让用户一眼看清任务在跑还是在等依赖')
+  await expect(page.getByTestId('annotation-gutter').getByTestId('annotation-card-TH1')).toHaveCount(0)
+  await expect(page.getByTestId('annotation-stale')).toContainText('找不到原文的批注（1）')
+  await expect(page.getByTestId('annotation-stale')).toContainText('原文已改动')
+  // 另一条建议随改动重定位，仍可处理。
+  await expect(page.getByTestId('suggestion-card-SG2')).toBeVisible()
+  await expect(page.getByTestId('work-item-suggestion-count')).toHaveText('1 条待处理建议')
+})
+
+test('修订视图：建议叠在源码上，拒绝后消失', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  await page.getByTestId('work-item-mode-review').click()
+  await expect(page.getByTestId('suggestion-view')).toBeVisible()
+  const source = page.getByTestId('suggestion-source')
+  await expect(source.locator('del[data-suggestion-id="SG1"]')).toHaveText('让用户一眼看清哪些任务在跑、哪些在等依赖')
+  await expect(source.locator('ins[data-suggestion-id="SG1"]')).toHaveText('让用户一眼看清任务在跑还是在等依赖')
+  await expect(source.locator('ins[data-suggestion-id="SG2"]')).toHaveText('默认展示当前计划，不额外选择视图')
+
+  await page.getByTestId('suggestion-reject-SG2').click()
+  await expect(page.getByTestId('suggestion-item-SG2')).toHaveCount(0)
+  await expect(page.getByTestId('work-item-mode-review')).toHaveText('修订 1')
+  await page.getByTestId('suggestion-accept-SG1').click()
+  await expect(page.getByTestId('suggestion-empty')).toBeVisible()
+  await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
+})
+
+test('窄栏：卡片收成标记轨，点标记浮出当前卡', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.narrow)
+  await openWorkItem(page)
+  await expect(page.getByTestId('annotated-document')).toHaveAttribute('data-layout', 'rail')
+  await expect(page.getByTestId('annotation-marker-TH1')).toHaveText('2')
+  await expect(page.getByTestId('annotation-marker-SG2')).toBeVisible()
+  await expect(page.getByTestId('annotation-card-TH1')).toHaveCount(0)
+  await page.getByTestId('annotation-marker-TH1').click()
+  await expect(page.getByTestId('annotation-card-TH1')).toHaveAttribute('data-floating', 'true')
+  await page.getByTestId('annotation-marker-TH1').click()
+  await expect(page.getByTestId('annotation-card-TH1')).toHaveCount(0)
+})
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const [size, viewport] of Object.entries(VIEWPORTS)) {
+    test(`截图基线：批注展开 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await openWorkItem(page, theme === 'dark' ? '&theme=dark' : '')
+      if (size === 'wide') await page.getByTestId('annotation-card-TH1').click()
+      else await page.getByTestId('annotation-marker-TH1').click()
+      await expect(page.getByTestId('annotation-card-TH1')).toHaveAttribute('data-active', 'true')
+      await expect(page).toHaveScreenshot(`annotation-active-${theme}-${size}.png`, { fullPage: true })
+    })
+
+    test(`截图基线：修订视图 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await openWorkItem(page, theme === 'dark' ? '&theme=dark' : '')
+      await page.getByTestId('work-item-mode-review').click()
+      await expect(page.getByTestId('suggestion-source')).toBeVisible()
+      await expect(page).toHaveScreenshot(`suggestion-review-${theme}-${size}.png`, { fullPage: true })
+    })
+  }
+}
