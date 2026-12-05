@@ -71,4 +71,25 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 /* 共享表没给不可用菜单项样式；先在 lab 补上，迁回时并入 CWK_CSS。 */
 .cwk-menu-item:disabled { opacity: 0.45; cursor: default; }
 .cwk-menu-item:disabled:hover { background: transparent; }
+
+/* 收件箱：一行一项，原位展开一项。 */
+.cwl-inbox { margin-bottom: 16px; }
+.cwl-inbox-h { margin: 0 0 8px; font-size: 12.5px; font-weight: 500; color: var(--cwk-muted); }
+.cwl-inbox-count { margin-left: 4px; color: var(--cwk-soft); }
+.cwl-inbox-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cwl-inbox-item { border-radius: var(--cwk-radius-sm); background: var(--cwk-surfaceMuted); }
+.cwl-inbox-item[data-open="true"] { background: var(--cwk-surface); box-shadow: inset 0 0 0 0.5px var(--cwk-border); }
+.cwl-inbox-row {
+  width: 100%; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 6px 10px;
+  border: 0; border-radius: var(--cwk-radius-sm); background: transparent; color: var(--cwk-ink);
+  font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.cwl-inbox-row:hover { background: color-mix(in srgb, var(--cwk-accent) 6%, transparent); }
+.cwl-inbox-row:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: 1px; }
+.cwl-inbox-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-inbox-task { color: var(--cwk-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.cwl-inbox-body { padding: 2px 12px 12px; }
+.cwl-inbox-text { white-space: pre-wrap; color: var(--cwk-muted); font-size: 12.5px; line-height: 1.6; }
+.cwl-inbox-actions { display: flex; gap: 8px; margin-top: 12px; }
+.cwl-inbox-done { margin: 8px 0 0; color: var(--cwk-soft); font-size: 11.5px; }
 `

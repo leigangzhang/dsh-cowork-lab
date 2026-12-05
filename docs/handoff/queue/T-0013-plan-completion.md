@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: delivered
+status: accepted
 writeSet: [src/core/orchestrator.ts, tests/rules/plan-completion.pending]
 accept: [npm run check]
 dependsOn: []
@@ -48,3 +48,8 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 3 轮（会话 0a20c13f 的第 2 轮，约 1 分 18 秒）。写集合合规：9a5ce8f 只改 `src/core/orchestrator.ts` 并删 `.pending`。
+- 复跑 `npm run check`：225 / 225，todo 0；P1 验收场景 ee194f02 通过。

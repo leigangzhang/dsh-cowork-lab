@@ -7,6 +7,8 @@ import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
 import type { HostContext, SimulatedEventStream } from '../host/host-sim.ts'
+import type { PanelDemo } from './demo.ts'
+import { Inbox } from './inbox.tsx'
 
 export const PANEL_TABS = [
   { id: 'plan', label: '计划', empty: '还没有计划。在主会话里描述目标，或导入一份外部计划。' },
@@ -36,7 +38,16 @@ function useStream(stream: SimulatedEventStream): StreamState {
   return state
 }
 
-export function CoworkPanel({ context, stream }: { readonly context: HostContext; readonly stream: SimulatedEventStream }): ReactElement {
+export function CoworkPanel({
+  context,
+  stream,
+  demo = null,
+}: {
+  readonly context: HostContext
+  readonly stream: SimulatedEventStream
+  /** 演示数据（?demo=p1）；没有时面板是空壳。 */
+  readonly demo?: PanelDemo | null
+}): ReactElement {
   const [active, setActive] = useState<PanelTabId>('plan')
   const state = useStream(stream)
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
@@ -59,6 +70,7 @@ export function CoworkPanel({ context, stream }: { readonly context: HostContext
         ))}
       </div>
       <div className="cwl-panel-body" id={`cwl-panel-${tab.id}`} role="tabpanel" data-testid={`panel-body-${tab.id}`}>
+        {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
         <EmptyState className="cwl-empty" role="status" testId="panel-empty">
           {tab.empty}
         </EmptyState>
