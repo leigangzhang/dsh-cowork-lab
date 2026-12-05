@@ -60,23 +60,32 @@
  *      proposed → ok true，summary `补丁待批准（<proposalId>），已进收件箱`。
  *      rev 取返回值，issues 原样。summary 超过 600 字符按 plan-tool 的规则截断。
  */
-import type {
-  CoworkPlanSubmitParams,
-  CoworkPlanSubmitResult,
-  DomainEvent,
-  EventActor,
-  InboxItemId,
-  PlanId,
-  PlanIssue,
-  PlanPatch,
-  ProjectId,
-  RepoPath,
-  ToolCaller,
+import {
+  TOOL_ACCESS,
+  type CoworkPlanSubmitParams,
+  type CoworkPlanSubmitResult,
+  type DomainEvent,
+  type EventActor,
+  type InboxItem,
+  type InboxItemId,
+  type IsoTime,
+  type NewDomainEvent,
+  type PatchApprovalReason,
+  type PatchProposal,
+  type Plan,
+  type PlanId,
+  type PlanIssue,
+  type PlanPatch,
+  type ProjectId,
+  type RepoPath,
+  type TaskId,
+  type ToolCaller,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError } from './errors.ts'
-import type { PatchInput } from './plan-patch.ts'
-import type { Projection } from './plan-projection.ts'
+import { PlanCommandError } from './errors.ts'
+import { planPatch, type PatchInput, type PatchResult } from './plan-patch.ts'
+import { EMPTY_PROJECTION, projectEvents, type Projection } from './plan-projection.ts'
+import { PLAN_SUMMARY_MAX_CHARS } from './plan-tool.ts'
 
 export type PatchCommandErrorCode = 'unknown_proposal' | 'proposal_closed'
 
@@ -116,18 +125,312 @@ export interface PatchCommands {
   resolveProposal(proposalId: string, decision: 'apply' | 'reject', note: string): Promise<ResolveProposalResult>
 }
 
-export function patchInput(_snapshot: Projection, _events: readonly DomainEvent[], _planId: PlanId): PatchInput {
-  throw new NotImplementedError('patchInput（P5）')
+export function patchInput(snapshot: Projection, events: readonly DomainEvent[], planId: PlanId): PatchInput {
+  const plan = snapshot.plans.get(planId)
+  if (plan === undefined) throw new PlanCommandError('unknown_plan', `计划不存在：${planId}`)
+
+  const features = [...snapshot.features.values()].filter((feature) => feature.planId === planId)
+  const tasks = [...snapshot.tasks.values()].filter((task) => task.planId === planId)
+  const taskIds = new Set(tasks.map((task) => task.taskId))
+  const assignments = [...snapshot.assignments.values()].filter((assignment) => taskIds.has(assignment.taskId))
+
+  const takenIds = new Set<string>()
+  for (const feature of snapshot.features.values()) {
+    if (feature.planId !== planId) takenIds.add(feature.featureId)
+  }
+  for (const task of snapshot.tasks.values()) {
+    if (task.planId !== planId) takenIds.add(task.taskId)
+  }
+
+  const replans = events.filter(
+    (event) => event.type === 'plan.patched' && event.payload.planId === planId,
+  ).length
+
+  return { plan, features, tasks, assignments, takenIds, replans }
 }
 
-export function createPatchCommands(_deps: PatchCommandDeps): PatchCommands {
-  throw new NotImplementedError('createPatchCommands（P5）')
+const APPROVAL_TEXT: Readonly<Record<PatchApprovalReason, string>> = {
+  manual: '计划设为手动批准',
+  high_risk: '含高风险任务',
+  cancels_active: '会取消已开工的任务',
+  replan_budget: '重规划次数已到预算',
+}
+
+/** 提案标题：原因第一行，超过 40 个字符截到 39 个再加省略号。 */
+function patchTitle(reason: string): string {
+  const firstLine = (reason.split('\n')[0] ?? '').trim()
+  if (firstLine === '') return '未说明原因'
+  return firstLine.length > 40 ? `${firstLine.slice(0, 39)}…` : firstLine
+}
+
+function proposalBody(result: PatchResult, existingTaskIds: ReadonlySet<TaskId>): string {
+  const created = result.tasks.filter((task) => !existingTaskIds.has(task.taskId)).map((task) => task.taskId)
+  const changed = result.tasks.filter((task) => existingTaskIds.has(task.taskId)).map((task) => task.taskId)
+  const lines: string[] = []
+  if (created.length > 0) lines.push(`新增 ${created.length} 个任务：${created.join('、')}`)
+  if (changed.length > 0) lines.push(`修改 ${changed.length} 个任务：${changed.join('、')}`)
+  if (result.cancelledTaskIds.length > 0) {
+    lines.push(`取消 ${result.cancelledTaskIds.length} 个任务：${result.cancelledTaskIds.join('、')}`)
+  }
+  if (result.approvalReasons.length > 0) {
+    lines.push(`需要批准：${result.approvalReasons.map((reason) => APPROVAL_TEXT[reason]).join('、')}`)
+  }
+  return lines.join('\n')
+}
+
+/** 一次补丁的写入事件：plan.patched，然后释放 assignment，最后任务状态变更。 */
+function applyEvents(
+  plan: Plan,
+  result: PatchResult,
+  patch: PlanPatch,
+  now: IsoTime,
+  projectId: ProjectId,
+  actor: EventActor,
+): NewDomainEvent[] {
+  const events: NewDomainEvent[] = [
+    {
+      at: now,
+      projectId,
+      type: 'plan.patched',
+      actor,
+      payload: {
+        planId: plan.planId,
+        fromRev: plan.rev,
+        toRev: result.toRev,
+        patch,
+        features: result.features,
+        tasks: result.tasks,
+      },
+    },
+  ]
+  for (const release of result.releases) {
+    events.push({
+      at: now,
+      projectId,
+      type: 'assignment.released',
+      actor,
+      payload: { assignmentId: release.assignmentId, reason: release.reason },
+    })
+  }
+  for (const transition of result.transitions) {
+    events.push({
+      at: now,
+      projectId,
+      type: 'task.status_changed',
+      actor,
+      payload: {
+        taskId: transition.taskId,
+        from: transition.from,
+        to: transition.to,
+        cause: transition.cause,
+        note: patch.reason,
+      },
+    })
+  }
+  return events
+}
+
+export function createPatchCommands(deps: PatchCommandDeps): PatchCommands {
+  const readSnapshot = async (): Promise<Projection> =>
+    projectEvents(EMPTY_PROJECTION, await deps.ports.events.read())
+
+  const append = async (events: readonly NewDomainEvent[]): Promise<void> => {
+    if (events.length === 0) return
+    const written = await deps.ports.events.append(events)
+    for (const event of written) {
+      deps.ports.publisher.publish(deps.projectId, { type: 'event', event })
+    }
+  }
+
+  const resolvedEvent = (
+    proposalId: string,
+    status: 'applied' | 'rejected' | 'stale',
+    toRev: number | null,
+    now: IsoTime,
+  ): NewDomainEvent => ({
+    at: now,
+    projectId: deps.projectId,
+    type: 'plan.patch_resolved',
+    actor: 'user',
+    payload: { proposalId, status, toRev },
+  })
+
+  return {
+    async submitPatch(patch, actor) {
+      const snapshot = await readSnapshot()
+      const plan = snapshot.plans.get(patch.planId)
+      if (plan === undefined) throw new PlanCommandError('unknown_plan', `计划不存在：${patch.planId}`)
+
+      const events = await deps.ports.events.read()
+      const input = patchInput(snapshot, events, patch.planId)
+      const outcome = planPatch(input, patch, { pathExists: deps.pathExists })
+      if (outcome.result === null) {
+        return { status: 'rejected', rev: null, proposalId: null, issues: outcome.issues }
+      }
+
+      const result = outcome.result
+      const now = deps.ports.clock.now()
+      if (!result.needsApproval) {
+        await append(applyEvents(plan, result, patch, now, deps.projectId, actor))
+        return { status: 'applied', rev: result.toRev, proposalId: null, issues: outcome.issues }
+      }
+
+      const proposalId = deps.newProposalId()
+      const inboxItemId = deps.newInboxItemId()
+      const proposal: PatchProposal = {
+        proposalId,
+        planId: plan.planId,
+        patch,
+        features: result.features,
+        tasks: result.tasks,
+        cancelledTaskIds: result.cancelledTaskIds,
+        approvalReasons: result.approvalReasons,
+        issues: outcome.issues,
+        inboxItemId,
+        status: 'open',
+        createdAt: now,
+        resolvedAt: null,
+      }
+      const item: InboxItem = {
+        itemId: inboxItemId,
+        kind: 'replan',
+        priority: 'normal',
+        title: `重规划：${patchTitle(patch.reason)}`,
+        body: proposalBody(result, new Set(input.tasks.map((task) => task.taskId))),
+        planId: plan.planId,
+        taskId: null,
+        msgId: null,
+        actions: [
+          { actionId: 'apply_patch', label: '批准补丁', primary: true },
+          { actionId: 'reject_patch', label: '驳回', primary: false },
+        ],
+        createdAt: now,
+        resolvedAt: null,
+      }
+      await append([
+        {
+          at: now,
+          projectId: deps.projectId,
+          type: 'plan.patch_proposed',
+          actor,
+          payload: { proposal },
+        },
+        {
+          at: now,
+          projectId: deps.projectId,
+          type: 'inbox.item_added',
+          actor,
+          payload: { item },
+        },
+      ])
+      return { status: 'proposed', rev: plan.rev, proposalId, issues: outcome.issues }
+    },
+
+    async resolveProposal(proposalId, decision, note) {
+      const snapshot = await readSnapshot()
+      const proposal = snapshot.proposals.get(proposalId)
+      if (proposal === undefined) {
+        throw new PatchCommandError('unknown_proposal', `提案不存在：${proposalId}`)
+      }
+      if (proposal.status !== 'open') {
+        throw new PatchCommandError('proposal_closed', `提案已结束：${proposal.status}`)
+      }
+
+      const now = deps.ports.clock.now()
+      const events: NewDomainEvent[] = []
+      const item = snapshot.inbox.get(proposal.inboxItemId)
+      if (item !== undefined && item.resolvedAt === null) {
+        const action = decision === 'apply' ? 'apply_patch' : 'reject_patch'
+        const trimmed = note.trim()
+        events.push({
+          at: now,
+          projectId: deps.projectId,
+          type: 'inbox.item_resolved',
+          actor: 'user',
+          payload: { itemId: proposal.inboxItemId, resolution: trimmed === '' ? action : `${action}：${trimmed}` },
+        })
+      }
+
+      if (decision === 'reject') {
+        events.push(resolvedEvent(proposalId, 'rejected', null, now))
+        await append(events)
+        return { status: 'rejected', rev: null, issues: [] }
+      }
+
+      const plan = snapshot.plans.get(proposal.planId)
+      if (plan === undefined) throw new PlanCommandError('unknown_plan', `计划不存在：${proposal.planId}`)
+      const allEvents = await deps.ports.events.read()
+      const input = patchInput(snapshot, allEvents, proposal.planId)
+      const outcome = planPatch(input, proposal.patch, { pathExists: deps.pathExists })
+      if (outcome.result === null) {
+        events.push(resolvedEvent(proposalId, 'stale', null, now))
+        await append(events)
+        return { status: 'stale', rev: null, issues: outcome.issues }
+      }
+      events.push(...applyEvents(plan, outcome.result, proposal.patch, now, deps.projectId, 'user'))
+      events.push(resolvedEvent(proposalId, 'applied', outcome.result.toRev, now))
+      await append(events)
+      return { status: 'applied', rev: outcome.result.toRev, issues: outcome.issues }
+    },
+  }
+}
+
+function planSubmitResult(
+  ok: boolean,
+  planId: PlanId,
+  rev: number | null,
+  issues: readonly PlanIssue[],
+  summary: string,
+): CoworkPlanSubmitResult {
+  return {
+    ok,
+    planId,
+    rev,
+    issues,
+    summary: summary.length > PLAN_SUMMARY_MAX_CHARS
+      ? `${summary.slice(0, PLAN_SUMMARY_MAX_CHARS - 1)}…`
+      : summary,
+  }
 }
 
 export async function handlePlanSubmit(
-  _caller: ToolCaller,
-  _params: CoworkPlanSubmitParams,
-  _commands: PatchCommands,
+  caller: ToolCaller,
+  params: CoworkPlanSubmitParams,
+  commands: PatchCommands,
 ): Promise<CoworkPlanSubmitResult> {
-  throw new NotImplementedError('handlePlanSubmit（P5）')
+  const planId = params.kind === 'plan' ? params.planId : params.patch.planId
+  const access = TOOL_ACCESS.cowork_plan_submit
+  if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
+    return planSubmitResult(false, planId, null, [], '无权调用 cowork_plan_submit')
+  }
+
+  if (params.kind === 'plan') {
+    return planSubmitResult(false, params.planId, null, [], 'P5 还不支持提交整份计划，请用 cowork_plan import')
+  }
+
+  let result
+  try {
+    result = await commands.submitPatch(params.patch, 'planner')
+  } catch (error) {
+    if (error instanceof PlanCommandError && error.code === 'unknown_plan') {
+      return planSubmitResult(false, params.patch.planId, null, [], `计划不存在：${params.patch.planId}`)
+    }
+    throw error
+  }
+
+  if (result.status === 'rejected') {
+    const errors = result.issues.filter((issue) => issue.severity === 'error')
+    const summary = [`补丁未通过：${errors.length} 个错误`, ...errors.map((issue) => `- ${issue.message}`)].join('\n')
+    return planSubmitResult(false, params.patch.planId, null, result.issues, summary)
+  }
+  if (result.status === 'applied') {
+    return planSubmitResult(true, params.patch.planId, result.rev, result.issues, `补丁已应用：rev ${result.rev ?? ''}`)
+  }
+  return planSubmitResult(
+    true,
+    params.patch.planId,
+    result.rev,
+    result.issues,
+    `补丁待批准（${result.proposalId ?? ''}），已进收件箱`,
+  )
 }
