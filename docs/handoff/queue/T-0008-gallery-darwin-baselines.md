@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: open
+status: claimed
 writeSet: [e2e/__screenshots__/gallery.spec.ts/]
 accept: [npm run check, npm run e2e]
 dependsOn: []
