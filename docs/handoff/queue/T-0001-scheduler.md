@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: claimed
+status: delivered
 writeSet: [src/core/scheduler.ts, tests/rules/scheduler.pending]
 accept: [npm run check]
 dependsOn: []
@@ -24,5 +24,25 @@ created: 2026-12-05
 - 觉得某条用例错了：在「交付」写用例名和理由，不要改。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 改动：`src/core/scheduler.ts` 补完 `scheduleRound`；删除 `tests/rules/scheduler.pending`（调度器用例转为硬门禁）。提交 `dd84b82`。
+- 覆盖：active 计划过滤、任务依赖与 Feature 依赖、pending 晋升（禁开时段也照常晋升）、gate_pending、blackout（按 `utcOffsetMinutes` 换算本地时间、左闭右开、可跨午夜）、关键路径（任务依赖 + Feature 依赖）、feature_serial / path_locked / no_slot，promotions 与 skipped 按 taskId 升序。
+- 验收（accept：`npm run check`）：
+
+```
+1..94
+# tests 94
+# suites 0
+# pass 94
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 199.662208
+```
+
+调度器 43 条（41 条表格 + 2 条形状）全部通过；对用例期望值无异议。
 
 ## 评审
