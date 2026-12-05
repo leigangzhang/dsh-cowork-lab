@@ -19,3 +19,13 @@ export class IllegalTransitionError extends Error {
     this.to = to
   }
 }
+
+/** 事件日志与当前投影对不上：引用了不存在的对象、seq 不递增、状态 from 不符或转换非法。 */
+export class ProjectionError extends Error {
+  readonly seq: number
+  constructor(seq: number, detail: string) {
+    super(`事件 #${seq} 无法折叠进投影：${detail}`)
+    this.name = 'ProjectionError'
+    this.seq = seq
+  }
+}
