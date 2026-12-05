@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P3
-status: delivered
+status: accepted
 writeSet: [web/src/panel/plan-views.tsx, web/src/panel/plan-list.tsx, web/src/panel/plan-observe-bar.tsx, web/src/panel/cowork-panel.tsx, web/src/panel/live.ts, web/src/kit/kit-styles.ts, e2e/plan-list.spec.ts, e2e/__screenshots__/plan-list.spec.ts/, e2e/__screenshots__/params-memory.spec.ts/, e2e/live.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0025, T-0026]
@@ -67,3 +67,9 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 2 轮（DSH 会话 3568283e，一个回合连做 T-0027、T-0028）。写集合合规。
+- 本机独立复跑：check 399 / 399、0 todo；e2e 75 / 75。看过 plan-gantt 亮宽、plan-list 暗窄两张：配色走 token、窄屏不撑宽。
+- linux 基线暂缺（本线程在用户本机运行，没有云端 linux 环境），记入 P3 遗留。
