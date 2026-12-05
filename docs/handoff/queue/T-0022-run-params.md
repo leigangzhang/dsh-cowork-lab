@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P2
-status: delivered
+status: accepted
 writeSet: [src/core/run-params.ts, src/core/plan-projection.ts, tests/rules/run-params.pending]
 accept: [npm run check]
 dependsOn: []
@@ -45,3 +45,8 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。22 条用例一次通过，未改任何期望值。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 4 轮。写集合合规：`src/core/run-params.ts`、`src/core/plan-projection.ts`，删 `.pending`。22 条用例全绿。
+- 云端复跑：check 367 / 367 通过、0 todo；e2e 46 / 46。
