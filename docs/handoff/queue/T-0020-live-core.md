@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P2
-status: delivered
+status: accepted
 writeSet: [web/src/host/, web/src/panel/cowork-panel.tsx, web/src/panel/live.ts, web/src/main.tsx, e2e/live.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0018, T-0019]
@@ -60,3 +60,8 @@ P2.md「建议的起点」第 5 条：让浏览器里跑一份内存核心，面
 - 协议缺口 / 用例异议：无。`PanelSnapshot.runParams` 取计划的 effective 值；P2 项目默认固定为 `DEFAULT_RUN_PARAMS`，与 P2.md 的已定决定一致。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 5 轮（DSH 会话 71ba145f）。写集合合规：`web/src/host/`（host-sim、memory-topics）、`live.ts`、`cowork-panel.tsx`、`main.tsx`、`e2e/live.spec.ts`；未动 `src/`、`tests/rules/`。
+- 云端复跑：check 367 / 367、0 todo；e2e 全量通过（含 live 3 条）。

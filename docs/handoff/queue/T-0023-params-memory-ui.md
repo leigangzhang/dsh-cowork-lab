@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P2
-status: delivered
+status: accepted
 writeSet: [web/src/panel/run-params.tsx, web/src/panel/project-memory.tsx, web/src/panel/cowork-panel.tsx, web/src/panel/live.ts, web/src/kit/kit-styles.ts, e2e/params-memory.spec.ts, e2e/__screenshots__/params-memory.spec.ts/]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0020, T-0022]
@@ -66,3 +66,9 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。运行参数的调度生效仍用编排器创建时的参数（P2 项目默认在创建时固定），本工单只做展示与回写，不改核心。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 5 轮（同一回合接着做）。写集合合规；12 张 darwin 基线。
+- 云端补 12 张 linux 基线（`e2e/__screenshots__/params-memory.spec.ts/*-linux.png`），看过 run-params-edit 亮宽、project-memory 暗窄两张：配色走 token、两列布局正常。
+- 云端复跑：check 367 / 367、0 todo；e2e 52 / 52。
