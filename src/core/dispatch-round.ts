@@ -25,24 +25,25 @@
  * 5. 所有事件 projectId = input.projectId，actor = 'plugin'，at = now。
  * 6. 输出：events 按上面的顺序；dispatches、waiting 按 reservations 顺序；skipped 原样取调度器的。
  */
-import type {
-  Assignment,
-  AssignmentId,
-  Feature,
-  IsoTime,
-  NewDomainEvent,
-  Plan,
-  ProjectId,
-  RunParams,
-  Task,
-  TaskId,
-  TopicId,
-  TopicProfile,
-  TopicRuntime,
+import {
+  SIZE_ESTIMATE_MINUTES,
+  type Assignment,
+  type AssignmentId,
+  type Feature,
+  type IsoTime,
+  type NewDomainEvent,
+  type Plan,
+  type ProjectId,
+  type RunParams,
+  type Task,
+  type TaskId,
+  type TopicId,
+  type TopicProfile,
+  type TopicRuntime,
 } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
 import type { RouteCandidateScore, RouteDecision } from './router.ts'
-import type { SchedulerDecision } from './scheduler.ts'
+import { routeTask } from './router.ts'
+import { scheduleRound, type SchedulerDecision } from './scheduler.ts'
 
 export interface DispatchRoundInput {
   readonly projectId: ProjectId
@@ -75,6 +76,124 @@ export interface DispatchRound {
   readonly skipped: SchedulerDecision['skipped']
 }
 
-export function planDispatchRound(_input: DispatchRoundInput): DispatchRound {
-  throw new NotImplementedError('planDispatchRound')
+export function planDispatchRound(input: DispatchRoundInput): DispatchRound {
+  const decision = scheduleRound({
+    now: input.now,
+    params: {
+      maxActiveTopics: input.params.maxActiveTopics,
+      blackoutWindows: input.params.blackoutWindows,
+      utcOffsetMinutes: input.params.utcOffsetMinutes,
+    },
+    plans: input.plans,
+    features: input.features,
+    tasks: input.tasks,
+    assignments: input.assignments,
+  })
+
+  const taskById = new Map(input.tasks.map((task) => [task.taskId, task]))
+  const featureById = new Map(input.features.map((feature) => [feature.featureId, feature]))
+  const events: NewDomainEvent[] = []
+  const dispatches: PlannedDispatch[] = []
+  const waiting: { taskId: TaskId; topicId: TopicId; reason: 'busy' | 'pending_review' | 'path_conflict' }[] = []
+
+  // 本轮内的运行态副本：reuse / rotate 之后同一主题对后续任务算忙，但不改输入。
+  const runtime = input.runtime.map((entry) => ({ ...entry }))
+  const markBusy = (topicId: TopicId): void => {
+    const index = runtime.findIndex((entry) => entry.topicId === topicId)
+    const current = runtime[index]
+    if (current === undefined) {
+      runtime.push({
+        topicId,
+        running: true,
+        pendingReview: false,
+        contextTokens: null,
+        contextWindow: null,
+        inFlightPaths: [],
+      })
+    } else {
+      runtime[index] = { ...current, running: true }
+    }
+  }
+
+  for (const taskId of decision.promotions) {
+    events.push({
+      at: input.now,
+      projectId: input.projectId,
+      type: 'task.status_changed',
+      actor: 'plugin',
+      payload: { taskId, from: 'pending', to: 'ready', cause: 'deps_met', note: null },
+    })
+  }
+
+  for (const reservation of decision.reservations) {
+    const task = taskById.get(reservation.taskId)
+    const feature = featureById.get(reservation.featureId)
+    if (task === undefined || feature === undefined) {
+      throw new Error(`调度结果引用了不存在的任务或 Feature：${reservation.taskId}`)
+    }
+
+    const route = routeTask({
+      task,
+      feature,
+      topics: input.topics,
+      runtime,
+      candidates: input.candidates[task.taskId] ?? [],
+      params: {
+        rotation: input.params.rotation,
+        safetyMarginTokens: input.params.safetyMarginTokens,
+      },
+    })
+
+    if (route.kind === 'wait') {
+      waiting.push({ taskId: task.taskId, topicId: route.topicId, reason: route.reason })
+      continue
+    }
+
+    const assignmentId = input.newAssignmentId()
+    const leaseUntil = new Date(
+      Date.parse(input.now) + input.params.deadlines.dispatchToStartMinutes * 60_000,
+    ).toISOString()
+    const assignment: Assignment = {
+      assignmentId,
+      taskId: task.taskId,
+      topicId: route.kind === 'create' ? null : route.topicId,
+      sessionId: null,
+      workItemId: task.workItemId,
+      state: 'reserved',
+      lockedPaths: reservation.lockedPaths,
+      reservedAt: input.now,
+      dispatchedAt: null,
+      startedAt: null,
+      leaseUntil,
+      deadlines: {
+        ...input.params.deadlines,
+        startToDoneMinutes: SIZE_ESTIMATE_MINUTES[task.contract.estimate.size] * 2,
+      },
+      lastProgressAt: null,
+      stalls: 0,
+      resets: 0,
+      tokensAtStart: null,
+      tokensAtEnd: null,
+    }
+
+    events.push({
+      at: input.now,
+      projectId: input.projectId,
+      type: 'assignment.reserved',
+      actor: 'plugin',
+      payload: { assignment },
+    })
+    events.push({
+      at: input.now,
+      projectId: input.projectId,
+      type: 'task.status_changed',
+      actor: 'plugin',
+      payload: { taskId: task.taskId, from: 'ready', to: 'reserved', cause: 'scheduled', note: null },
+    })
+    dispatches.push({ assignmentId, taskId: task.taskId, featureId: reservation.featureId, route })
+
+    if (route.kind === 'reuse' || route.kind === 'rotate') markBusy(route.topicId)
+  }
+
+  return { events, dispatches, waiting, skipped: decision.skipped }
 }
