@@ -29,3 +29,12 @@ export function scopesOverlap(a: readonly RepoPath[], b: readonly RepoPath[]): b
 export function hasGlob(path: RepoPath): boolean {
   return /[*?[\]]/.test(path)
 }
+
+/** path 是否落在写集合 scope 内：与某一项相同，或在某个目录项（以 `/` 结尾）之下。 */
+export function pathWithin(path: RepoPath, scope: readonly RepoPath[]): boolean {
+  const p = normalize(path)
+  return scope.some((entry) => {
+    const s = normalize(entry)
+    return p === s || (s.endsWith('/') && p.startsWith(s))
+  })
+}

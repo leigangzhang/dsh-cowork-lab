@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { hasGlob, pathOverlaps, scopesOverlap } from '../../src/core/index.ts'
+import { hasGlob, pathOverlaps, pathWithin, scopesOverlap } from '../../src/core/index.ts'
 
 const OVERLAP: readonly [string, string, boolean][] = [
   ['src/a.ts', 'src/a.ts', true],
@@ -31,3 +31,19 @@ test('hasGlob', () => {
   assert.equal(hasGlob('src/**/*.ts'), true)
   assert.equal(hasGlob('src/a.ts'), false)
 })
+
+const WITHIN: readonly [string, readonly string[], boolean][] = [
+  ['src/a.ts', ['src/a.ts'], true],
+  ['./src/a.ts', ['src/a.ts'], true],
+  ['src/core/x.ts', ['src/'], true],
+  ['src/core/x.ts', ['src/core'], false],
+  ['src/b.ts', ['src/a.ts', 'web/'], false],
+  ['web/x.tsx', ['src/a.ts', 'web/'], true],
+  ['src/a.ts', [], false],
+]
+
+for (const [path, scope, expected] of WITHIN) {
+  test(`pathWithin(${path}, [${scope.join(', ')}]) = ${expected}`, () => {
+    assert.equal(pathWithin(path, scope), expected)
+  })
+}

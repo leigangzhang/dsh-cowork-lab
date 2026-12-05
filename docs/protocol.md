@@ -74,6 +74,8 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 端口（`src/ports/`）：Clock、EventLog、SessionHost、Ticker、KvStore、PanelPublisher。核心代码只依赖端口；测试用注入时钟，不用 sleep。
 - 核心（`src/core/`）：scheduler、router、watchdog、bus 是纯函数，plan-store 是事件之上的投影与命令。规则写在各文件头，表格用例在 `tests/rules/`。
 - PlanStore（`plan-store.ts`）：命令层，每条命令「校验 → 一次 `events.append` 写入 → 逐条经 publisher 推送」。P0 三条命令：`snapshot`、`importPlan`（返回 `planId` 或 null 与问题列表；有 error 不入库，featureId / taskId 项目内唯一）、`setPlanStatus`（按 `PLAN_TRANSITIONS`）。拒绝抛 `PlanCommandError`（`unknown_plan` / `illegal_status`）。`applyPatch` 留到 P5。
+- 派发轮（`dispatch-round.ts`，P1）：scheduleRound → 逐个 routeTask → 事件（晋升、assignment.reserved、ready→reserved）+ 投递清单；宿主调用由编排器做。
+- 上报处理（`task-report.ts`，P1）：`cowork_task_report` → message.posted、assignment.progress、状态转换；done 先确定性复核（HEAD、越界、命令退出码），不过进收件箱。
 - 调度器（P0 规则）：候选 → 依赖 → 人工门 → 禁开时段 → 排序（关键路径、计划优先级、等待时长、taskId）→ Feature 串行 → 路径锁 → 槽位。P0 用字典序排序，加权打分推迟到并行阶段（P5）。
 - 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
 
