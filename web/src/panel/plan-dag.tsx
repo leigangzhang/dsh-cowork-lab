@@ -20,6 +20,7 @@ import {
 } from '@xyflow/react'
 import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
 import { dagLayout, effectiveRunParams, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
+import { openWorkItem } from '../host/host-sim.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import {
@@ -148,6 +149,8 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
     return () => observer.disconnect()
   }, [graphW, graphH, height])
 
+  const currentWorkItem = current === null ? null : (data.tasks.find((task) => task.taskId === current.taskId)?.workItemId ?? null)
+
   if (layout.nodes.length === 0) {
     return (
       <div className="cwl-dag" data-testid="plan-dag">
@@ -194,6 +197,16 @@ export function PlanDag({ data }: PlanDagProps): ReactElement {
             <Chip className="cwl-chip" tone={TASK_STATUS_TONE[current.status]}>
               {TASK_STATUS_LABEL[current.status]}
             </Chip>
+            {currentWorkItem === null ? null : (
+              <Button
+                className="cwl-btn"
+                variant="secondary"
+                testId="dag-open-work-item"
+                onClick={() => openWorkItem(currentWorkItem, current.title)}
+              >
+                打开文档
+              </Button>
+            )}
             <Button className="cwl-btn" variant="ghost" testId="dag-detail-close" onClick={() => setSelected(null)}>
               关闭
             </Button>
