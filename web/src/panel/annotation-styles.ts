@@ -14,7 +14,7 @@ export const ANNOTATION_CSS = `
 .cwl-anno-doc { min-width: 0; }
 .cwl-anno-doc .cwl-work-item-md { margin: 0; }
 
-::highlight(cwl-anno) { background-color: var(--cwk-warnSoft); }
+::highlight(cwl-anno) { background-color: color-mix(in srgb, var(--cwk-warn) 16%, transparent); }
 ::highlight(cwl-anno-active) { background-color: color-mix(in srgb, var(--cwk-warn) 32%, transparent); }
 ::highlight(cwl-anno-sugg) { text-decoration: underline; text-decoration-color: var(--cwk-accent); text-decoration-thickness: 2px; }
 
@@ -147,4 +147,14 @@ export const ANNOTATION_CSS = `
   overflow-wrap: anywhere;
 }
 .cwl-sugg-source [data-selected="true"] { box-shadow: 0 0 0 1px var(--cwk-accent); }
+.cwl-edit-doc { max-width: 760px; margin: 0 auto; }
+.cwl-edit-block {
+  margin: 4px -8px;
+  padding: 4px 8px;
+  border-radius: var(--cwk-radius-xs);
+  cursor: text;
+}
+.cwl-edit-block:hover:not([data-disabled]) { background: var(--cwk-surfaceMuted); }
+.cwl-edit-block:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: -2px; }
+.cwl-edit-block[data-disabled] { cursor: default; }
 `

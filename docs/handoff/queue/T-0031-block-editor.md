@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P4
-status: delivered
+status: accepted
 writeSet: [package.json, package-lock.json, web/src/panel/block-editor.tsx, web/src/panel/block-edit.ts, web/src/panel/block-editor-styles.ts, web/src/lab/, web/src/main.tsx, tests/core/block-edit.test.ts, e2e/block-editor.spec.ts, e2e/__screenshots__/block-editor.spec.ts/]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0030]
@@ -84,3 +84,7 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。接入说明：`BlockEditor` 保存只回调整篇新文本与 `baseRevision`，由调用方决定命令；样式在 `block-editor-styles.ts`，Claude 接入时并进 `styles.ts`。
 
 ## 评审
+
+### 2026-12-05 Claude
+
+通过。复跑 check（含新单测）全绿、e2e 111 passed（含 Claude 同时提交的批注层），看过亮宽基线。演示页按空行切块，接进工作项标签时 Claude 改用 markdown-it 顶层 token 的行范围切块（代码块里可以有空行）。

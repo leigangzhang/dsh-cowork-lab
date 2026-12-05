@@ -3,6 +3,7 @@
  *
  * - 「阅读」：宿主 MarkdownText 渲染 + 批注层（AnnotatedDocument）。
  * - 「修订」：建议模式，待处理建议叠在源码上，接受 / 拒绝（SuggestionView）。
+ * - 「编辑」：块内就地编辑（EditableDocument + T-0031 的 BlockEditor），保存版本 + 1。
  * 正文容器带 `data-testid="work-item-body"`。
  */
 import { useState, type ReactElement } from 'react'
@@ -10,12 +11,14 @@ import type { WorkItemView } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { AnnotatedDocument } from './annotation-layer.tsx'
+import { EditableDocument } from './editable-document.tsx'
 import { SuggestionView } from './suggestion-view.tsx'
 import type { WorkItemActions } from './work-item-actions.ts'
 
 export const WORK_ITEM_MODES = [
   { id: 'read', label: '阅读' },
   { id: 'review', label: '修订' },
+  { id: 'edit', label: '编辑' },
 ] as const
 export type WorkItemMode = (typeof WORK_ITEM_MODES)[number]['id']
 
@@ -66,8 +69,10 @@ export function WorkItemTab({ view, actions = null, utcOffsetMinutes = 0, initia
       <div className="cwl-work-item-body" data-testid="work-item-body">
         {mode === 'read' ? (
           <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
-        ) : (
+        ) : mode === 'review' ? (
           <SuggestionView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+        ) : (
+          <EditableDocument view={view} actions={actions} />
         )}
       </div>
     </section>
