@@ -34,7 +34,7 @@
  *               否则 → 'integration'（双方都在改，另开一个集成任务收口）。master 可以改选，这里只给默认建议。
  */
 import type { Feature, FeatureId, RepoPath, Task, TaskId } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { pathOverlaps, pathWithin } from './paths.ts'
 
 export const MERGE_BLOCK_REASONS = [
   'no_head',
@@ -84,6 +84,67 @@ export type MergeDecision =
       readonly crossTopic: CrossTopic | null
     }
 
-export function mergePermit(_request: MergeRequest): MergeDecision {
-  throw new NotImplementedError('mergePermit（P5）')
+export function mergePermit(request: MergeRequest): MergeDecision {
+  const { task, feature, head, changedPaths, gates, requiredGates, review } = request
+  const reviewPolicy = task.contract.reviewPolicy
+
+  const missingGates = requiredGates.some((command) => !gates.some((gate) => gate.command === command))
+  const failedGates = gates.some((gate) => gate.exitCode !== 0)
+  const reviewMissing = reviewPolicy !== 'none' && (review === null || review.head !== head)
+  const reviewNotPass = reviewPolicy !== 'none'
+    && review !== null
+    && review.head === head
+    && review.verdict !== 'pass'
+
+  const outOfScopePaths = changedPaths.filter((path) => !pathWithin(path, feature.ownedScope))
+  const otherFeatureHits = (path: RepoPath): readonly FeatureId[] =>
+    request.otherFeatures
+      .filter((other) => other.featureId !== feature.featureId && other.ownedScope.some((scope) => pathOverlaps(path, scope)))
+      .map((other) => other.featureId)
+  const inFlightHits = (path: RepoPath): readonly TaskId[] =>
+    request.inFlight
+      .filter((assignment) => assignment.featureId !== feature.featureId
+        && assignment.lockedPaths.some((lock) => pathOverlaps(path, lock)))
+      .map((assignment) => assignment.taskId)
+  const crossPaths = outOfScopePaths.filter((path) => otherFeatureHits(path).length > 0 || inFlightHits(path).length > 0)
+
+  const reasons: MergeBlockReason[] = []
+  if (head === null || head === '') reasons.push('no_head')
+  if (missingGates) reasons.push('gates_missing')
+  if (failedGates) reasons.push('gates_failed')
+  if (reviewMissing) reasons.push('review_missing')
+  if (reviewNotPass) reasons.push('review_not_pass')
+  if (outOfScopePaths.length > 0) reasons.push('out_of_scope')
+  if (crossPaths.length > 0) reasons.push('cross_topic')
+  if (task.contract.risk === 'high') reasons.push('high_risk')
+
+  let crossTopic: CrossTopic | null = null
+  if (reasons.includes('cross_topic')) {
+    const featureIds: FeatureId[] = []
+    for (const other of request.otherFeatures) {
+      if (other.featureId === feature.featureId) continue
+      if (!crossPaths.some((path) => other.ownedScope.some((scope) => pathOverlaps(path, scope)))) continue
+      if (!featureIds.includes(other.featureId)) featureIds.push(other.featureId)
+    }
+    const taskIds: TaskId[] = []
+    for (const assignment of request.inFlight) {
+      if (assignment.featureId === feature.featureId) continue
+      if (!crossPaths.some((path) => assignment.lockedPaths.some((lock) => pathOverlaps(path, lock)))) continue
+      if (!taskIds.includes(assignment.taskId)) taskIds.push(assignment.taskId)
+      if (!featureIds.includes(assignment.featureId)) featureIds.push(assignment.featureId)
+    }
+    crossTopic = {
+      paths: crossPaths,
+      featureIds,
+      taskIds,
+      suggestion: taskIds.length === 0 ? 'sequence' : 'integration',
+    }
+  }
+
+  if (reasons.includes('out_of_scope') || reasons.includes('cross_topic')) {
+    return { kind: 'escalate', target: 'master', reasons, crossTopic }
+  }
+  if (reasons.includes('high_risk')) return { kind: 'escalate', target: 'user', reasons, crossTopic: null }
+  if (reasons.length > 0) return { kind: 'fix', reasons, crossTopic: null }
+  return { kind: 'merge', reasons: [], crossTopic: null }
 }
