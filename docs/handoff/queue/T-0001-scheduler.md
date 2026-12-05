@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: open
+status: claimed
 writeSet: [src/core/scheduler.ts, tests/rules/scheduler.pending]
 accept: [npm run check]
 dependsOn: []

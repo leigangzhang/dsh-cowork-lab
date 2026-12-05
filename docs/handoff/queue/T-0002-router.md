@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: open
+status: claimed
 writeSet: [src/core/router.ts, tests/rules/router.pending]
 accept: [npm run check]
 dependsOn: []
