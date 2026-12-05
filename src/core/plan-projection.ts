@@ -24,7 +24,7 @@
  * | assignment.released | state = released；P3：releasedAt = at；已 released 则抛错 |
  * | inbox.item_added | 插入 item |
  * | inbox.item_resolved | resolvedAt = at；已 resolved 则抛错 |
- * | message.* / timer.* / watchdog.signal / host.suspended | 无（这些不在 Projection 里） |
+ * | message.* / timer.* / watchdog.signal / host.suspended / workitem.* / annotation.* / suggestion.* | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
  */
 import type {
   Assignment,
@@ -278,6 +278,15 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       case 'timer.cleared':
       case 'watchdog.signal':
       case 'host.suspended':
+      // 工作项事件由 work-item-projection.ts 折叠（P4）。
+      case 'workitem.created':
+      case 'workitem.revised':
+      case 'annotation.added':
+      case 'annotation.replied':
+      case 'annotation.resolved':
+      case 'annotation.asked':
+      case 'suggestion.proposed':
+      case 'suggestion.resolved':
         break
       default:
         unknownEvent(event)

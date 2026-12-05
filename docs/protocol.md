@@ -16,6 +16,7 @@
 | `events.ts` | 事件目录（21 种，P2 加 `plan.run_params_changed`）、DomainEvent 信封、看门狗信号（P2 加 `approval_pending`、`WATCHDOG_ACTIONS`，`watchdog.signal` 载荷加 key / action / sessionId / dryRun / inboxItemId） |
 | `panel.ts` | 收件箱条目（P2 加可选 `sessionId`）、面板快照、HTTP 路由、SSE 事件、`PROTOCOL_VERSION` |
 | `defaults.ts` | 运行参数与预算的默认值 |
+| `work-item.ts` | P4：工作项（Markdown 文档）、文字锚点 `TextAnchor`、批注串、建议、8 种工作项事件载荷、`WorkItemView` |
 
 前后端只从 `src/protocol/index.ts` 导入。协议只有类型和常量，不依赖 Node 或 DOM。
 
@@ -61,11 +62,14 @@
 
 `host.suspended { from, to }`（P3）：宿主在这段时间没跑看门狗 tick（睡眠或卡住），由对账在唤醒宽限 tick 写入；overrun 和运行观测的耗时扣掉这段。
 
+工作项事件（P4）：`workitem.created / revised`、`annotation.added / replied / resolved / asked`、`suggestion.proposed / resolved`。计划投影把它们当空操作，只推进 seq；由 `projectWorkItems` 单独折叠。`workitem.revised` 是整篇替换，revision 必须是当前 + 1，折叠时重定位该工作项的批注和待处理建议。
+
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
 ## 6. 面板接口与 SSE
 
 - HTTP 路由（`PanelRoutes`）：`GET /snapshot`、`GET /plans/:planId`、`GET /activity`、`POST /inbox/:itemId/resolve`、`POST /plans/:planId/run-params`、`GET /events`（SSE）。每个请求带宿主给的 `sessionId`。
+- P4 工作项路由：`GET /work-items/:workItemId`（右侧栏标签打开时读一次 `WorkItemView`）、`POST /work-items/:workItemId/annotations`、`POST /annotations/:threadId/replies | resolve | ask`、`POST /suggestions/:suggestionId/resolve`、`POST /work-items/:workItemId/revise`（带 baseRevision，过期拒绝）。
 - SSE 事件名 `cowork.plan.events`；载荷 `PanelStreamEvent`：`hello`（带协议版本和 seq）→ `event`（领域事件原样推送）/ `resync`（要求重拉快照）/ `heartbeat`（15 秒）。
 - 断线重连：先 `GET /snapshot`，再从快照的 `seq` 之后续传。
 
@@ -85,6 +89,8 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 收件箱操作（`inbox-resolve.ts`，P2）：`createInboxResolver(deps).resolve({ itemId, actionId, note })` = `POST /inbox/:itemId/resolve`；关闭条目并按 actionId 推进：approve（计划 → active）、answer（blocked → running，原话排队投给主题）、cancel、requeue（释放租约回 ready，cause / reason 'requeued'）、accept、revise。被拒抛 `InboxResolveError`。
 - 运行参数（`run-params.ts`，P2）：`effectiveRunParams(defaults, plan)` 浅合并并给出被覆盖的键；`validateRunParams` 字段级校验；`setRunParams` = `POST /plans/:planId/run-params`，写 `plan.run_params_changed`（整体替换计划覆盖，rev + 1）。
 - 消息总线（`bus.ts`，P2）：`classifyMessage` → record / inject / wake / inbox / deliver；blocker 只进收件箱不唤醒 master（与 P1 一致）；`takeWakeBatch` 去重（dedupeKey 留最新）、排序（优先级 → 时间）、60 秒窗口合批、每批 ≤ 5。
+- 文字锚点（`text-anchor.ts`，P4）：`anchorFromRange`（原文 + 前后各 32 码元 + 行号 + 版本）；`relocateAnchor`（找原文的全部候选，按前后文匹配长度打分，同分取离原行号最近、再取靠前；exact / moved / stale）；`applySuggestion`；`suggestionSegments`（待处理建议叠在原文上，重叠的后来者进 conflicts，找不到的进 stale）。
+- 工作项（`work-item.ts`，P4）：`projectWorkItems` 严格折叠工作项事件；`workItemView`；`createWorkItemCommands` 七条命令（addAnnotation、reply、resolveThread、askTopic、propose、resolveSuggestion、revise），被拒抛 `WorkItemError(code)`。接受建议在同一次 append 里先写 `suggestion.resolved` 再写 `workitem.revised`。「让主题修改」排队投给主题会话，要求用建议模式。
 - 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
 
 ## 8. 版本
