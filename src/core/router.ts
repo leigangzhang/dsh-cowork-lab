@@ -31,7 +31,7 @@ import type {
   TopicProfile,
   TopicRuntime,
 } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { scopesOverlap } from './paths.ts'
 
 /** 与 dsh-cowork src/domains/routing/routing.ts 一致。 */
 export const ROUTE_THRESHOLD = 4
@@ -78,6 +78,112 @@ export type RouteDecision =
   | { readonly kind: 'rotate'; readonly topicId: TopicId; readonly fromSessionId: SessionId | null; readonly reason: 'context_full' | 'no_session' }
   | { readonly kind: 'wait'; readonly topicId: TopicId; readonly reason: 'busy' | 'pending_review' | 'path_conflict' }
 
-export function routeTask(_input: RouterInput): RouteDecision {
-  throw new NotImplementedError('routeTask')
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function createProfile(feature: Feature): { title: string; scope: string; ownedPaths: readonly RepoPath[] } {
+  return {
+    title: Array.from(feature.title).slice(0, TOPIC_TITLE_MAX_CODEPOINTS).join(''),
+    scope: feature.title,
+    ownedPaths: [...feature.ownedScope],
+  }
+}
+
+/** 任务的写集合与该主题的在途改动是否相交；只读任务免检。 */
+function hasPathConflict(task: Task, topicRuntime: TopicRuntime | undefined): boolean {
+  if (topicRuntime === undefined) return false
+  if (task.contract.inScope.length === 0) return false
+  return scopesOverlap(task.contract.inScope, topicRuntime.inFlightPaths)
+}
+
+/** 上下文是否放不下这个任务：低于轮换线、且估算 + 余量不超窗口。用量未知按放得下处理。 */
+function isContextFull(
+  task: Task,
+  topicRuntime: TopicRuntime | undefined,
+  rotation: RunParams['rotation'],
+  safetyMarginTokens: number,
+): boolean {
+  const contextTokens = topicRuntime?.contextTokens
+  if (contextTokens === null || contextTokens === undefined) return false
+  if (contextTokens >= rotation.softTokens) return true
+  const contextWindow = topicRuntime?.contextWindow
+  if (contextWindow === null || contextWindow === undefined) return false
+  return contextTokens + task.contract.estimate.tokens + safetyMarginTokens > contextWindow
+}
+
+/** 按分数降序、topicId 升序挑出命中主题；分数不到阈值或领先不足返回 null。 */
+function matchTopic(
+  candidates: readonly RouteCandidateScore[],
+  knownTopics: ReadonlyMap<TopicId, TopicProfile>,
+): { readonly topic: TopicProfile } | { readonly reason: 'no_match' | 'ambiguous' } {
+  const ranked = candidates
+    .filter((candidate) => knownTopics.has(candidate.topicId))
+    .sort((left, right) => right.score - left.score || compareText(left.topicId, right.topicId))
+  const top = ranked[0]
+  if (top === undefined || top.score < ROUTE_THRESHOLD) return { reason: 'no_match' }
+  const second = ranked[1]
+  if (second !== undefined && top.score - second.score < ROUTE_MARGIN) return { reason: 'ambiguous' }
+  return { topic: knownTopics.get(top.topicId)! }
+}
+
+export function routeTask(input: RouterInput): RouteDecision {
+  const { task, feature } = input
+  const topicById = new Map(input.topics.map((topic) => [topic.topicId, topic]))
+  const runtimeById = new Map(input.runtime.map((topicRuntime) => [topicRuntime.topicId, topicRuntime]))
+
+  const boundTopic = feature.topicId === null ? undefined : topicById.get(feature.topicId)
+  if (boundTopic !== undefined && !boundTopic.archived) {
+    const topicRuntime = runtimeById.get(boundTopic.topicId)
+    if (topicRuntime?.running === true) {
+      return { kind: 'wait', topicId: boundTopic.topicId, reason: 'busy' }
+    }
+    if (topicRuntime?.pendingReview === true) {
+      return { kind: 'wait', topicId: boundTopic.topicId, reason: 'pending_review' }
+    }
+    if (hasPathConflict(task, topicRuntime)) {
+      return { kind: 'wait', topicId: boundTopic.topicId, reason: 'path_conflict' }
+    }
+    if (boundTopic.sessionId === null) {
+      return { kind: 'rotate', topicId: boundTopic.topicId, fromSessionId: null, reason: 'no_session' }
+    }
+    if (isContextFull(task, topicRuntime, input.params.rotation, input.params.safetyMarginTokens)) {
+      return {
+        kind: 'rotate',
+        topicId: boundTopic.topicId,
+        fromSessionId: boundTopic.sessionId,
+        reason: 'context_full',
+      }
+    }
+    return {
+      kind: 'reuse',
+      topicId: boundTopic.topicId,
+      sessionId: boundTopic.sessionId,
+      reason: 'feature_affinity',
+    }
+  }
+
+  const knownTopics = new Map(
+    input.topics.filter((topic) => !topic.archived).map((topic) => [topic.topicId, topic]),
+  )
+  const matched = matchTopic(input.candidates, knownTopics)
+  if (!('topic' in matched)) {
+    return { kind: 'create', profile: createProfile(feature), reason: matched.reason }
+  }
+
+  const topic = matched.topic
+  const topicRuntime = runtimeById.get(topic.topicId)
+  if (topicRuntime?.running === true || topicRuntime?.pendingReview === true) {
+    return { kind: 'create', profile: createProfile(feature), reason: 'candidate_busy' }
+  }
+  if (hasPathConflict(task, topicRuntime)) {
+    return { kind: 'create', profile: createProfile(feature), reason: 'candidate_conflict' }
+  }
+  if (isContextFull(task, topicRuntime, input.params.rotation, input.params.safetyMarginTokens)) {
+    return { kind: 'create', profile: createProfile(feature), reason: 'candidate_full' }
+  }
+  if (topic.sessionId === null) {
+    return { kind: 'create', profile: createProfile(feature), reason: 'candidate_busy' }
+  }
+  return { kind: 'reuse', topicId: topic.topicId, sessionId: topic.sessionId, reason: 'profile_match' }
 }
