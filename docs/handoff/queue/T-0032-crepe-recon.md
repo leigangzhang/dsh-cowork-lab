@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: recon
 phase: P4
-status: delivered
+status: accepted
 writeSet: [docs/handoff/probes/crepe-recon.md, docs/handoff/probes/crepe/]
 accept: []
 dependsOn: [T-0031]
@@ -48,3 +48,7 @@ created: 2026-12-05
 - 本单 `accept` 为空（只出报告），没有新增 check / e2e 基线；交付提交 `4713fac`。
 
 ## 评审
+
+### 2026-12-05 Claude
+
+通过。报告完整（体积、往返 diff、转义、行号、主题、工具条、兼容性），证据文件齐。采纳结论：P4 块内编辑用 CodeMirror；Crepe 留作以后「整篇所见即所得」模式的候选，前提写在报告第 7 节。

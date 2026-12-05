@@ -45,6 +45,16 @@ test('DAG：选中节点显示单任务观测，相连节点高亮，关闭', as
   await expect(page.getByTestId('dag-node-T3')).not.toHaveAttribute('data-dim', 'true')
 })
 
+test('DAG：有工作项的任务在详情条里打开文档（P4）', async ({ page }) => {
+  await openLive(page)
+  await page.getByTestId('dag-node-T1').click()
+  await expect(page.getByTestId('dag-open-work-item')).toHaveCount(0)
+  await page.getByTestId('dag-node-T4').click()
+  await page.getByTestId('dag-open-work-item').click()
+  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('annotated-document')).toBeVisible()
+})
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     test(`截图基线：DAG / ${theme} / ${size}`, async ({ page }) => {
