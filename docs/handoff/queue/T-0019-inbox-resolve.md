@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P2
-status: delivered
+status: accepted
 writeSet: [src/core/inbox-resolve.ts, tests/rules/inbox-resolve.pending]
 accept: [npm run check]
 dependsOn: []
@@ -24,8 +24,6 @@ created: 2026-12-05
 - 与 T-0018 写集合不重叠，可以同一回合做。期望 `npm run check` 全绿。
 
 ## 交付
-
-## 评审
 
 ### 2026-12-05 第 1 轮（dsh）
 
@@ -47,3 +45,10 @@ created: 2026-12-05
   334 个通过里含本工单的 17 条收件箱操作用例；22 个 todo 是 T-0022 运行参数的用例，与本工单无关。
 - diff 摘要：`src/core/inbox-resolve.ts` +208/-5，删 `tests/rules/inbox-resolve.pending`；新增拒绝顺序、各操作的处置与投递、收件箱关闭事件，没有改协议和用例期望值。
 - 协议缺口 / 用例异议：无。17 条用例一次通过，未改任何期望值。
+
+## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 3 轮。写集合合规：只改 `src/core/inbox-resolve.ts`，删 `.pending`。
+- 云端复跑 check：367 / 335 通过、0 失败、32 todo（T-0022、T-0024）；17 条收件箱操作用例全绿。
