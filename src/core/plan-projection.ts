@@ -11,7 +11,7 @@
  * |---|---|
  * | plan.created | 插入 plan、features、tasks（任一 id 已存在则抛错） |
  * | plan.validated | 无 |
- * | plan.status_changed | plan.status = to，rev = payload.rev，updatedAt = at；当前 status ≠ from 则抛错 |
+ * | plan.status_changed | plan.status = to，rev = event.payload.rev，updatedAt = at；当前 status ≠ from 则抛错 |
  * | plan.patched | 当前 rev ≠ fromRev 则抛错；plan.rev = toRev，updatedAt = at；features、tasks 按 id 覆盖或插入 |
  * | plan.policy_changed | rev、policiesRev 取载荷；added 追加到 policies；removedPolicyId 从 policies 删除（不存在则抛错）；updatedAt = at |
  * | feature.topic_bound | feature.topicId = topicId |
@@ -24,8 +24,17 @@
  * | inbox.item_resolved | resolvedAt = at；已 resolved 则抛错 |
  * | message.* / timer.* / watchdog.signal | 无（这些不在 Projection 里） |
  */
-import type { Assignment, DomainEvent, Feature, InboxItem, Plan, PlanId, Task } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import type {
+  Assignment,
+  DomainEvent,
+  Feature,
+  InboxItem,
+  Plan,
+  PlanId,
+  Task,
+} from '../protocol/index.ts'
+import { ProjectionError } from './errors.ts'
+import { canTransition } from './task-state.ts'
 
 export interface Projection {
   readonly seq: number
@@ -45,6 +54,220 @@ export const EMPTY_PROJECTION: Projection = Object.freeze({
   inbox: new Map(),
 })
 
-export function projectEvents(_base: Projection, _events: readonly DomainEvent[]): Projection {
-  throw new NotImplementedError('projectEvents')
+function requirePlan(plans: ReadonlyMap<PlanId, Plan>, seq: number, planId: PlanId): Plan {
+  const plan = plans.get(planId)
+  if (plan === undefined) throw new ProjectionError(seq, `计划不存在：${planId}`)
+  return plan
+}
+
+function requireFeature(features: ReadonlyMap<string, Feature>, seq: number, featureId: string): Feature {
+  const feature = features.get(featureId)
+  if (feature === undefined) throw new ProjectionError(seq, `Feature 不存在：${featureId}`)
+  return feature
+}
+
+function requireTask(tasks: ReadonlyMap<string, Task>, seq: number, taskId: string): Task {
+  const task = tasks.get(taskId)
+  if (task === undefined) throw new ProjectionError(seq, `任务不存在：${taskId}`)
+  return task
+}
+
+function requireAssignment(
+  assignments: ReadonlyMap<string, Assignment>,
+  seq: number,
+  assignmentId: string,
+): Assignment {
+  const assignment = assignments.get(assignmentId)
+  if (assignment === undefined) throw new ProjectionError(seq, `指派不存在：${assignmentId}`)
+  return assignment
+}
+
+function requireInboxItem(inbox: ReadonlyMap<string, InboxItem>, seq: number, itemId: string): InboxItem {
+  const item = inbox.get(itemId)
+  if (item === undefined) throw new ProjectionError(seq, `收件箱条目不存在：${itemId}`)
+  return item
+}
+
+/** 所有事件类型都已在 switch 里处理；走到这里说明协议加了新事件却没补投影。 */
+function unknownEvent(event: never): never {
+  throw new Error(`未处理的事件类型：${(event as unknown as { readonly type: string }).type}`)
+}
+
+export function projectEvents(base: Projection, events: readonly DomainEvent[]): Projection {
+  if (events.length === 0) return base
+
+  const plans = new Map(base.plans)
+  const features = new Map(base.features)
+  const tasks = new Map(base.tasks)
+  const assignments = new Map(base.assignments)
+  const inbox = new Map(base.inbox)
+  let seq = base.seq
+
+  for (const event of events) {
+    if (event.seq <= seq) {
+      throw new ProjectionError(event.seq, `事件序号必须严格递增（当前 ${seq}）`)
+    }
+    seq = event.seq
+
+    switch (event.type) {
+      case 'plan.created': {
+        const createdPlan = event.payload.plan
+        if (plans.has(createdPlan.planId)) {
+          throw new ProjectionError(event.seq, `计划已存在：${createdPlan.planId}`)
+        }
+        for (const feature of event.payload.features) {
+          if (features.has(feature.featureId)) {
+            throw new ProjectionError(event.seq, `Feature 已存在：${feature.featureId}`)
+          }
+        }
+        for (const task of event.payload.tasks) {
+          if (tasks.has(task.taskId)) {
+            throw new ProjectionError(event.seq, `任务已存在：${task.taskId}`)
+          }
+        }
+        plans.set(createdPlan.planId, createdPlan)
+        for (const feature of event.payload.features) features.set(feature.featureId, feature)
+        for (const task of event.payload.tasks) tasks.set(task.taskId, task)
+        break
+      }
+      case 'plan.status_changed': {
+        const current = requirePlan(plans, event.seq, event.payload.planId)
+        if (current.status !== event.payload.from) {
+          throw new ProjectionError(event.seq, `计划状态是 ${current.status}，不是 ${event.payload.from}`)
+        }
+        plans.set(event.payload.planId, {
+          ...current,
+          status: event.payload.to,
+          rev: event.payload.rev,
+          updatedAt: event.at,
+        })
+        break
+      }
+      case 'plan.patched': {
+        const current = requirePlan(plans, event.seq, event.payload.planId)
+        if (current.rev !== event.payload.fromRev) {
+          throw new ProjectionError(event.seq, `计划版本是 ${current.rev}，不是 ${event.payload.fromRev}`)
+        }
+        plans.set(event.payload.planId, { ...current, rev: event.payload.toRev, updatedAt: event.at })
+        for (const feature of event.payload.features) features.set(feature.featureId, feature)
+        for (const task of event.payload.tasks) tasks.set(task.taskId, task)
+        break
+      }
+      case 'plan.policy_changed': {
+        const current = requirePlan(plans, event.seq, event.payload.planId)
+        let policies = [...current.policies]
+        if (event.payload.added !== null) policies = [...policies, event.payload.added]
+        if (event.payload.removedPolicyId !== null) {
+          const index = policies.findIndex((policy) => policy.policyId === event.payload.removedPolicyId)
+          if (index < 0) {
+            throw new ProjectionError(event.seq, `policy 不存在：${event.payload.removedPolicyId}`)
+          }
+          policies = [...policies.slice(0, index), ...policies.slice(index + 1)]
+        }
+        plans.set(event.payload.planId, {
+          ...current,
+          rev: event.payload.rev,
+          policiesRev: event.payload.policiesRev,
+          policies,
+          updatedAt: event.at,
+        })
+        break
+      }
+      case 'feature.topic_bound': {
+        const current = requireFeature(features, event.seq, event.payload.featureId)
+        features.set(event.payload.featureId, { ...current, topicId: event.payload.topicId })
+        break
+      }
+      case 'task.status_changed': {
+        const current = requireTask(tasks, event.seq, event.payload.taskId)
+        if (current.status !== event.payload.from) {
+          throw new ProjectionError(event.seq, `任务状态是 ${current.status}，不是 ${event.payload.from}`)
+        }
+        if (!canTransition(event.payload.from, event.payload.to)) {
+          throw new ProjectionError(event.seq, `非法的任务状态转换：${event.payload.from} → ${event.payload.to}`)
+        }
+        tasks.set(event.payload.taskId, {
+          ...current,
+          status: event.payload.to,
+          readySince: event.payload.to === 'ready' ? event.at : event.payload.to === 'pending' ? null : current.readySince,
+          attempts: event.payload.to === 'dispatched' ? current.attempts + 1 : current.attempts,
+        })
+        break
+      }
+      case 'assignment.reserved': {
+        if (assignments.has(event.payload.assignment.assignmentId)) {
+          throw new ProjectionError(event.seq, `指派已存在：${event.payload.assignment.assignmentId}`)
+        }
+        assignments.set(event.payload.assignment.assignmentId, event.payload.assignment)
+        break
+      }
+      case 'assignment.dispatched': {
+        const current = requireAssignment(assignments, event.seq, event.payload.assignmentId)
+        if (current.state !== 'reserved') {
+          throw new ProjectionError(event.seq, `指派状态是 ${current.state}，不是 reserved`)
+        }
+        assignments.set(event.payload.assignmentId, {
+          ...current,
+          state: 'dispatched',
+          topicId: event.payload.topicId,
+          sessionId: event.payload.sessionId,
+          dispatchedAt: event.at,
+        })
+        break
+      }
+      case 'assignment.progress': {
+        const current = requireAssignment(assignments, event.seq, event.payload.assignmentId)
+        if (current.state === 'released') {
+          throw new ProjectionError(event.seq, '已释放的指派不能记录进展')
+        }
+        assignments.set(event.payload.assignmentId, {
+          ...current,
+          state: current.state === 'dispatched' ? 'running' : current.state,
+          startedAt: current.state === 'dispatched' ? event.payload.at : current.startedAt,
+          lastProgressAt: event.payload.at,
+          tokensAtStart: current.tokensAtStart === null && event.payload.sessionTokens !== null
+            ? event.payload.sessionTokens
+            : current.tokensAtStart,
+        })
+        break
+      }
+      case 'assignment.released': {
+        const current = requireAssignment(assignments, event.seq, event.payload.assignmentId)
+        if (current.state === 'released') {
+          throw new ProjectionError(event.seq, '指派已经释放')
+        }
+        assignments.set(event.payload.assignmentId, { ...current, state: 'released' })
+        break
+      }
+      case 'inbox.item_added': {
+        if (inbox.has(event.payload.item.itemId)) {
+          throw new ProjectionError(event.seq, `收件箱条目已存在：${event.payload.item.itemId}`)
+        }
+        inbox.set(event.payload.item.itemId, event.payload.item)
+        break
+      }
+      case 'inbox.item_resolved': {
+        const current = requireInboxItem(inbox, event.seq, event.payload.itemId)
+        if (current.resolvedAt !== null) {
+          throw new ProjectionError(event.seq, '收件箱条目已经解决')
+        }
+        inbox.set(event.payload.itemId, { ...current, resolvedAt: event.at })
+        break
+      }
+      // 这些事件不在 Projection 里，只推进 seq。
+      case 'plan.validated':
+      case 'message.posted':
+      case 'message.delivered':
+      case 'message.retracted':
+      case 'timer.set':
+      case 'timer.fired':
+      case 'timer.cleared':
+      case 'watchdog.signal':
+        break
+      default:
+        unknownEvent(event)
+    }
+  }
+
+  return { seq, plans, features, tasks, assignments, inbox }
 }
