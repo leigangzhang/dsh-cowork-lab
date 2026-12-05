@@ -186,6 +186,35 @@ const CASES: readonly Case[] = [
       ]),
   },
   {
+    name: 'P5 plan.patch_proposed 插入提案，plan.patch_resolved 结束它',
+    run: () => {
+      const proposal = {
+        proposalId: 'PP1',
+        planId: 'P1',
+        patch: { planId: 'P1', baseRev: 1, reason: '拆分', ops: [] },
+        features: [],
+        tasks: [],
+        cancelledTaskIds: [],
+        approvalReasons: ['manual' as const],
+        issues: [],
+        inboxItemId: 'I1',
+        status: 'open' as const,
+        createdAt: at(2),
+        resolvedAt: null,
+      }
+      const p1 = project([created(), ev(2, 'plan.patch_proposed', { proposal })])
+      assert.deepEqual(p1.proposals.get('PP1'), proposal)
+      assert.equal(p1.plans.get('P1')?.rev, 1)
+      const p2 = project([ev(3, 'plan.patch_resolved', { proposalId: 'PP1', status: 'rejected', toRev: null })], p1)
+      assert.equal(p2.proposals.get('PP1')?.status, 'rejected')
+      assert.equal(p2.proposals.get('PP1')?.resolvedAt, at(3))
+      throwsAt(4, [ev(4, 'plan.patch_resolved', { proposalId: 'PP1', status: 'stale', toRev: null })], p2)
+      throwsAt(4, [ev(4, 'plan.patch_resolved', { proposalId: 'PP9', status: 'stale', toRev: null })], p2)
+      throwsAt(3, [ev(3, 'plan.patch_proposed', { proposal })], p1)
+      throwsAt(1, [ev(1, 'plan.patch_proposed', { proposal })])
+    },
+  },
+  {
     name: 'plan.policy_changed 先加后删',
     run: () => {
       const policy = { policyId: 'pol-1', text: '子代理只用 flash', enforcedBy: null, createdAt: at(2) }

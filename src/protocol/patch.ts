@@ -4,11 +4,15 @@
  */
 import type {
   Autonomy,
+  Feature,
   FeatureId,
+  InboxItemId,
+  IsoTime,
   PlanBudgets,
   PlanId,
   RepoPath,
   RunParams,
+  Task,
   TaskContract,
   TaskId,
   TopicId,
@@ -81,9 +85,56 @@ export interface PlanIssue {
     | 'too_many_tasks'
     | 'high_risk_gate'
     | 'stale_rev'
+    /** P5：补丁的目标计划已是 done / cancelled。 */
+    | 'plan_closed'
+    /** P5：补丁操作指向本计划里不存在的任务。 */
+    | 'unknown_task'
+    /** P5：任务已开工或已结束，不能被这个操作修改（见 core/plan-patch.ts）。 */
+    | 'task_locked'
+    /** P5：补丁后仍有未结束的任务依赖被取消的任务。 */
+    | 'cancelled_dependency'
   readonly message: string
   readonly taskIds: readonly TaskId[]
 }
 
 /** 单计划任务数上限。 */
 export const PLAN_MAX_TASKS = 40
+
+// ---------------------------------------------------------------------------
+// P5：补丁提案（需要批准的补丁先成为提案，批准后才写 plan.patched）
+// ---------------------------------------------------------------------------
+
+/**
+ * 补丁需要批准的原因，按此顺序列出。
+ * - manual：计划 autonomy = manual。
+ * - high_risk：新增或改契约后的任务 risk = high。
+ * - cancels_active：取消了已开工的任务（状态不在 pending / ready / replanning）。
+ * - replan_budget：本计划已应用的补丁数 ≥ budgets.maxReplans（超出预算交给用户）。
+ */
+export const PATCH_APPROVAL_REASONS = ['manual', 'high_risk', 'cancels_active', 'replan_budget'] as const
+export type PatchApprovalReason = (typeof PATCH_APPROVAL_REASONS)[number]
+
+/** open：待批准；applied：已应用（写了 plan.patched）；rejected：被驳回；stale：计划版本已变，作废。 */
+export const PATCH_PROPOSAL_STATUSES = ['open', 'applied', 'rejected', 'stale'] as const
+export type PatchProposalStatus = (typeof PATCH_PROPOSAL_STATUSES)[number]
+
+/** 一份待批准的补丁，连同插件算好的补丁后结果，供 DAG 补丁预览叠加显示。 */
+export interface PatchProposal {
+  readonly proposalId: string
+  readonly planId: PlanId
+  readonly patch: PlanPatch
+  /** 补丁后新增或内容变化的 Feature 完整快照（不含只改状态的）。 */
+  readonly features: readonly Feature[]
+  /** 补丁后新增或内容变化的任务完整快照（状态仍是补丁前的；新增任务为 pending）。 */
+  readonly tasks: readonly Task[]
+  /** 补丁会取消的任务（含 split / merge 的原任务）。 */
+  readonly cancelledTaskIds: readonly TaskId[]
+  readonly approvalReasons: readonly PatchApprovalReason[]
+  /** 只有 warning（有 error 的补丁不会成为提案）。 */
+  readonly issues: readonly PlanIssue[]
+  /** 对应的收件箱条目（kind = replan）。 */
+  readonly inboxItemId: InboxItemId
+  readonly status: PatchProposalStatus
+  readonly createdAt: IsoTime
+  readonly resolvedAt: IsoTime | null
+}

@@ -28,7 +28,7 @@ import type {
   TimerId,
   TopicId,
 } from './model.ts'
-import type { PlanIssue, PlanPatch } from './patch.ts'
+import type { PatchProposal, PatchProposalStatus, PlanIssue, PlanPatch } from './patch.ts'
 import type { TaskTransitionCause } from './task-state.ts'
 import type { InboxItem } from './panel.ts'
 import type { WorkItemEventPayloads } from './work-item.ts'
@@ -72,6 +72,17 @@ export interface EventPayloads extends WorkItemEventPayloads {
     /** 补丁后新增或变化的完整快照。 */
     readonly features: readonly Feature[]
     readonly tasks: readonly Task[]
+  }
+  /** P5：需要批准的补丁成为提案；同一次 append 里随后写 inbox.item_added（kind = replan）。 */
+  'plan.patch_proposed': { readonly proposal: PatchProposal }
+  /**
+   * P5：提案结束。applied 时同一次 append 里先写 plan.patched 再写本事件，toRev 为新版本；
+   * rejected / stale 时 toRev 为 null。
+   */
+  'plan.patch_resolved': {
+    readonly proposalId: string
+    readonly status: Exclude<PatchProposalStatus, 'open'>
+    readonly toRev: number | null
   }
   'plan.policy_changed': {
     readonly planId: PlanId
@@ -148,6 +159,8 @@ export const EVENT_TYPES = [
   'plan.validated',
   'plan.status_changed',
   'plan.patched',
+  'plan.patch_proposed',
+  'plan.patch_resolved',
   'plan.policy_changed',
   'plan.run_params_changed',
   'feature.topic_bound',
