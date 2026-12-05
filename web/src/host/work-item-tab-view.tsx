@@ -1,0 +1,32 @@
+/**
+ * 宿主标签里的工作项加载器（T-0030）：把 useWorkItem 接到 WorkItemTab。
+ * 放在 host/ 是因为它是模拟宿主的部分；面板侧的 WorkItemTab 保持纯展示、只吃 WorkItemView。
+ */
+import type { ReactElement } from 'react'
+import type { WorkItemId } from '../../../src/protocol/index.ts'
+import type { LiveCore } from '../panel/live.ts'
+import { useWorkItem } from '../panel/work-item-data.ts'
+import { WorkItemTab } from '../panel/work-item-tab.tsx'
+import { EmptyState } from '../shared/ui/empty-state.tsx'
+import type { SimulatedEventStream } from './host-sim.ts'
+
+export interface WorkItemTabHostProps {
+  readonly live: LiveCore
+  readonly stream: SimulatedEventStream
+  readonly workItemId: WorkItemId
+}
+
+export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostProps): ReactElement {
+  const state = useWorkItem(live, workItemId, stream)
+  if (!state.loaded) {
+    return <p className="cwl-work-item-loading" data-testid="work-item-loading">正在读取文档…</p>
+  }
+  if (state.view === null) {
+    return (
+      <EmptyState className="cwl-empty" role="status" testId="work-item-missing">
+        工作项不存在或已被删除。
+      </EmptyState>
+    )
+  }
+  return <WorkItemTab view={state.view} />
+}

@@ -8,6 +8,8 @@
 import type { ReactElement } from 'react'
 import { DEFAULT_RUN_PARAMS, type FeatureId, type Task } from '../../../src/protocol/index.ts'
 import { effectiveRunParams } from '../../../src/core/index.ts'
+import { openWorkItem } from '../host/host-sim.ts'
+import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import {
   formatClock,
@@ -87,6 +89,7 @@ export function PlanList({ data }: PlanListProps): ReactElement {
               {group.tasks.map((task) => {
                 const observation = observations.get(task.taskId)
                 if (observation === undefined) return null
+                const workItemId = task.workItemId
                 return (
                   <li className="cwl-plan-row" data-testid={`plan-list-task-${task.taskId}`} key={task.taskId}>
                     <span className="cwl-plan-num">{task.taskId}</span>
@@ -107,6 +110,18 @@ export function PlanList({ data }: PlanListProps): ReactElement {
                     </span>
                     <span className="cwl-plan-col cwl-plan-col-active">{formatMinutes(observation.activeMinutes)}</span>
                     <span className="cwl-plan-col cwl-plan-col-token">{formatTokens(observation.tokens)}</span>
+                    {workItemId === null ? null : (
+                      <span className="cwl-plan-doc-action">
+                        <Button
+                          variant="ghost"
+                          className="cwl-btn cwl-plan-open"
+                          testId={`plan-open-work-item-${task.taskId}`}
+                          onClick={() => openWorkItem(workItemId, task.title)}
+                        >
+                          打开文档
+                        </Button>
+                      </span>
+                    )}
                   </li>
                 )
               })}
