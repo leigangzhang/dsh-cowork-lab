@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P4
-status: delivered
+status: accepted
 writeSet: [src/core/text-anchor.ts, src/core/work-item.ts, tests/rules/text-anchor.pending, tests/rules/work-item.pending]
 accept: [npm run check]
 dependsOn: []
@@ -57,3 +57,7 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。
 
 ## 评审
+
+### 2026-12-05 Claude
+
+通过。独立复跑 `npm run check`：430 tests / 430 pass / 0 fail / 0 todo；改动只在写集合内，未改签名、协议与用例。
