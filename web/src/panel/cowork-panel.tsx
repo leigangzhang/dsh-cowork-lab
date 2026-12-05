@@ -11,6 +11,8 @@ import type { HostContext, SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
+import { ProjectMemory } from './project-memory.tsx'
+import { RunParamsCard } from './run-params.tsx'
 import { TopicList } from './topic-list.tsx'
 
 export const PANEL_TABS = [
@@ -62,8 +64,10 @@ export function CoworkPanel({
   const liveState = useLivePanel(stream, live)
   const livePlan = liveState.loaded ? pickPlan(liveState.projection) : null
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
-  // live 的计划页有真实投影时不再显示「还没有计划」；演示数据保持现行基线。
-  const emptyHidden = (tab.id === 'plan' && live !== null) || (tab.id === 'topics' && demo !== null)
+  // live 的计划页与项目记忆有真实投影时不再显示通用空状态；演示数据保持现行基线。
+  const emptyHidden = (tab.id === 'plan' && live !== null)
+    || (tab.id === 'topics' && demo !== null)
+    || (tab.id === 'memory' && live !== null)
   return (
     <section
       className="cwk-root cwl-panel"
@@ -89,16 +93,22 @@ export function CoworkPanel({
       </div>
       <div className="cwl-panel-body" id={`cwl-panel-${tab.id}`} role="tabpanel" data-testid={`panel-body-${tab.id}`}>
         {tab.id === 'plan' && live !== null && livePlan !== null ? (
-          <Inbox
-            items={[...liveState.projection.inbox.values()]}
-            onResolve={(itemId, actionId, note) => {
-              void live.resolveInbox(itemId, actionId, note).catch((error: unknown) => {
-                console.error('收件箱操作失败', error)
-              })
-            }}
-          />
+          <>
+            <Inbox
+              items={[...liveState.projection.inbox.values()]}
+              onResolve={(itemId, actionId, note) => {
+                void live.resolveInbox(itemId, actionId, note).catch((error: unknown) => {
+                  console.error('收件箱操作失败', error)
+                })
+              }}
+            />
+            <RunParamsCard plan={livePlan} onSave={(patch) => live.setRunParams(livePlan.planId, patch)} />
+          </>
         ) : null}
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
+        {tab.id === 'memory' && live !== null && liveState.loaded ? (
+          <ProjectMemory plans={[...liveState.projection.plans.values()]} emptyText={tab.empty} />
+        ) : null}
         {tab.id === 'topics' && demo !== null ? <TopicList items={demo.topics} /> : null}
         {/* 主题页有演示数据时列表替换空状态；计划页 live 有投影时不再显示空状态。 */}
         {emptyHidden ? null : (

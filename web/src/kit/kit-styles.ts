@@ -113,4 +113,35 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-topic-row .cwl-chip { flex-shrink: 0; }
 .cwl-topic-row .cwl-chip[data-tone="neutral"] { background: var(--cwk-surface); color: var(--cwk-muted); }
 .cwl-topic-context { flex-shrink: 0; color: var(--cwk-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+/* 运行参数：计划页收件箱下方的只读卡片与编辑表单；窄面板两列自适应，不撑宽。 */
+.cwl-params { margin-top: 0; padding: 14px 16px; }
+.cwl-params-h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.cwl-params-title { font-size: 12.5px; font-weight: 500; color: var(--cwk-muted); }
+.cwl-params-plan { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cwk-ink); font-size: 12.5px; }
+.cwl-params-editing { color: var(--cwk-accent); font-size: 11.5px; }
+.cwl-params-rows { list-style: none; margin: 0; padding: 0; }
+.cwl-params-row { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12.5px; }
+.cwl-params-label { flex: 0 0 84px; color: var(--cwk-muted); }
+.cwl-params-value { flex: 1 1 auto; min-width: 0; color: var(--cwk-ink); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-params-row .cwl-chip { flex-shrink: 0; }
+.cwl-params-form { display: flex; flex-direction: column; gap: 10px; }
+.cwl-params-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.cwl-params-field { min-width: 0; }
+.cwl-params-field-wide { grid-column: 1 / -1; }
+.cwl-params-field .cwl-input { width: 100%; }
+.cwl-params-segments { display: flex; flex-wrap: wrap; gap: 4px; }
+.cwl-params-segments .cwl-btn { padding: 0 8px; }
+.cwl-params-error { margin: 2px 0 0; color: var(--cwk-danger); font-size: 11.5px; line-height: 1.4; }
+.cwl-params-actions { display: flex; gap: 8px; }
+
+/* 项目记忆：按计划分组，一条 policy 一张浅底卡片。 */
+.cwl-memory { display: flex; flex-direction: column; gap: 12px; }
+.cwl-memory-group { padding: 12px 14px; border-radius: var(--cwk-radius-md); background: var(--cwk-surface); box-shadow: 0 0 0 0.5px var(--cwk-borderSoft); }
+.cwl-memory-h { margin: 0 0 8px; font-size: 12.5px; font-weight: 500; color: var(--cwk-muted); }
+.cwl-memory-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cwl-memory-item { padding: 8px 10px; border-radius: var(--cwk-radius-sm); background: var(--cwk-surfaceMuted); }
+.cwl-memory-text { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--cwk-ink); overflow-wrap: anywhere; }
+.cwl-memory-meta { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.cwl-memory-time { color: var(--cwk-soft); font-size: 11.5px; }
 `
