@@ -90,6 +90,8 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-inbox-task { color: var(--cwk-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .cwl-inbox-body { padding: 2px 12px 12px; }
 .cwl-inbox-text { white-space: pre-wrap; color: var(--cwk-muted); font-size: 12.5px; line-height: 1.6; }
+.cwl-inbox-meta { margin-top: 8px; color: var(--cwk-soft); font-size: 11.5px; }
+.cwl-inbox-note { display: block; width: 100%; box-sizing: border-box; margin-top: 10px; }
 .cwl-inbox-actions { display: flex; gap: 8px; margin-top: 12px; }
 .cwl-inbox-done { margin: 8px 0 0; color: var(--cwk-soft); font-size: 11.5px; }
 

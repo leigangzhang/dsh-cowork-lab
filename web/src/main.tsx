@@ -6,6 +6,7 @@ import { Gallery } from './gallery/gallery.tsx'
 import { SimulatedEventStream, readHostContext, sidebarRightTabs } from './host/host-sim.ts'
 import { LAB_STYLESHEET } from './styles.ts'
 import { P1_DEMO } from './panel/demo.ts'
+import { P2_DEMO } from './panel/demo-p2.ts'
 
 const host = readHostContext(window.location.search)
 if (host.theme === 'dark') document.body.setAttribute('data-ds-dark-theme', '')
@@ -15,7 +16,8 @@ style.textContent = LAB_STYLESHEET
 document.head.appendChild(style)
 
 const stream = new SimulatedEventStream(host.heartbeatMs)
-const demo = new URLSearchParams(window.location.search).get('demo') === 'p1' ? P1_DEMO : null
+const demoParam = new URLSearchParams(window.location.search).get('demo')
+const demo = demoParam === 'p1' ? P1_DEMO : demoParam === 'p2' ? P2_DEMO : null
 sidebarRightTabs.register({
   id: 'cowork',
   title: 'Cowork',
