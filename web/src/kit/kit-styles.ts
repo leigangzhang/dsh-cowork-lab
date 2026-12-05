@@ -92,4 +92,23 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-inbox-text { white-space: pre-wrap; color: var(--cwk-muted); font-size: 12.5px; line-height: 1.6; }
 .cwl-inbox-actions { display: flex; gap: 8px; margin-top: 12px; }
 .cwl-inbox-done { margin: 8px 0 0; color: var(--cwk-soft); font-size: 11.5px; }
+
+/* 主题：一行一个主题，任务号、状态与上下文用量；标题和任务标题超长省略，不撑宽面板。 */
+.cwl-topics { display: flex; flex-direction: column; gap: 8px; }
+.cwl-topics-h { margin: 0; font-size: 12.5px; font-weight: 500; color: var(--cwk-muted); }
+.cwl-topics-count { margin-left: 4px; color: var(--cwk-soft); }
+.cwl-topic-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cwl-topic-row {
+  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 6px 10px;
+  border-radius: var(--cwk-radius-sm); background: var(--cwk-surfaceMuted);
+  font-size: 12.5px; color: var(--cwk-ink);
+}
+.cwl-topic-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-topic-task {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--cwk-muted); font-size: 12px;
+}
+.cwl-topic-row .cwl-chip { flex-shrink: 0; }
+.cwl-topic-row .cwl-chip[data-tone="neutral"] { background: var(--cwk-surface); color: var(--cwk-muted); }
+.cwl-topic-context { flex-shrink: 0; color: var(--cwk-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 `
