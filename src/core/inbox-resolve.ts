@@ -26,10 +26,25 @@
  *    投递抛错吞掉（条目已关闭）。
  * 三、返回 { ok: true }。
  */
-import type { InboxItemId, ProjectId } from '../protocol/index.ts'
+import {
+  PLAN_TRANSITIONS,
+  type Assignment,
+  type InboxItem,
+  type InboxItemId,
+  type IsoTime,
+  type NewDomainEvent,
+  type Plan,
+  type PlanStatus,
+  type ProjectId,
+  type SessionId,
+  type Task,
+  type TaskStatus,
+  type TaskTransitionCause,
+} from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { InboxResolveError } from './errors.ts'
 import type { PlanStore } from './plan-store.ts'
+import { canTransition } from './task-state.ts'
 
 export interface InboxResolverDeps {
   readonly projectId: ProjectId
@@ -47,10 +62,198 @@ export interface InboxResolver {
   resolve(input: InboxResolveInput): Promise<{ readonly ok: true }>
 }
 
-export function createInboxResolver(_deps: InboxResolverDeps): InboxResolver {
+const DEFAULT_REVISE_NOTE = '请按复核意见修改后重新上报 done。'
+
+/** 收件箱条目对应的任务在快照里的最后一条未释放 assignment。 */
+function liveAssignment(assignments: readonly Assignment[], taskId: Task['taskId']): Assignment | undefined {
+  return assignments.filter((assignment) => assignment.taskId === taskId && assignment.state !== 'released').at(-1)
+}
+
+function taskTransition(
+  projectId: ProjectId,
+  at: IsoTime,
+  taskId: Task['taskId'],
+  from: TaskStatus,
+  to: TaskStatus,
+  cause: TaskTransitionCause,
+  note: string | null,
+): NewDomainEvent {
   return {
-    resolve: async () => {
-      throw new NotImplementedError('resolveInboxItem')
+    at,
+    projectId,
+    type: 'task.status_changed',
+    actor: 'user',
+    payload: { taskId, from, to, cause, note },
+  }
+}
+
+function planTransition(
+  projectId: ProjectId,
+  at: IsoTime,
+  plan: Plan,
+  from: PlanStatus,
+  to: PlanStatus,
+): NewDomainEvent {
+  return {
+    at,
+    projectId,
+    type: 'plan.status_changed',
+    actor: 'user',
+    payload: { planId: plan.planId, rev: plan.rev, from, to, reason: 'inbox_approved' },
+  }
+}
+
+function releaseAssignment(
+  projectId: ProjectId,
+  at: IsoTime,
+  assignment: Assignment,
+  reason: 'cancelled' | 'requeued' | 'done',
+): NewDomainEvent {
+  return {
+    at,
+    projectId,
+    type: 'assignment.released',
+    actor: 'user',
+    payload: { assignmentId: assignment.assignmentId, reason },
+  }
+}
+
+function illegal(detail: string): never {
+  throw new InboxResolveError('illegal_state', detail)
+}
+
+export function createInboxResolver(deps: InboxResolverDeps): InboxResolver {
+  const { projectId, ports, store } = deps
+
+  return {
+    resolve: async (input) => {
+      const snapshot = await store.snapshot()
+      const item: InboxItem | undefined = snapshot.inbox.get(input.itemId)
+      if (item === undefined) throw new InboxResolveError('unknown_item', `收件箱条目不存在：${input.itemId}`)
+      if (item.resolvedAt !== null) throw new InboxResolveError('already_resolved', `收件箱条目已关闭：${input.itemId}`)
+
+      const action = item.actions.find((candidate) => candidate.actionId === input.actionId)
+      if (action === undefined) {
+        throw new InboxResolveError('unknown_action', `条目 ${input.itemId} 没有操作 ${input.actionId}`)
+      }
+
+      const note = input.note?.trim() ?? ''
+      if (input.actionId === 'answer' && note === '') {
+        throw new InboxResolveError('note_required', '回复必须带正文')
+      }
+
+      const now = ports.clock.now()
+      const task = item.taskId === null ? undefined : snapshot.tasks.get(item.taskId)
+      const live = task === undefined ? undefined : liveAssignment([...snapshot.assignments.values()], task.taskId)
+      const plan = item.planId === null ? undefined : snapshot.plans.get(item.planId)
+      const noteOrNull = note === '' ? null : note
+      const events: NewDomainEvent[] = [{
+        at: now,
+        projectId,
+        type: 'inbox.item_resolved',
+        actor: 'user',
+        payload: { itemId: item.itemId, resolution: note === '' ? input.actionId : `${input.actionId}：${note}` },
+      }]
+      let prompt: { readonly sessionId: SessionId; readonly text: string; readonly mode: 'queue' | 'steer' } | undefined
+
+      switch (input.actionId) {
+        case 'approve': {
+          if (plan === undefined) illegal('批准计划需要条目带有效的计划')
+          const steps: [PlanStatus, PlanStatus][] = []
+          if (plan.status === 'draft') steps.push(['draft', 'approved'])
+          else if (plan.status !== 'approved') illegal(`计划状态 ${plan.status} 不能批准`)
+          steps.push(['approved', 'active'])
+          for (const [from, to] of steps) {
+            if (!PLAN_TRANSITIONS[from].includes(to)) illegal(`计划状态 ${from} 不能转到 ${to}`)
+          }
+          for (const [from, to] of steps) events.push(planTransition(projectId, now, plan, from, to))
+          break
+        }
+        case 'answer': {
+          if (task === undefined) illegal('回复需要条目带有效的任务')
+          if (task.status === 'blocked') {
+            if (!canTransition('blocked', 'running')) illegal('任务状态不能回到 running')
+            events.push(taskTransition(projectId, now, task.taskId, 'blocked', 'running', 'answered', noteOrNull))
+          }
+          if (live !== undefined && live.sessionId !== null) {
+            prompt = { sessionId: live.sessionId, mode: 'queue', text: `【用户回复】${task.taskId}：${note}` }
+          }
+          break
+        }
+        case 'cancel': {
+          if (task === undefined) illegal('取消任务需要条目带有效的任务')
+          if (!canTransition(task.status, 'cancelled')) illegal(`任务状态 ${task.status} 不能取消`)
+          if (live !== undefined) events.push(releaseAssignment(projectId, now, live, 'cancelled'))
+          events.push(taskTransition(projectId, now, task.taskId, task.status, 'cancelled', 'cancelled', noteOrNull))
+          if (live !== undefined && live.sessionId !== null) {
+            prompt = {
+              sessionId: live.sessionId,
+              mode: 'steer',
+              text: `【取消】${task.taskId}：用户在收件箱取消了这个任务，请停止相关工作，不用再上报。`,
+            }
+          }
+          break
+        }
+        case 'requeue': {
+          if (task === undefined) illegal('重新派发需要条目带有效的任务')
+          if (!canTransition(task.status, 'ready')) illegal(`任务状态 ${task.status} 不能回到 ready`)
+          if (live !== undefined) events.push(releaseAssignment(projectId, now, live, 'requeued'))
+          events.push(taskTransition(projectId, now, task.taskId, task.status, 'ready', 'requeued', noteOrNull))
+          if (live !== undefined && live.sessionId !== null) {
+            prompt = {
+              sessionId: live.sessionId,
+              mode: 'steer',
+              text: `【取消】${task.taskId}：用户在收件箱取消了这个任务，请停止相关工作，不用再上报。`,
+            }
+          }
+          break
+        }
+        case 'accept': {
+          if (task === undefined || task.status !== 'suspect') illegal('接受复核结果要求任务是 suspect')
+          const review = task.contract.reviewPolicy
+          const final: TaskStatus = review === 'none' ? 'done' : 'in_review'
+          if (!canTransition('suspect', 'running') || !canTransition('running', 'reported') || !canTransition('reported', final)) {
+            illegal('任务状态不能走完接受复核的转换')
+          }
+          events.push(taskTransition(projectId, now, task.taskId, 'suspect', 'running', 'answered', null))
+          events.push(taskTransition(projectId, now, task.taskId, 'running', 'reported', 'reported_done', null))
+          if (final === 'done') {
+            events.push(taskTransition(projectId, now, task.taskId, 'reported', 'done', 'accepted', null))
+            if (live !== undefined) events.push(releaseAssignment(projectId, now, live, 'done'))
+          } else {
+            events.push(taskTransition(projectId, now, task.taskId, 'reported', 'in_review', 'review_requested', null))
+          }
+          break
+        }
+        case 'revise': {
+          if (task === undefined || task.status !== 'suspect') illegal('退回修改要求任务是 suspect')
+          if (!canTransition('suspect', 'running')) illegal('任务状态不能回到 running')
+          events.push(taskTransition(projectId, now, task.taskId, 'suspect', 'running', 'needs_revision', noteOrNull))
+          if (live !== undefined && live.sessionId !== null) {
+            prompt = {
+              sessionId: live.sessionId,
+              mode: 'queue',
+              text: `【退回修改】${task.taskId}：${note === '' ? DEFAULT_REVISE_NOTE : note}`,
+            }
+          }
+          break
+        }
+        default:
+          break
+      }
+
+      const written = await ports.events.append(events)
+      for (const event of written) ports.publisher.publish(projectId, { type: 'event', event })
+
+      if (prompt !== undefined) {
+        try {
+          await ports.sessions.prompt(prompt)
+        } catch {
+          // 条目已关闭；投递失败不回滚，也不改变结果。
+        }
+      }
+
+      return { ok: true }
     },
   }
 }
