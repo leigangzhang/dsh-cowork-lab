@@ -205,13 +205,20 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
           await ports.sessions.prompt({ sessionId, text, mode: 'queue' })
         }
 
+        // 投递成功后记会话的累计用量，作为按任务记账的起点。
+        const observed = (await ports.sessions.listSessions()).find((item) => item.sessionId === sessionId)
         events.push({
           at: now,
           projectId,
           type: 'assignment.dispatched',
           actor: 'plugin',
-          // T-0025：sessionTokens 按文件头第 3 步取会话读数，DSH 补实现前先写 null。
-          payload: { assignmentId, topicId, sessionId, route: dispatch.route.kind, sessionTokens: null },
+          payload: {
+            assignmentId,
+            topicId,
+            sessionId,
+            route: dispatch.route.kind,
+            sessionTokens: observed?.totalTokens ?? null,
+          },
         })
         events.push(statusChanged(now, taskId, 'reserved', 'dispatched', 'delivered'))
         await appendAndPublish(events)

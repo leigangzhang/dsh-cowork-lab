@@ -65,7 +65,7 @@ import type {
   TaskStatus,
   TopicId,
 } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { SIZE_ESTIMATE_MINUTES } from '../protocol/defaults.ts'
 
 const MINUTE_MS = 60_000
 
@@ -135,8 +135,57 @@ export interface PlanShape {
 }
 
 export function taskPredecessors(input: PlanShape): Map<TaskId, readonly Predecessor[]> {
-  void input
-  throw new NotImplementedError('taskPredecessors')
+  const { features, tasks } = input
+  const tasksById = new Map(tasks.map((task) => [task.taskId, task]))
+  const featuresById = new Map(features.map((feature) => [feature.featureId, feature]))
+
+  // Feature 的末端任务：本 Feature 的任务里，没有被同 Feature 的其他任务依赖的，按任务顺序。
+  const dependedWithinFeature = new Map<FeatureId, Set<TaskId>>()
+  for (const task of tasks) {
+    const depended = dependedWithinFeature.get(task.featureId) ?? new Set<TaskId>()
+    for (const dependency of task.dependsOn) {
+      const upstream = tasksById.get(dependency)
+      if (upstream !== undefined && upstream.featureId === task.featureId) depended.add(dependency)
+    }
+    dependedWithinFeature.set(task.featureId, depended)
+  }
+  const endpointsByFeature = new Map<FeatureId, TaskId[]>()
+  for (const feature of features) endpointsByFeature.set(feature.featureId, [])
+  for (const task of tasks) {
+    const endpoints = endpointsByFeature.get(task.featureId)
+    if (endpoints === undefined) continue
+    if (dependedWithinFeature.get(task.featureId)?.has(task.taskId) === true) continue
+    endpoints.push(task.taskId)
+  }
+
+  const predecessors = new Map<TaskId, readonly Predecessor[]>()
+  for (const task of tasks) {
+    const list: Predecessor[] = []
+    const seen = new Set<TaskId>()
+    for (const dependency of task.dependsOn) {
+      if (!tasksById.has(dependency)) continue
+      list.push({ taskId: dependency, via: 'task' })
+      seen.add(dependency)
+    }
+
+    // 没有同 Feature 的任务前驱时，本任务是 Feature 入口，接上游 Feature 的末端任务。
+    const hasSameFeaturePredecessor = list.some(
+      (predecessor) => tasksById.get(predecessor.taskId)?.featureId === task.featureId,
+    )
+    const feature = featuresById.get(task.featureId)
+    if (!hasSameFeaturePredecessor && feature !== undefined) {
+      for (const upstreamId of feature.dependsOn) {
+        if (!featuresById.has(upstreamId)) continue
+        for (const endpoint of endpointsByFeature.get(upstreamId) ?? []) {
+          if (seen.has(endpoint)) continue
+          list.push({ taskId: endpoint, via: 'feature' })
+          seen.add(endpoint)
+        }
+      }
+    }
+    predecessors.set(task.taskId, list)
+  }
+  return predecessors
 }
 
 export interface DagNode {
@@ -159,8 +208,59 @@ export interface DagLayout {
 }
 
 export function dagLayout(input: PlanShape): DagLayout {
-  void input
-  throw new NotImplementedError('dagLayout')
+  const { features, tasks } = input
+  const predecessors = taskPredecessors(input)
+
+  const layersByTaskId = new Map<TaskId, number>()
+  const layerOf = (taskId: TaskId): number => {
+    const cached = layersByTaskId.get(taskId)
+    if (cached !== undefined) return cached
+    let layer = 0
+    for (const predecessor of predecessors.get(taskId) ?? []) {
+      layer = Math.max(layer, layerOf(predecessor.taskId) + 1)
+    }
+    layersByTaskId.set(taskId, layer)
+    return layer
+  }
+
+  const featureOrder = new Map(features.map((feature, index) => [feature.featureId, index]))
+  const featureIdByTaskId = new Map(tasks.map((task) => [task.taskId, task.featureId]))
+  const taskOrder = new Map(tasks.map((task, index) => [task.taskId, index]))
+  const byLayer = new Map<number, TaskId[]>()
+  for (const task of tasks) {
+    const layer = layerOf(task.taskId)
+    const group = byLayer.get(layer) ?? []
+    group.push(task.taskId)
+    byLayer.set(layer, group)
+  }
+
+  /** 同层排序：先 Feature 下标，未知 Feature 排最后；再任务下标。 */
+  const featureIndex = (taskId: TaskId): number =>
+    featureOrder.get(featureIdByTaskId.get(taskId) ?? '') ?? features.length
+  const orderByTaskId = new Map<TaskId, number>()
+  for (const group of byLayer.values()) {
+    group.sort((left, right) =>
+      featureIndex(left) - featureIndex(right) || (taskOrder.get(left) ?? 0) - (taskOrder.get(right) ?? 0),
+    )
+    group.forEach((taskId, index) => orderByTaskId.set(taskId, index))
+  }
+
+  const nodes: DagNode[] = tasks.map((task) => ({
+    taskId: task.taskId,
+    featureId: task.featureId,
+    layer: layerOf(task.taskId),
+    order: orderByTaskId.get(task.taskId) ?? 0,
+  }))
+  const edges: DagEdge[] = []
+  for (const task of tasks) {
+    for (const predecessor of predecessors.get(task.taskId) ?? []) {
+      edges.push({ from: predecessor.taskId, to: task.taskId, via: predecessor.via })
+    }
+  }
+
+  let layers = 0
+  for (const node of nodes) layers = Math.max(layers, node.layer + 1)
+  return { nodes, edges, layers }
 }
 
 // ---------------------------------------------------------------------------
@@ -212,9 +312,159 @@ export interface ObservePlanInput {
   readonly suspensions: readonly Suspension[]
 }
 
+interface TaskTiming {
+  readonly assignments: readonly Assignment[]
+  readonly dispatchedAt: IsoTime | null
+  readonly finishedAt: IsoTime | null
+  readonly last: Assignment | null
+}
+
+/** 第四节：任务的 assignment 按 reservedAt 升序（同时刻保持输入顺序），以及最早派发 / 最晚完成时间。 */
+function taskTiming(task: Task, assignments: readonly Assignment[]): TaskTiming {
+  const own = assignments
+    .filter((assignment) => assignment.taskId === task.taskId)
+    .sort((left, right) => Date.parse(left.reservedAt) - Date.parse(right.reservedAt))
+
+  let dispatchedAt: IsoTime | null = null
+  let finishedAt: IsoTime | null = null
+  const finished = task.status === 'done' || task.status === 'cancelled'
+  for (const assignment of own) {
+    if (
+      assignment.dispatchedAt !== null
+      && (dispatchedAt === null || Date.parse(assignment.dispatchedAt) < Date.parse(dispatchedAt))
+    ) {
+      dispatchedAt = assignment.dispatchedAt
+    }
+    if (
+      finished && assignment.releasedAt !== null
+      && (finishedAt === null || Date.parse(assignment.releasedAt) > Date.parse(finishedAt))
+    ) {
+      finishedAt = assignment.releasedAt
+    }
+  }
+  return { assignments: own, dispatchedAt, finishedAt, last: own.at(-1) ?? null }
+}
+
 export function observePlan(input: ObservePlanInput): PlanObservation {
-  void input
-  throw new NotImplementedError('observePlan')
+  const planId = input.plan.planId
+  const tasks = input.tasks.filter((task) => task.planId === planId)
+  const taskIds = new Set(tasks.map((task) => task.taskId))
+  const assignments = input.assignments.filter((assignment) => taskIds.has(assignment.taskId))
+
+  const counts = {
+    total: tasks.length,
+    waiting: 0,
+    active: 0,
+    review: 0,
+    attention: 0,
+    done: 0,
+    cancelled: 0,
+  }
+  let tokensUsed = 0
+  let tokensEstimated = 0
+  let startedAt: IsoTime | null = null
+
+  const observedTasks: TaskObservation[] = tasks.map((task) => {
+    const timing = taskTiming(task, assignments)
+
+    let active: number | null = null
+    for (const assignment of timing.assignments) {
+      if (assignment.dispatchedAt === null) continue
+      const minutes = activeMinutes(
+        assignment.dispatchedAt,
+        assignment.releasedAt ?? input.now,
+        input.suspensions,
+      )
+      active = (active ?? 0) + minutes
+    }
+
+    let tokens: number | null = null
+    for (const assignment of timing.assignments) {
+      if (assignment.tokensAtStart === null || assignment.tokensAtEnd === null) continue
+      tokens = (tokens ?? 0) + Math.max(0, assignment.tokensAtEnd - assignment.tokensAtStart)
+    }
+
+    switch (task.status) {
+      case 'pending':
+      case 'ready':
+        counts.waiting += 1
+        break
+      case 'reserved':
+      case 'dispatched':
+      case 'running':
+        counts.active += 1
+        break
+      case 'reported':
+      case 'in_review':
+      case 'merge_ready':
+        counts.review += 1
+        break
+      case 'blocked':
+      case 'suspect':
+      case 'replanning':
+        counts.attention += 1
+        break
+      case 'done':
+        counts.done += 1
+        break
+      case 'cancelled':
+        counts.cancelled += 1
+        break
+    }
+
+    tokensUsed += tokens ?? 0
+    if (task.status !== 'cancelled') tokensEstimated += task.contract.estimate.tokens
+    if (
+      timing.dispatchedAt !== null
+      && (startedAt === null || Date.parse(timing.dispatchedAt) < Date.parse(startedAt))
+    ) {
+      startedAt = timing.dispatchedAt
+    }
+
+    return {
+      taskId: task.taskId,
+      featureId: task.featureId,
+      title: task.title,
+      status: task.status,
+      attempts: task.attempts,
+      sessionId: timing.last?.sessionId ?? null,
+      topicId: timing.last?.topicId ?? null,
+      dispatchedAt: timing.dispatchedAt,
+      finishedAt: timing.finishedAt,
+      lastProgressAt: timing.last?.lastProgressAt ?? null,
+      activeMinutes: active,
+      tokens,
+      estimateTokens: task.contract.estimate.tokens,
+    }
+  })
+
+  let activeMinutesTotal: number | null = null
+  if (startedAt !== null) {
+    let end = input.now
+    if (input.plan.status === 'done' || input.plan.status === 'cancelled') {
+      let finishedAt: IsoTime | null = null
+      for (const observation of observedTasks) {
+        if (
+          observation.finishedAt !== null
+          && (finishedAt === null || Date.parse(observation.finishedAt) > Date.parse(finishedAt))
+        ) {
+          finishedAt = observation.finishedAt
+        }
+      }
+      end = finishedAt ?? input.now
+    }
+    activeMinutesTotal = activeMinutes(startedAt, end, input.suspensions)
+  }
+
+  return {
+    planId,
+    counts,
+    tokensUsed,
+    tokensEstimated,
+    startedAt,
+    activeMinutes: activeMinutesTotal,
+    tasks: observedTasks,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -247,7 +497,80 @@ export interface GanttInput extends PlanShape {
   readonly assignments: readonly Assignment[]
 }
 
+function isoFromMs(ms: number): IsoTime {
+  return new Date(ms).toISOString()
+}
+
+interface GanttComputed {
+  readonly bar: GanttBar | null
+  readonly expectedEnd: IsoTime | null
+}
+
 export function ganttLayout(input: GanttInput): GanttLayout {
-  void input
-  throw new NotImplementedError('ganttLayout')
+  const predecessors = taskPredecessors(input)
+  const tasksById = new Map(input.tasks.map((task) => [task.taskId, task]))
+  const computedByTaskId = new Map<TaskId, GanttComputed>()
+
+  // 估位依赖前驱的 expectedEnd，按需要递归算（任务顺序不一定是拓扑序）。
+  const compute = (task: Task): GanttComputed => {
+    const cached = computedByTaskId.get(task.taskId)
+    if (cached !== undefined) return cached
+
+    const timing = taskTiming(task, input.assignments)
+    const durationMs = SIZE_ESTIMATE_MINUTES[task.contract.estimate.size] * MINUTE_MS
+    let result: GanttComputed
+    if (task.status === 'done' || task.status === 'cancelled') {
+      const start = timing.dispatchedAt
+      const end = start === null ? null : timing.finishedAt ?? start
+      result = { bar: start === null || end === null ? null : { kind: task.status, start, end }, expectedEnd: end }
+    } else if (timing.dispatchedAt !== null) {
+      result = {
+        bar: { kind: 'active', start: timing.dispatchedAt, end: input.now },
+        expectedEnd: isoFromMs(Math.max(Date.parse(input.now), Date.parse(timing.dispatchedAt) + durationMs)),
+      }
+    } else {
+      let start = Date.parse(input.now)
+      for (const predecessor of predecessors.get(task.taskId) ?? []) {
+        const upstream = tasksById.get(predecessor.taskId)
+        if (upstream === undefined) continue
+        const upstreamEnd = compute(upstream).expectedEnd
+        if (upstreamEnd !== null) start = Math.max(start, Date.parse(upstreamEnd))
+      }
+      const end = start + durationMs
+      result = {
+        bar: { kind: 'estimated', start: isoFromMs(start), end: isoFromMs(end) },
+        expectedEnd: isoFromMs(end),
+      }
+    }
+    computedByTaskId.set(task.taskId, result)
+    return result
+  }
+
+  const rows: GanttRow[] = input.tasks.map((task) => {
+    const result = compute(task)
+    return {
+      taskId: task.taskId,
+      featureId: task.featureId,
+      title: task.title,
+      status: task.status,
+      bar: result.bar,
+      expectedEnd: result.expectedEnd,
+    }
+  })
+
+  let from: number | null = null
+  let to: number | null = null
+  for (const row of rows) {
+    if (row.bar !== null) {
+      const start = Date.parse(row.bar.start)
+      from = from === null ? start : Math.min(from, start)
+      to = to === null ? Date.parse(row.bar.end) : Math.max(to, Date.parse(row.bar.end))
+    }
+    if (row.expectedEnd !== null) {
+      to = to === null ? Date.parse(row.expectedEnd) : Math.max(to, Date.parse(row.expectedEnd))
+    }
+  }
+
+  if (from === null || to === null) return { from: input.now, to: input.now, rows }
+  return { from: isoFromMs(from), to: isoFromMs(to), rows }
 }
