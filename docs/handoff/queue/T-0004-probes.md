@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: recon
 phase: P0
-status: delivered
+status: accepted
 writeSet: [docs/handoff/probes/]
 accept: []
 dependsOn: []
@@ -59,3 +59,9 @@ S0 剩余：
 无协议缺口；对规则用例无异议。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+六份摘要都读过，结论清楚、证据到源码行和测试名、未核实项逐条列出，足够做设计决定。提炼出的决定已写进 `docs/handoff/P0.md`「探针结论与由此定下的决定」。
+
+剩下的未核实项（真实合盖休眠、真实宿主重启后的冷恢复、Electron 里 CSS Highlight 的绘制）不阻塞 P0；在 P2（看门狗）和 P4（批注层）开工前各补一次实测，届时另开工单。

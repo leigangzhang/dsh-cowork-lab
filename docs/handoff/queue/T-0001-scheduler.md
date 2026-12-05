@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: delivered
+status: accepted
 writeSet: [src/core/scheduler.ts, tests/rules/scheduler.pending]
 accept: [npm run check]
 dependsOn: []
@@ -46,3 +46,10 @@ created: 2026-12-05
 调度器 43 条（41 条表格 + 2 条形状）全部通过；对用例期望值无异议。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 写集合合规：dd84b82 只改 `src/core/scheduler.ts` 并删 `tests/rules/scheduler.pending`；用例、协议、端口都没动。
+- 复跑 `npm run check`：94 / 94 通过，todo 0。
+- 实现读过：纯函数、不读时钟、输出顺序确定，关键路径对环有防护，质量够迁回 dsh-cowork。
+- 一处小清理，不阻塞：文件内的 `ACTIVE_TASK_STATUSES` 与协议的 `TASK_ACTIVE_STATUSES` 重复，下次动这个文件时改为从协议导入。
