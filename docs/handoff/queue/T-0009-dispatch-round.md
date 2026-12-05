@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: claimed
+status: delivered
 writeSet: [src/core/dispatch-round.ts, tests/rules/dispatch-round.pending]
 accept: [npm run check]
 dependsOn: []
@@ -25,5 +25,27 @@ created: 2026-12-05
 - 与 T-0010 并行，写集合不相交。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 改动：`src/core/dispatch-round.ts` 补完 `planDispatchRound`；删除 `tests/rules/dispatch-round.pending`（用例转为硬门禁）。提交 `ffbaef1`。
+- 覆盖：先跑 `scheduleRound`，promotions 写 `pending → ready`（deps_met）且排在最前；按 reservations 顺序调 `routeTask`，wait 只记 `waiting`（不写事件、不消耗 assignmentId），reuse/create/rotate 写 `assignment.reserved`（租约 = now + dispatchToStartMinutes，`startToDoneMinutes` = 规模估算 × 2）与 `ready → reserved`，记入 `dispatches`；同轮内被 reuse/rotate 的主题在 runtime 副本里置 running（缺条目时补一条），不改输入；事件统一 `projectId` / `actor: 'plugin'` / `at: now`。
+- 验收（accept：`npm run check`）：
+
+```
+1..200
+# tests 200
+# suites 0
+# pass 200
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 609.120958
+```
+
+- `npm run e2e`：`15 passed (3.1s)`。
+
+派发轮 11 条全部通过；无对用例期望值的异议。
 
 ## 评审
