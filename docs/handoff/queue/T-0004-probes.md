@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: recon
 phase: P0
-status: open
+status: claimed
 writeSet: [docs/handoff/probes/]
 accept: []
 dependsOn: []
