@@ -14,7 +14,7 @@ created: 2026-12-05
 
 ## 目标
 
-P2 已知问题：睡眠时间计入 overrun 的墙钟。P3 新事件 `host.suspended { from, to }` 记录宿主没跑 tick 的一段，overrun 和运行观测都按活跃时间算。用例 `tests/rules/active-time.test.ts`（模块 active-time，18 条）。
+P2 已知问题：睡眠时间计入 overrun 的墙钟。P3 新事件 `host.suspended { from, to }` 记录宿主没跑 tick 的一段，overrun 和运行观测都按活跃时间算。用例 `tests/rules/active-time.test.ts`（模块 active-time，17 条）。
 
 1. `src/core/plan-observe.ts` 第一节：`activeMinutes`、`suspensionsFrom`。
 2. `src/core/watchdog.ts` 第 5 步：overrun 用 `activeMinutes(startedAt, now, input.suspensions)`。
