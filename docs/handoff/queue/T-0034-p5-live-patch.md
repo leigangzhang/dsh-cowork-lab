@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: claimed
+status: delivered
 writeSet: [web/src/panel/live.ts, web/src/main.tsx, tests/core/live-patch.test.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0033]
@@ -32,5 +32,42 @@ T-0033 完成后做。把补丁命令接进 `?demo=live` 的浏览器内核心�
 - 共用检出：只 `git add` writeSet 里的路径和本工单文件；提交推到 main。
 
 ## 交付
+
+### 2026-12-05（第 1 轮，DSH）
+
+**npm run check**（`d184af9`）
+
+```
+1..524
+# tests 524
+# suites 0
+# pass 518
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 6
+```
+
+`todo 6` 是 T-0035 replan 的 `.pending` 用例，不属于本单。
+
+**npm run e2e**
+
+```
+  125 passed (7.4s)
+```
+
+`e2e/plan-patch.spec.ts` 的 4 条行为用例与 4 条截图用例均通过；截图基线 `plan-patch-*.png` 由 Claude 生成（验证时已在共享检出的 `e2e/__screenshots__/plan-patch.spec.ts/`，本单不生成、不提交）；其余 117 条现有用例与基线未变。
+
+**提交**
+
+- `d184af9` feat(web): wire patch commands into live demo
+
+**diff 摘要**
+
+- `web/src/panel/live.ts`：用 `createPatchCommands` 接入 live 核心（提案 `PP<n>`、收件箱沿用 `I<n>`）；`LiveCore` 增加 `submitPatch(patch)`（actor `planner`）；`resolveInbox` 对 `kind=replan` 的 `apply_patch` / `reject_patch` 按 `inboxItemId` 找提案并走 `resolveProposal`，其余照旧；`?demo=live&patch=1` 在种子后提交演示补丁（split T2 → T2a → T2b，add T5 依赖 T2b，reason 与标题按工单），manual 计划下成为待批准提案。
+- `web/src/main.tsx`：解析 `patch=1` 并传给 `createLiveCore`；不带该参数时行为与原来一致。
+- `tests/core/live-patch.test.ts`：4 条单测——提案与 replan 条目、不带 `patch=1` 无提案、批准后 T2 取消且新任务进计划、驳回后计划不变。
+
+**协议缺口 / 用例异议**：无。
 
 ## 评审
