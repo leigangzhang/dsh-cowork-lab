@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: open
+status: claimed
 writeSet: [src/core/plan-tool.ts, tests/rules/plan-tool.pending]
 accept: [npm run check]
 dependsOn: []
