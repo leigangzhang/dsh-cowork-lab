@@ -13,7 +13,7 @@
 | `plan-state.ts` | 计划状态转换表 `PLAN_TRANSITIONS`（draft → approved → active ⇄ paused → done / cancelled） |
 | `patch.ts` | PlanDraft（导入或规划器产出）、PlanPatch 与 7 种补丁操作、PlanIssue（校验结果） |
 | `tools.ts` | 四个新工具的参数与结果、调用者门禁 |
-| `events.ts` | 事件目录（20 种）、DomainEvent 信封、看门狗信号（P2 加 `approval_pending`、`WATCHDOG_ACTIONS`，`watchdog.signal` 载荷加 key / action / sessionId / dryRun / inboxItemId） |
+| `events.ts` | 事件目录（21 种，P2 加 `plan.run_params_changed`）、DomainEvent 信封、看门狗信号（P2 加 `approval_pending`、`WATCHDOG_ACTIONS`，`watchdog.signal` 载荷加 key / action / sessionId / dryRun / inboxItemId） |
 | `panel.ts` | 收件箱条目（P2 加可选 `sessionId`）、面板快照、HTTP 路由、SSE 事件、`PROTOCOL_VERSION` |
 | `defaults.ts` | 运行参数与预算的默认值 |
 
@@ -80,6 +80,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 看门狗（`watchdog.ts`，P2）：`evaluateLeases` 每个 tick 比较 assignment 与 session/list，只产生 finding（kind、key、action）：lost_session → reclaim；approval_pending → alert（会话挂在宿主审批上 ≥ 2 分钟；审批期间不注入、时限暂停）；stale_dispatch / silent_idle / stalled 走阶梯（status_query → 询问 10 分钟无回应 mark_suspect；每会话每小时最多 3 次注入、冷却 10 分钟，超限直接 mark_suspect）；overrun → alert；policies_behind → resend_policies。去重靠调用方传入的 openQueries、injections、handledKeys。orphan_reviewer 由对账处理。
 - 对账（`reconcile.ts`，P2）：`watchdogLedger` 从历史 `watchdog.signal` 事件还原去重输入；`createReconciler(deps).reconcile({ dryRun })` 在启动和每个 tick 调一次，每条 finding 写 `watchdog.signal`（带 key、action、sessionId、dryRun、inboxItemId）并执行处置：状态询问与补发 policies 走 steer 注入；mark_suspect → suspect + 收件箱「疑似停滞」；reclaim → 释放租约，只读任务回 ready，写任务 suspect + 收件箱「会话丢失」；审批挂起、超时 → 收件箱告警（带 `InboxItem.sessionId` 会话直达入口）。dry-run 只写信号。
 - 收件箱操作（`inbox-resolve.ts`，P2）：`createInboxResolver(deps).resolve({ itemId, actionId, note })` = `POST /inbox/:itemId/resolve`；关闭条目并按 actionId 推进：approve（计划 → active）、answer（blocked → running，原话排队投给主题）、cancel、requeue（释放租约回 ready，cause / reason 'requeued'）、accept、revise。被拒抛 `InboxResolveError`。
+- 运行参数（`run-params.ts`，P2）：`effectiveRunParams(defaults, plan)` 浅合并并给出被覆盖的键；`validateRunParams` 字段级校验；`setRunParams` = `POST /plans/:planId/run-params`，写 `plan.run_params_changed`（整体替换计划覆盖，rev + 1）。
 - 消息总线（`bus.ts`，P2）：`classifyMessage` → record / inject / wake / inbox / deliver；blocker 只进收件箱不唤醒 master（与 P1 一致）；`takeWakeBatch` 去重（dedupeKey 留最新）、排序（优先级 → 时间）、60 秒窗口合批、每批 ≤ 5。
 - 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
 
