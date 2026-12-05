@@ -214,6 +214,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
           topicId: event.payload.topicId,
           sessionId: event.payload.sessionId,
           dispatchedAt: event.at,
+          tokensAtStart: event.payload.sessionTokens ?? current.tokensAtStart,
         })
         break
       }
@@ -230,6 +231,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
           tokensAtStart: current.tokensAtStart === null && event.payload.sessionTokens !== null
             ? event.payload.sessionTokens
             : current.tokensAtStart,
+          tokensAtEnd: event.payload.sessionTokens ?? current.tokensAtEnd,
         })
         break
       }
@@ -238,7 +240,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
         if (current.state === 'released') {
           throw new ProjectionError(event.seq, '指派已经释放')
         }
-        assignments.set(event.payload.assignmentId, { ...current, state: 'released' })
+        assignments.set(event.payload.assignmentId, { ...current, state: 'released', releasedAt: event.at })
         break
       }
       case 'inbox.item_added': {
