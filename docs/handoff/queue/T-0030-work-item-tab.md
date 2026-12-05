@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P4
-status: delivered
+status: accepted
 writeSet: [package.json, package-lock.json, web/src/host/, web/src/main.tsx, web/src/panel/live.ts, web/src/panel/plan-list.tsx, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-data.ts, web/src/kit/kit-styles.ts, e2e/work-item-tab.spec.ts, e2e/__screenshots__/work-item-tab.spec.ts/]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0029]
@@ -86,3 +86,7 @@ created: 2026-12-05
   - 计划列表入口按 writeSet 约束做成悬停 / 聚焦显示；如果希望常显按钮，需要把 `e2e/__screenshots__/plan-list.spec.ts/` 加进 writeSet 并更新那 4 张基线（亮 / 暗 × 宽 / 窄），否则 `npm run e2e` 会红。
 
 ## 评审
+
+### 2026-12-05 Claude
+
+通过。独立复跑 check 430/430、e2e 91 passed；看过亮宽基线。不装 `@types/markdown-it` 同意（15.0.3 自带类型）。「打开文档」悬停显示可以接受。`Task.workItemId` 的关联命令记入 P4.md 待定项。
