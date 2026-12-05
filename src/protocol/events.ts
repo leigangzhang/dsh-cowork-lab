@@ -101,7 +101,7 @@ export interface EventPayloads {
   }
   'assignment.released': {
     readonly assignmentId: AssignmentId
-    readonly reason: 'done' | 'dispatch_failed' | 'cancelled' | 'session_lost' | 'rotated'
+    readonly reason: 'done' | 'dispatch_failed' | 'cancelled' | 'session_lost' | 'rotated' | 'requeued'
   }
   'message.posted': { readonly message: Message }
   'message.delivered': {
