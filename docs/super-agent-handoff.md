@@ -79,11 +79,13 @@
 
 ## 阶段文档索引
 
+Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/queue/`，机制见 [docs/handoff/README.md](handoff/README.md)；`npm run handoff -- list --to <claude|dsh>` 看待办。用户在任一边说「处理交接队列」即可触发。
+
 过程数据（交付清单、状态、各阶段新增的决定、发现的问题、下一步、探针）按阶段放在 `docs/handoff/` 下，主文档只留跨阶段的决定和这张索引。新会话读完主文档后，只读当前阶段的文档。
 
 | 阶段 | 文档 | 状态 |
 |---|---|---|
-| P0 基础 | [docs/handoff/P0.md](handoff/P0.md) | 进行中：lab 首批交付已推 main（49cf0e2）；scheduler / router 待 DSH 实现，探针未跑 |
+| P0 基础 | [docs/handoff/P0.md](handoff/P0.md) | 进行中：lab 首批交付已推 main（49cf0e2）；DSH 工单 T-0001–T-0004（调度器、路由器、Mac 基线、探针）待做 |
 | P1 串行调度 | docs/handoff/P1.md | 未开始 |
 | P2 看门狗与消息总线 | docs/handoff/P2.md | 未开始 |
 | P3 计划可视化 | docs/handoff/P3.md | 未开始 |
