@@ -30,8 +30,12 @@ import type { PlanIssue, PlanPatch } from './patch.ts'
 import type { TaskTransitionCause } from './task-state.ts'
 import type { InboxItem } from './panel.ts'
 
-/** 看门狗对账产生的信号类型；只产生信号，不直接改业务状态。 */
+/**
+ * 看门狗对账产生的信号类型；只产生信号，不直接改业务状态。
+ * approval_pending（P2 加）：会话挂在宿主审批上；进收件箱并带会话直达入口，不代答、不注入。
+ */
 export const WATCHDOG_SIGNALS = [
+  'approval_pending',
   'stale_dispatch',
   'silent_idle',
   'stalled',

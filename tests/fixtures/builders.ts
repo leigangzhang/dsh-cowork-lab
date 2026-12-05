@@ -1,8 +1,10 @@
 /**
  * 测试数据构造器：每个对象给出最小合法默认值，用例只写和规则有关的字段。
  */
+import type { ObservedSession } from '../../src/ports/index.ts'
 import {
   DEFAULT_BUDGETS,
+  type Message,
   type Assignment,
   type Feature,
   type Plan,
@@ -133,6 +135,39 @@ export function runtime(topicId: string, overrides: Partial<TopicRuntime> = {}):
     contextTokens: 100_000,
     contextWindow: 1_000_000,
     inFlightPaths: [],
+    ...overrides,
+  }
+}
+
+export function session(sessionId: string, overrides: Partial<ObservedSession> = {}): ObservedSession {
+  return {
+    sessionId,
+    running: true,
+    archived: false,
+    lastEventAt: '2026-12-05T05:59:00.000Z',
+    contextTokens: 100_000,
+    contextWindow: 1_000_000,
+    totalTokens: 100_000,
+    queuedMessageIds: [],
+    pendingApprovalSince: null,
+    ...overrides,
+  }
+}
+
+export function message(msgId: string, overrides: Partial<Message> = {}): Message {
+  return {
+    msgId,
+    from: { role: 'topic', topicId: 'topic-a', sessionId: 'S1' },
+    to: { role: 'master' },
+    kind: 'progress',
+    taskId: 'T1',
+    planRev: 1,
+    priority: 'normal',
+    needsReply: false,
+    body: '正文',
+    refs: [],
+    dedupeKey: null,
+    createdAt: NOW,
     ...overrides,
   }
 }
