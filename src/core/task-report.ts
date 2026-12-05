@@ -35,20 +35,28 @@
  *    disposition：写了收件箱 → inbox；question、conflict、replan-request → woke_master；其余 recorded。
  *    wakeMaster = disposition 为 woke_master。
  */
-import type {
-  Assignment,
-  CoworkTaskReportParams,
-  CoworkTaskReportResult,
-  InboxItemId,
-  IsoTime,
-  MessageId,
-  NewDomainEvent,
-  ProjectId,
-  SessionId,
-  Task,
-  TopicId,
+import {
+  MESSAGE_BODY_MAX_CHARS,
+  type Assignment,
+  type CoworkTaskReportParams,
+  type CoworkTaskReportResult,
+  type InboxAction,
+  type InboxItemId,
+  type IsoTime,
+  type Message,
+  type MessageId,
+  type MessageKind,
+  type MessagePriority,
+  type NewDomainEvent,
+  type ProjectId,
+  type SessionId,
+  type Task,
+  type TaskStatus,
+  type TaskTransitionCause,
+  type TopicId,
 } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { TaskReportError } from './errors.ts'
+import { pathWithin } from './paths.ts'
 
 export interface TaskReportInput {
   readonly projectId: ProjectId
@@ -71,6 +79,202 @@ export interface TaskReportOutcome {
   readonly wakeMaster: boolean
 }
 
-export function handleTaskReport(_input: TaskReportInput): TaskReportOutcome {
-  throw new NotImplementedError('handleTaskReport')
+/** 能上报的任务状态。 */
+const REPORTABLE_STATUSES: readonly TaskStatus[] = ['dispatched', 'running', 'blocked', 'suspect']
+
+/** 收件箱标题里正文片段的码点上限。 */
+const TITLE_SNIPPET_MAX_CODEPOINTS = 40
+
+interface MessageFlags {
+  readonly priority: MessagePriority
+  readonly needsReply: boolean
+  readonly dedupeKey: string | null
+}
+
+function messageFlags(kind: CoworkTaskReportParams['kind'], taskId: string): MessageFlags {
+  if (kind === 'progress') return { priority: 'low', needsReply: false, dedupeKey: `progress:${taskId}` }
+  if (kind === 'done') return { priority: 'normal', needsReply: false, dedupeKey: null }
+  if (kind === 'replan-request') return { priority: 'normal', needsReply: true, dedupeKey: null }
+  return { priority: 'high', needsReply: true, dedupeKey: null }
+}
+
+/** 该任务在 caller 主题上的活跃 assignment；没有或无主题匹配时为 undefined。 */
+function findActiveAssignment(
+  assignments: readonly Assignment[],
+  taskId: string,
+  topicId: TopicId,
+): Assignment | undefined {
+  return assignments.find(
+    (assignment) =>
+      assignment.taskId === taskId
+      && (assignment.state === 'dispatched' || assignment.state === 'running')
+      && assignment.topicId === topicId,
+  )
+}
+
+export function handleTaskReport(input: TaskReportInput): TaskReportOutcome {
+  const { report, task, caller, now, projectId } = input
+
+  // 一、拒绝：顺序固定，且不消耗任何 id。
+  if (report.body.length > MESSAGE_BODY_MAX_CHARS) {
+    throw new TaskReportError('body_too_long', `上报正文超过 ${MESSAGE_BODY_MAX_CHARS} 字符`)
+  }
+  if (task === null) {
+    throw new TaskReportError('unknown_task', `任务不存在：${report.taskId}`)
+  }
+  if (!REPORTABLE_STATUSES.includes(task.status)) {
+    throw new TaskReportError('task_not_active', `任务 ${task.taskId} 的状态 ${task.status} 不接受上报`)
+  }
+  const assignment = findActiveAssignment(input.assignments, task.taskId, caller.topicId)
+  if (assignment === undefined) {
+    throw new TaskReportError('not_assigned', `任务 ${task.taskId} 没有派给主题 ${caller.topicId}`)
+  }
+  if (report.kind === 'done' && report.handoff === undefined) {
+    throw new TaskReportError('missing_handoff', 'done 上报必须带 handoff')
+  }
+
+  // 二、事件。
+  const events: NewDomainEvent[] = []
+  const msgId = input.newMsgId()
+  let status: TaskStatus = task.status
+
+  const transition = (to: TaskStatus, cause: TaskTransitionCause, note: string | null = null): void => {
+    events.push({
+      at: now,
+      projectId,
+      type: 'task.status_changed',
+      actor: 'topic',
+      payload: { taskId: task.taskId, from: status, to, cause, note },
+    })
+    status = to
+  }
+
+  const messageKind: MessageKind = report.kind === 'blocked' ? 'blocker' : report.kind
+  const flags = messageFlags(report.kind, task.taskId)
+  const message: Message = {
+    msgId,
+    from: { role: 'topic', topicId: caller.topicId, sessionId: caller.sessionId },
+    to: { role: 'master' },
+    kind: messageKind,
+    taskId: task.taskId,
+    planRev: report.planRev,
+    priority: flags.priority,
+    needsReply: flags.needsReply,
+    body: report.body,
+    refs: report.refs ?? [],
+    dedupeKey: flags.dedupeKey,
+    createdAt: now,
+  }
+  events.push({ at: now, projectId, type: 'message.posted', actor: 'topic', payload: { message } })
+  events.push({
+    at: now,
+    projectId,
+    type: 'assignment.progress',
+    actor: 'topic',
+    payload: { assignmentId: assignment.assignmentId, at: now, sessionTokens: input.sessionTokens },
+  })
+
+  if (status === 'dispatched') transition('running', 'first_turn')
+  else if (status === 'suspect') transition('running', 'status_answered')
+  else if (status === 'blocked' && (report.kind === 'progress' || report.kind === 'done')) {
+    transition('running', 'answered')
+  }
+
+  let inbox: { readonly kind: 'alert' | 'blocker'; readonly title: string; readonly body: string; readonly actions: readonly InboxAction[] } | null = null
+
+  if (report.kind === 'done') {
+    const handoff = report.handoff
+    if (handoff === undefined) throw new TaskReportError('missing_handoff', 'done 上报必须带 handoff')
+    const problems: string[] = []
+    if (task.contract.inScope.length > 0 && handoff.head === null) problems.push('缺少 HEAD')
+    for (const path of handoff.changedPaths) {
+      if (!pathWithin(path, task.contract.inScope)) problems.push(`越界改动：${path}`)
+    }
+    for (const command of handoff.commands) {
+      if (command.exitCode !== 0) problems.push(`命令失败：${command.command}（${command.exitCode}）`)
+    }
+
+    if (problems.length === 0) {
+      transition('reported', 'reported_done')
+      const reviewNone = task.contract.reviewPolicy === 'none'
+      if (reviewNone) {
+        transition('done', 'accepted')
+        events.push({
+          at: now,
+          projectId,
+          type: 'assignment.released',
+          actor: 'topic',
+          payload: { assignmentId: assignment.assignmentId, reason: 'done' },
+        })
+      } else {
+        transition('in_review', 'review_requested')
+      }
+    } else {
+      transition('suspect', 'reported_done', problems.join('；'))
+      inbox = {
+        kind: 'alert',
+        title: '复核未过',
+        body: `${problems.map((problem) => `- ${problem}`).join('\n')}\n\n${report.body}`,
+        actions: [
+          { actionId: 'accept', label: '仍然接受', primary: true },
+          { actionId: 'revise', label: '退回修改', primary: false },
+        ],
+      }
+    }
+  } else if (report.kind === 'blocked' || report.kind === 'conflict') {
+    if (status !== 'blocked') transition('blocked', 'blocker')
+    if (report.kind === 'blocked') {
+      inbox = {
+        kind: 'blocker',
+        title: '受阻',
+        body: report.body,
+        actions: [
+          { actionId: 'answer', label: '回复', primary: true },
+          { actionId: 'cancel', label: '取消任务', primary: false },
+        ],
+      }
+    }
+  }
+
+  // 三、收件箱条目。
+  let inboxItemId: InboxItemId | null = null
+  if (inbox !== null) {
+    inboxItemId = input.newInboxItemId()
+    const firstLine = report.body.split('\n')[0]?.trim() ?? ''
+    const snippet = Array.from(firstLine).slice(0, TITLE_SNIPPET_MAX_CODEPOINTS).join('')
+    events.push({
+      at: now,
+      projectId,
+      type: 'inbox.item_added',
+      actor: 'topic',
+      payload: {
+        item: {
+          itemId: inboxItemId,
+          kind: inbox.kind,
+          priority: 'high',
+          title: `${task.taskId} ${inbox.title}：${snippet}`,
+          body: inbox.body,
+          planId: task.planId,
+          taskId: task.taskId,
+          msgId,
+          actions: inbox.actions,
+          createdAt: now,
+          resolvedAt: null,
+        },
+      },
+    })
+  }
+
+  // 四、结果。
+  const disposition: CoworkTaskReportResult['disposition'] = inboxItemId !== null
+    ? 'inbox'
+    : report.kind === 'question' || report.kind === 'conflict' || report.kind === 'replan-request'
+      ? 'woke_master'
+      : 'recorded'
+
+  return {
+    events,
+    result: { ok: true, msgId, disposition, inboxItemId, taskStatus: status },
+    wakeMaster: disposition === 'woke_master',
+  }
 }
