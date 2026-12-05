@@ -255,9 +255,16 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
         inbox.set(event.payload.itemId, { ...current, resolvedAt: event.at })
         break
       }
-      case 'plan.run_params_changed':
-        // P2（T-0022）：按文件头的表实现。
-        throw new ProjectionError(event.seq, '未实现：plan.run_params_changed')
+      case 'plan.run_params_changed': {
+        const current = requirePlan(plans, event.seq, event.payload.planId)
+        plans.set(event.payload.planId, {
+          ...current,
+          rev: event.payload.rev,
+          runParams: event.payload.runParams,
+          updatedAt: event.at,
+        })
+        break
+      }
       // 这些事件不在 Projection 里，只推进 seq。
       case 'plan.validated':
       case 'message.posted':

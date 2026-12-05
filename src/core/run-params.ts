@@ -25,9 +25,17 @@
  *    否则追加一条 plan.run_params_changed { planId, rev: 当前 rev + 1, runParams: { ...plan.runParams, ...patch 里非 undefined 的键 } }
  *    （actor 'user'，at = clock.now()，projectId = deps.projectId），推送，返回 { ok: true, rev: 新 rev, issues: [] }。
  */
-import type { Plan, PlanId, ProjectId, RunParams } from '../protocol/index.ts'
+import {
+  AUTONOMY_LEVELS,
+  ROLES,
+  type NewDomainEvent,
+  type Plan,
+  type PlanId,
+  type ProjectId,
+  type RunParams,
+} from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { PlanCommandError } from './errors.ts'
 import type { PlanStore } from './plan-store.ts'
 
 export const RUN_PARAM_KEYS = [
@@ -48,8 +56,16 @@ export interface EffectiveRunParams {
   readonly overridden: readonly RunParamKey[]
 }
 
-export function effectiveRunParams(_defaults: RunParams, _plan: Plan): EffectiveRunParams {
-  throw new NotImplementedError('effectiveRunParams')
+export function effectiveRunParams(defaults: RunParams, plan: Plan): EffectiveRunParams {
+  const overrides: Partial<RunParams> = {}
+  const overridden: RunParamKey[] = []
+  for (const key of RUN_PARAM_KEYS) {
+    const value = plan.runParams[key]
+    if (value === undefined) continue
+    Object.assign(overrides, { [key]: value })
+    overridden.push(key)
+  }
+  return { params: { ...defaults, ...overrides }, overridden }
 }
 
 export interface RunParamIssue {
@@ -57,8 +73,93 @@ export interface RunParamIssue {
   readonly code: 'out_of_range' | 'invalid'
 }
 
-export function validateRunParams(_patch: Partial<RunParams>): readonly RunParamIssue[] {
-  throw new NotImplementedError('validateRunParams')
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
+
+function isIntegerInRange(value: unknown, min: number, max: number): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+}
+
+function isPositiveInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1
+}
+
+function isNonNegativeInteger(value: unknown): boolean {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+export function validateRunParams(patch: Partial<RunParams>): readonly RunParamIssue[] {
+  const issues: RunParamIssue[] = []
+  const issue = (field: string, code: RunParamIssue['code']): void => {
+    issues.push({ field, code })
+  }
+
+  for (const key of RUN_PARAM_KEYS) {
+    if (patch[key] === undefined) continue
+    switch (key) {
+      case 'maxActiveTopics':
+        if (!isIntegerInRange(patch.maxActiveTopics, 1, 10)) issue('maxActiveTopics', 'out_of_range')
+        break
+      case 'blackoutWindows':
+        (patch.blackoutWindows ?? []).forEach((window, index) => {
+          const valid = typeof window.from === 'string'
+            && typeof window.to === 'string'
+            && HHMM.test(window.from)
+            && HHMM.test(window.to)
+            && window.from !== window.to
+          if (!valid) issue(`blackoutWindows[${index}]`, 'invalid')
+        })
+        break
+      case 'utcOffsetMinutes':
+        if (!isIntegerInRange(patch.utcOffsetMinutes, -720, 840)) issue('utcOffsetMinutes', 'out_of_range')
+        break
+      case 'models':
+        for (const role of ROLES) {
+          const value = patch.models?.[role]
+          if (typeof value !== 'string' || value.trim() === '') issue(`models.${role}`, 'invalid')
+        }
+        break
+      case 'autonomy':
+        if (!(AUTONOMY_LEVELS as readonly string[]).includes(patch.autonomy ?? '')) issue('autonomy', 'invalid')
+        break
+      case 'budgets': {
+        const budgets = patch.budgets
+        if (budgets === undefined) break
+        if (!isNonNegativeInteger(budgets.maxReplans)) issue('budgets.maxReplans', 'out_of_range')
+        if (!isNonNegativeInteger(budgets.maxStallsPerTask)) issue('budgets.maxStallsPerTask', 'out_of_range')
+        if (!isNonNegativeInteger(budgets.maxResetsPerTask)) issue('budgets.maxResetsPerTask', 'out_of_range')
+        if (budgets.tokens !== null && !isPositiveInteger(budgets.tokens)) issue('budgets.tokens', 'out_of_range')
+        if (budgets.wallClockMinutes !== null && !isPositiveInteger(budgets.wallClockMinutes)) {
+          issue('budgets.wallClockMinutes', 'out_of_range')
+        }
+        break
+      }
+      case 'watchdogTickSeconds':
+        if (!isIntegerInRange(patch.watchdogTickSeconds, 10, 600)) issue('watchdogTickSeconds', 'out_of_range')
+        break
+      case 'deadlines': {
+        const deadlines = patch.deadlines
+        if (deadlines === undefined) break
+        if (!isIntegerInRange(deadlines.dispatchToStartMinutes, 1, 1440)) {
+          issue('deadlines.dispatchToStartMinutes', 'out_of_range')
+        }
+        if (!isIntegerInRange(deadlines.heartbeatMinutes, 1, 1440)) issue('deadlines.heartbeatMinutes', 'out_of_range')
+        if (!isIntegerInRange(deadlines.reportGraceMinutes, 1, 1440)) issue('deadlines.reportGraceMinutes', 'out_of_range')
+        break
+      }
+      case 'rotation': {
+        const rotation = patch.rotation
+        if (rotation === undefined) break
+        const softOk = isPositiveInteger(rotation.softTokens)
+        const hardOk = isPositiveInteger(rotation.hardTokens)
+        if (!softOk) issue('rotation.softTokens', 'out_of_range')
+        if (!hardOk) issue('rotation.hardTokens', 'out_of_range')
+        if (softOk && hardOk && rotation.softTokens >= rotation.hardTokens) issue('rotation', 'invalid')
+        break
+      }
+    }
+  }
+
+  return issues
 }
 
 export interface RunParamsDeps {
@@ -77,10 +178,39 @@ export interface RunParamsCommand {
   setRunParams(planId: PlanId, patch: Partial<RunParams>): Promise<SetRunParamsResult>
 }
 
-export function createRunParamsCommand(_deps: RunParamsDeps): RunParamsCommand {
+export function createRunParamsCommand(deps: RunParamsDeps): RunParamsCommand {
+  const { projectId, ports, store } = deps
+
   return {
-    setRunParams: async () => {
-      throw new NotImplementedError('setRunParams')
+    setRunParams: async (planId, patch) => {
+      const snapshot = await store.snapshot()
+      const plan = snapshot.plans.get(planId)
+      if (plan === undefined) throw new PlanCommandError('unknown_plan', `计划不存在：${planId}`)
+
+      const issues = validateRunParams(patch)
+      if (issues.length > 0) return { ok: false, rev: null, issues }
+
+      const defined: Partial<RunParams> = {}
+      let changed = false
+      for (const key of RUN_PARAM_KEYS) {
+        const value = patch[key]
+        if (value === undefined) continue
+        Object.assign(defined, { [key]: value })
+        changed = true
+      }
+      if (!changed) return { ok: true, rev: plan.rev, issues: [] }
+
+      const rev = plan.rev + 1
+      const event: NewDomainEvent = {
+        at: ports.clock.now(),
+        projectId,
+        type: 'plan.run_params_changed',
+        actor: 'user',
+        payload: { planId, rev, runParams: { ...plan.runParams, ...defined } },
+      }
+      const written = await ports.events.append([event])
+      for (const writtenEvent of written) ports.publisher.publish(projectId, { type: 'event', event: writtenEvent })
+      return { ok: true, rev, issues: [] }
     },
   }
 }
