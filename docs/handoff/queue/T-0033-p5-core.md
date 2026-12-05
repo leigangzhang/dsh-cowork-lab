@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: claimed
+status: delivered
 writeSet: [src/core/plan-patch.ts, src/core/plan-submit.ts, src/core/merge-permit.ts, tests/rules/plan-patch.pending, tests/rules/plan-submit.pending, tests/rules/merge-permit.pending]
 accept: [npm run check]
 dependsOn: []
@@ -30,5 +30,45 @@ created: 2026-12-05
 - 共用检出：只 `git add` 本单 writeSet 里的路径和本工单文件，不要 `git add -A`；提交推到 main。
 
 ## 交付
+
+### 2026-12-05（第 1 轮，DSH）
+
+三个模块共 64 条规则用例全部转正，对应 `.pending` 已删除。主检出当时有另一会话的未提交改动，check / e2e 均在提交 `c16693f` 的干净副本上执行。
+
+**npm run check**
+
+```
+1..514
+# tests 514
+# suites 0
+# pass 514
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+```
+
+**npm run e2e**
+
+```
+  117 passed (7.1s)
+```
+
+说明：共享检出里另有一份 Claude 正在写的未跟踪 `e2e/plan-patch.spec.ts`，它依赖 T-0034 的 `?demo=live&patch=1`，在主检出跑全局 e2e 会额外失败 8 条。该文件不在本单 writeSet、也不在 main 上，因此上面的 e2e 按 `c16693f` 的干净副本执行：117 条全过，现有截图基线未变。
+
+**提交**
+
+- `903e0b4` feat(core): implement mergePermit with cross-topic detection
+- `7dd1fef` feat(core): implement planPatch with validation and approval
+- `c16693f` feat(core): implement patch submission and proposal resolution
+
+**diff 摘要**
+
+- `src/core/merge-permit.ts`：实现 `mergePermit`——9 类阻断原因按 `MERGE_BLOCK_REASONS` 收集、escalate 优先级（越界 → master，高敏感 → user）、`crossTopic` 的 paths / featureIds / taskIds / suggestion。
+- `src/core/plan-patch.ts`：实现 `planPatch`——整份拒绝、7 种 op（含逐个/整单跳过语义）、新任务构造、补丁后草稿校验与 `PATCH_ISSUE_ORDER` 排序、`transitions` / `releases` / `cancelledTaskIds` / `approvalReasons`。
+- `src/core/plan-submit.ts`：实现 `patchInput`、`createPatchCommands`（submitPatch / resolveProposal 的事件序列与提案、收件箱文案）、`handlePlanSubmit`（门禁、四种结果、600 字符摘要）。
+- 删除 `tests/rules/merge-permit.pending`、`tests/rules/plan-patch.pending`、`tests/rules/plan-submit.pending`；未改测试、协议、导出类型或函数签名。
+
+**协议缺口 / 用例异议**：无。
 
 ## 评审
