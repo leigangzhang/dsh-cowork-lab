@@ -3,7 +3,7 @@
  *
  * | 工具                | 调用者           | 作用 |
  * |---------------------|------------------|------|
- * | cowork_plan         | master           | propose / import / policy / approve / pause / resume / cancel / status |
+ * | cowork_plan         | master           | propose / import / replan（P5）/ policy / approve / pause / resume / cancel / status |
  * | cowork_plan_submit  | planner 子代理   | 提交计划或补丁（插件校验后入库） |
  * | cowork_task_report  | topic            | 统一上报：progress / done / blocked / question / conflict / replan-request |
  * | cowork_message      | master           | 向主题发 answer / steer / cancel |
@@ -65,6 +65,11 @@ export type CoworkPlanParams =
       readonly add?: { readonly text: string; readonly enforcedBy?: string }
       readonly removePolicyId?: string
     }
+  /**
+   * P5 重规划：准备一份给 planner 子代理的增量简报（plannerBrief），master 随后派生子代理，
+   * 子代理经 cowork_plan_submit(kind=patch) 交回补丁。本动作不改计划。
+   */
+  | { readonly action: 'replan'; readonly planId: PlanId; readonly reason: string; readonly taskIds?: readonly TaskId[] }
   | { readonly action: 'approve'; readonly planId: PlanId; readonly rev: number }
   | { readonly action: 'pause'; readonly planId: PlanId; readonly reason: string }
   | { readonly action: 'resume'; readonly planId: PlanId }
@@ -80,7 +85,7 @@ export interface CoworkPlanResult {
   /** ≤ 600 字符的人读摘要。 */
   readonly summary: string
   readonly issues: readonly PlanIssue[]
-  /** propose 时：派生 planner 子代理用的种子提示（计划快照 id + 目标）。 */
+  /** propose、replan 时：派生 planner 子代理用的种子提示（计划快照 + 目标或重规划原因）。 */
   readonly plannerBrief?: string
   /** status 时：每个计划一行的状态快照。 */
   readonly snapshot?: readonly PlanStatusLine[]
