@@ -21,6 +21,7 @@ import {
   createOrchestrator,
   createPlanStore,
   createReconciler,
+  createRunParamsCommand,
   effectiveRunParams,
   EMPTY_PROJECTION,
   handleCoworkPlan,
@@ -28,6 +29,7 @@ import {
   type InboxResolver,
   type PlanStore,
   type Projection,
+  type SetRunParamsResult,
 } from '../../../src/core/index.ts'
 import {
   DEFAULT_RUN_PARAMS,
@@ -38,7 +40,9 @@ import {
   type PanelSnapshot,
   type Plan,
   type PlanDraft,
+  type Policy,
   type ProjectId,
+  type RunParams,
   type TaskDraft,
   type ToolCaller,
 } from '../../../src/protocol/index.ts'
@@ -53,6 +57,8 @@ const START: string = '2026-12-05T09:00:00.000Z'
 const BLOCKED_TASK = 'T1'
 const STALE_TASK = 'T3'
 const BLOCKED_BODY = '收件箱标题要不要带来源计划的名称？演示里带与不带都能过。'
+/** T-0023 的种子：一条长期规则（P2 只列出来，不接宿主配置）。 */
+const SEED_POLICY_TEXT = '不要改 docs/protocol.md'
 
 function taskContract(input: {
   readonly objective: string
@@ -114,7 +120,13 @@ function seedDraft(): PlanDraft {
       }),
     },
   ]
-  return { goal: 'P2 演示：统一收件箱与实时推送', features, tasks }
+  return {
+    goal: 'P2 演示：统一收件箱与实时推送',
+    // T-0023 的计划覆盖：并发 2（其余取项目默认）。
+    runParams: { maxActiveTopics: 2 },
+    features,
+    tasks,
+  }
 }
 
 export interface LiveSnapshot {
@@ -129,6 +141,7 @@ export interface LiveCore {
   headSeq(): Promise<number>
   snapshot(): Promise<PanelSnapshot>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
+  setRunParams(planId: string, patch: Partial<RunParams>): Promise<SetRunParamsResult>
 }
 
 /** 面板首屏快照 → 本地投影。 */
@@ -180,6 +193,7 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
   })
   const reconciler = createReconciler({ projectId: PROJECT_ID, ports, store, newInboxItemId })
   const resolver: InboxResolver = createInboxResolver({ projectId: PROJECT_ID, ports, store })
+  const runParams = createRunParamsCommand({ projectId: PROJECT_ID, ports, store })
 
   // 核心写完的每条领域事件都经模拟 SSE 推给面板；订阅放在种子之前，行为与真实 SSE 一致。
   ports.publisher.subscribe((_projectId, event) => {
@@ -214,6 +228,26 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
     ports.clock.advance(10 * 60)
     await reconciler.reconcile({ dryRun: false })
 
+    // T-0023 的种子：一条长期规则。policy 没有对应的核心命令，直接追加后推送。
+    const plan = (await store.snapshot()).plans.get(PLAN_ID)
+    if (plan === undefined) throw new Error(`live 种子计划不存在：${PLAN_ID}`)
+    const now = ports.clock.now()
+    const policy: Policy = { policyId: 'policy-1', text: SEED_POLICY_TEXT, enforcedBy: null, createdAt: now }
+    const written = await ports.events.append([{
+      at: now,
+      projectId: PROJECT_ID,
+      type: 'plan.policy_changed',
+      actor: 'master',
+      payload: {
+        planId: PLAN_ID,
+        rev: plan.rev + 1,
+        policiesRev: plan.policiesRev + 1,
+        added: policy,
+        removedPolicyId: null,
+      },
+    }])
+    for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
     return ports.events.head()
   }
 
@@ -247,6 +281,10 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
 
     async resolveInbox(itemId, actionId, note) {
       await resolver.resolve({ itemId, actionId, note })
+    },
+
+    setRunParams(planId, patch) {
+      return runParams.setRunParams(planId, patch)
     },
   }
 }
