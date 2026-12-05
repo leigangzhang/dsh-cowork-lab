@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: open
+status: delivered
 writeSet: [src/core/orchestrator.ts, tests/rules/plan-completion.pending]
 accept: [npm run check]
 dependsOn: []
@@ -24,5 +24,27 @@ created: 2026-12-05
 - 期望 `npm run check` 225 / 225，todo 0。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 改动：`src/core/orchestrator.ts` 的 `runRound` 在投递循环之后补计划收尾；删除 `tests/rules/plan-completion.pending`（3 条用例转为硬门禁）。实现提交 `9a5ce8f`。
+- 覆盖：投递完成后重新取快照，按快照顺序遍历 status 为 active 的计划；计划至少有一个任务、全部任务都是 done / cancelled、且至少一个 done 时调用 `store.setPlanStatus(planId, 'done', 'all_tasks_done')`；全部 cancelled 或仍有未完成任务时不动。状态只经 `setPlanStatus` 写，已有 10 条编排器用例行为不变。
+- 验收（accept：`npm run check`）：
+
+```
+1..225
+# tests 225
+# suites 0
+# pass 225
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+```
+
+- `node --test tests/rules/plan-completion.test.ts tests/scenarios/ee194f02.test.ts`：4 / 4 通过，todo 0。P1 验收场景通过：6 阶段严格串行，routes `create, reuse, reuse, reuse, rotate, reuse`，2 个执行会话，审批挂起只进收件箱，`masterWakes` 为空，收件箱只有 S3 blocker，最终计划 done（完成 6/6，待决 1）。
+- `npm run e2e`：`15 passed (1.8s)`；本次不碰界面，无截图基线变更。
+- diff 摘要：只改 `src/core/orchestrator.ts` 并删 `tests/rules/plan-completion.pending`；未改导出的类型与签名、协议、用例或期望值。
+- 协议缺口 / 用例异议：无。
 
 ## 评审
