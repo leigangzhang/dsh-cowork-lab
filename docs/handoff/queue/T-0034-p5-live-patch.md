@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: open
+status: claimed
 writeSet: [web/src/panel/live.ts, web/src/main.tsx, tests/core/live-patch.test.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0033]
