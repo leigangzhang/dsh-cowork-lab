@@ -29,3 +29,13 @@ export class ProjectionError extends Error {
     this.seq = seq
   }
 }
+
+/** 命令被拒：计划不存在、状态转换不允许等。命令被拒时不追加任何事件。 */
+export class PlanCommandError extends Error {
+  readonly code: 'unknown_plan' | 'illegal_status'
+  constructor(code: 'unknown_plan' | 'illegal_status', detail: string) {
+    super(detail)
+    this.name = 'PlanCommandError'
+    this.code = code
+  }
+}

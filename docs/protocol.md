@@ -10,6 +10,7 @@
 |---|---|
 | `model.ts` | Plan、Feature、Task（含 TaskContract）、Assignment、Message、Timer、Policy、RunParams、TopicProfile / TopicRuntime |
 | `task-state.ts` | 任务状态转换表、活跃与终态、转换原因 |
+| `plan-state.ts` | 计划状态转换表 `PLAN_TRANSITIONS`（draft → approved → active ⇄ paused → done / cancelled） |
 | `patch.ts` | PlanDraft（导入或规划器产出）、PlanPatch 与 7 种补丁操作、PlanIssue（校验结果） |
 | `tools.ts` | 四个新工具的参数与结果、调用者门禁 |
 | `events.ts` | 事件目录（20 种）、DomainEvent 信封、看门狗信号 |
@@ -72,6 +73,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 
 - 端口（`src/ports/`）：Clock、EventLog、SessionHost、Ticker、KvStore、PanelPublisher。核心代码只依赖端口；测试用注入时钟，不用 sleep。
 - 核心（`src/core/`）：scheduler、router、watchdog、bus 是纯函数，plan-store 是事件之上的投影与命令。规则写在各文件头，表格用例在 `tests/rules/`。
+- PlanStore（`plan-store.ts`）：命令层，每条命令「校验 → 一次 `events.append` 写入 → 逐条经 publisher 推送」。P0 三条命令：`snapshot`、`importPlan`（返回 `planId` 或 null 与问题列表；有 error 不入库，featureId / taskId 项目内唯一）、`setPlanStatus`（按 `PLAN_TRANSITIONS`）。拒绝抛 `PlanCommandError`（`unknown_plan` / `illegal_status`）。`applyPatch` 留到 P5。
 - 调度器（P0 规则）：候选 → 依赖 → 人工门 → 禁开时段 → 排序（关键路径、计划优先级、等待时长、taskId）→ Feature 串行 → 路径锁 → 槽位。P0 用字典序排序，加权打分推迟到并行阶段（P5）。
 - 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
 

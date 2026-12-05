@@ -4,6 +4,7 @@
  * Google 文档式：浅灰蓝底、白色圆角面板、下划线标签、少边框。
  */
 import { CWK_CSS } from './shared/ui/styles.ts'
+import { KIT_CSS } from './kit/kit-styles.ts'
 import { COWORK_ALIASES, COWORK_DARK_OVERRIDES, type CoworkColorRole } from './shared/theme.ts'
 
 /**
@@ -100,4 +101,25 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 }
 `
 
-export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${CWK_CSS}\n${LAB_CSS}`
+const GALLERY_CSS = `
+.cwl-gallery {
+  min-height: 100%; box-sizing: border-box; padding: 24px 32px 48px;
+  background: var(--cwk-page); color: var(--cwk-ink);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.cwl-gallery-h1 { margin: 0 0 4px; font-size: 18px; font-weight: 500; }
+.cwl-gallery-section { background: var(--cwk-surface); border-radius: var(--cwk-radius-md); padding: 16px 20px; }
+.cwl-gallery-h2 { margin: 0 0 12px; font-size: 13px; font-weight: 500; color: var(--cwk-muted); }
+.cwl-gallery-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.cwl-gallery-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 240px)); gap: 12px; }
+.cwl-gallery-block { flex: 1 1 280px; min-width: 0; }
+.cwl-gallery .cwl-menu-anchor { height: 128px; }
+.cwl-swatch { display: flex; align-items: center; gap: 8px; width: 160px; font-size: 12px; color: var(--cwk-muted); }
+.cwl-swatch-chip { width: 28px; height: 28px; border-radius: var(--cwk-radius-sm); box-shadow: inset 0 0 0 0.5px var(--cwk-border); }
+.cwl-radius {
+  width: 72px; height: 56px; display: flex; align-items: center; justify-content: center;
+  background: var(--cwk-accentSoft); color: var(--cwk-accent); font-size: 12px;
+}
+`
+
+export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`

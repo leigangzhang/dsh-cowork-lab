@@ -81,11 +81,13 @@
 
 Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/queue/`，机制见 [docs/handoff/README.md](handoff/README.md)；`npm run handoff -- list --to <claude|dsh>` 看待办。用户在任一边说「处理交接队列」即可触发。
 
+**自动开工（2026-12-05 用户定）**：两边拿到工单或「下一步」后直接开始，不再问用户确认；只有不可撤销或越界的操作仍先问：删除、对外发布、改 ~/.agents/AGENTS.md 等外部文件或配置、改已定的决定。推到本仓库 main 属于正常交付，不用问。
+
 过程数据（交付清单、状态、各阶段新增的决定、发现的问题、下一步、探针）按阶段放在 `docs/handoff/` 下，主文档只留跨阶段的决定和这张索引。新会话读完主文档后，只读当前阶段的文档。
 
 | 阶段 | 文档 | 状态 |
 |---|---|---|
-| P0 基础 | [docs/handoff/P0.md](handoff/P0.md) | 进行中：调度器、路由器已实现（check 94/94），Mac 基线与六项探针完成；校验与投影已实现（check 155/155）；剩 PlanStore 命令层、共享控件与 token 页 |
+| P0 基础 | [docs/handoff/P0.md](handoff/P0.md) | 进行中：调度器、路由器已实现（check 94/94），Mac 基线与六项探针完成；校验与投影已实现（check 155/155）；控件展示页与 linux 基线完成；剩 T-0007 PlanStore 实现、T-0008 darwin 基线 |
 | P1 串行调度 | docs/handoff/P1.md | 未开始 |
 | P2 看门狗与消息总线 | docs/handoff/P2.md | 未开始 |
 | P3 计划可视化 | docs/handoff/P3.md | 未开始 |
