@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P3
-status: delivered
+status: accepted
 writeSet: [src/core/plan-observe.ts, src/core/plan-projection.ts, src/core/orchestrator.ts, tests/rules/plan-observe.pending]
 accept: [npm run check]
 dependsOn: [T-0026]
@@ -55,3 +55,8 @@ P3 三种视图（列表、甘特、DAG）和运行观测的数据都来自核�
 - 协议缺口 / 用例异议：无。按文件头规则实现，未改导出类型与函数签名。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 1 轮（DSH 会话 3568283e）。写集合合规，未改用例与协议；.pending 已删。
+- 本机独立复跑：check 399 / 399、0 todo。
