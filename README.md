@@ -2,6 +2,7 @@
 
 dsh-cowork Super-Agent 的原型仓库：协议、核心规则（调度器、路由器、看门狗、消息总线）和界面原型。定稿后按模块迁回 [dsh-cowork](https://github.com/leigangzhang/dsh-cowork)。
 
+- 交接文档（新会话先读）：[docs/super-agent-handoff.md](docs/super-agent-handoff.md)
 - 给 DSH 和其他代理的规则：[AGENTS.md](AGENTS.md)
 - 协议说明：[docs/protocol.md](docs/protocol.md)
 
