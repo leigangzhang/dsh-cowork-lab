@@ -264,4 +264,101 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
   .cwl-gantt-group { height: 14px; }
   .cwl-gantt-labels .cwl-gantt-group { visibility: hidden; }
 }
+
+/* 计划列表的任务行入口（T-0030）：有工作项的任务在悬停 / 聚焦时显示「打开文档」。
+   绝对定位、不占网格列，既不挤掉标题，也不改既有 plan-list 截图基线。 */
+.cwl-plan-row { position: relative; }
+.cwl-plan-doc-action {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  opacity: 0; pointer-events: none;
+}
+.cwl-plan-row:hover .cwl-plan-doc-action,
+.cwl-plan-row:focus-within .cwl-plan-doc-action { opacity: 1; pointer-events: auto; }
+.cwl-btn.cwl-plan-open {
+  height: 18px; padding: 0 6px;
+  font-size: 11px; white-space: nowrap;
+  background: var(--cwk-surface);
+}
+
+/* 宿主右侧栏的实例标签（T-0030）：工作项标签带关闭按钮，Cowork 固定不可关。 */
+.cwl-host-tab-item { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.cwl-host-tab-item .cwl-host-tab {
+  min-width: 0; max-width: 180px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cwl-btn.cwl-host-tab-close {
+  width: 20px; height: 20px; padding: 0; flex: 0 0 auto;
+  border-radius: var(--cwk-radius-xs);
+  color: var(--cwk-soft); font-size: 14px; line-height: 1;
+}
+.cwl-btn.cwl-host-tab-close:hover:not(:disabled) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+
+/* 工作项阅读态（T-0030）：标题行 + Markdown 正文；正文容器留给批注层。 */
+.cwl-work-item {
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column;
+  background: var(--cwk-surface);
+}
+.cwl-work-item-head {
+  flex: 0 0 auto; padding: 12px 16px 10px;
+  border-bottom: 0.5px solid var(--cwk-borderSoft);
+}
+.cwl-work-item-title {
+  margin: 0 0 6px; font-size: 15px; font-weight: 500; line-height: 1.35;
+  color: var(--cwk-ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cwl-work-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.cwl-work-item-path {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--cwk-soft); font-size: 11.5px;
+}
+.cwl-work-item-stat { color: var(--cwk-muted); font-size: 11.5px; white-space: nowrap; }
+.cwl-work-item-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px 32px; }
+.cwl-work-item-md { width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; }
+.cwl-work-item-loading { margin: 0; padding: 16px; color: var(--cwk-muted); font-size: 12.5px; }
+
+/* MarkdownText 的排版（T-0030）：颜色走 token，字重 ≤ 500。 */
+.cwl-md { color: var(--cwk-ink); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.cwl-md > :first-child { margin-top: 0; }
+.cwl-md > :last-child { margin-bottom: 0; }
+.cwl-md h1, .cwl-md h2, .cwl-md h3, .cwl-md h4, .cwl-md h5, .cwl-md h6 {
+  margin: 20px 0 8px; font-weight: 500; line-height: 1.4; color: var(--cwk-ink);
+}
+.cwl-md h1 { font-size: 19px; margin-top: 0; }
+.cwl-md h2 { font-size: 15.5px; }
+.cwl-md h3 { font-size: 13.5px; }
+.cwl-md p { margin: 0 0 10px; }
+.cwl-md ul, .cwl-md ol { margin: 0 0 10px; padding-left: 20px; }
+.cwl-md li { margin: 2px 0; }
+.cwl-md li > p { margin: 0; }
+.cwl-md code {
+  padding: 1px 4px; border-radius: var(--cwk-radius-xs);
+  background: var(--cwk-surfaceMuted); color: var(--cwk-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+.cwl-md pre {
+  margin: 0 0 12px; padding: 10px 12px; overflow: auto;
+  border-radius: var(--cwk-radius-sm); background: var(--cwk-surfaceMuted);
+}
+.cwl-md pre code { padding: 0; background: transparent; font-size: 11.5px; line-height: 1.6; }
+.cwl-md blockquote {
+  margin: 0 0 12px; padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--cwk-border); color: var(--cwk-muted);
+}
+.cwl-md blockquote p { margin: 0; }
+.cwl-md table {
+  width: 100%; border-collapse: collapse;
+  margin: 0 0 12px; font-size: 12px;
+}
+.cwl-md th, .cwl-md td {
+  padding: 5px 8px; border-bottom: 0.5px solid var(--cwk-borderSoft);
+  text-align: left; vertical-align: top; overflow-wrap: anywhere;
+}
+.cwl-md th { background: var(--cwk-surfaceMuted); color: var(--cwk-muted); font-weight: 500; }
+.cwl-md hr { margin: 14px 0; border: 0; border-top: 0.5px solid var(--cwk-borderSoft); }
+.cwl-md a { color: var(--cwk-accent); text-decoration: none; }
+.cwl-md a:hover { text-decoration: underline; }
+.cwl-md .cwl-md-image-alt { color: var(--cwk-soft); }
 `

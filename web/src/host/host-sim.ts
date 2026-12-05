@@ -2,9 +2,16 @@
  * 宿主模拟：替代 DSH 宿主提供给插件的三样东西——右侧栏标签注册、当前 sessionId、SSE。
  * 只在原型里使用，可以丢弃；迁回时由宿主插槽和真实 EventSource 替代。
  *
+ * 右侧栏标签（T-0030）：
+ * - `register` 注册固定标签（Cowork），排在最前、不能关；
+ * - `open({ id, title, render })` 打开实例标签，id 已存在就切过去，不重复开；
+ * - `close(id)` 只关实例标签，关掉当前标签后回到相邻标签；
+ * - `subscribe` / `getSnapshot` 给 React 的 useSyncExternalStore 用。
+ * 分栏、全屏由真宿主提供，原型不做。
+ *
  * URL 参数（e2e 与截图用）：
  * - `session=<id>`：当前 sessionId，默认 `lab-session-1`；
- * - `theme=dark`：暗色（宿主在 body 上设 data-ds-dark-theme）；
+ * - `theme=dark`：暗色（宿主在 body 上设 `data-ds-dark-theme`）；
  * - `hb=<ms>`：模拟 SSE 心跳间隔，默认 15000；`hb=0` 关闭心跳（截图用）。
  */
 import type { ReactElement } from 'react'
@@ -15,26 +22,120 @@ export interface HostContext {
   readonly theme: 'light' | 'dark'
 }
 
-/** 对应宿主 sidebarRightTabs.register 的参数（P4 探针确认 multiple 语义后再补实例参数）。 */
+/** 对应宿主 sidebarRightTabs.register 的参数；实例标签由 open 打开。 */
 export interface SidebarTabSpec {
   readonly id: string
   readonly title: string
   readonly render: (context: HostContext) => ReactElement
 }
 
-const tabs: SidebarTabSpec[] = []
+/** 已打开的一个标签：注册的固定标签不可关，open 打开的实例标签可关。 */
+export interface SidebarTabEntry extends SidebarTabSpec {
+  readonly closable: boolean
+}
+
+export interface SidebarTabsState {
+  readonly tabs: readonly SidebarTabEntry[]
+  readonly activeId: string
+}
+
+const registered: SidebarTabSpec[] = []
+let opened: SidebarTabSpec[] = []
+let activeId = ''
+const listeners = new Set<() => void>()
+let state: SidebarTabsState = { tabs: [], activeId: '' }
+
+function entries(): readonly SidebarTabEntry[] {
+  return [
+    ...registered.map((tab) => ({ ...tab, closable: false })),
+    ...opened.map((tab) => ({ ...tab, closable: true })),
+  ]
+}
+
+function notify(): void {
+  for (const listener of listeners) listener()
+}
+
+function rebuild(): void {
+  const tabs = entries()
+  if (!tabs.some((tab) => tab.id === activeId)) activeId = tabs[0]?.id ?? ''
+  state = { tabs, activeId }
+  notify()
+}
+
+/** 工作项实例标签的 id 约定；标题取工作项标题。 */
+export function workItemTabId(workItemId: string): string {
+  return `work-item:${workItemId}`
+}
 
 export const sidebarRightTabs = {
   register(spec: SidebarTabSpec): () => void {
-    tabs.push(spec)
+    registered.push(spec)
+    if (activeId === '') activeId = spec.id
+    rebuild()
     return () => {
-      const index = tabs.indexOf(spec)
-      if (index >= 0) tabs.splice(index, 1)
+      const index = registered.indexOf(spec)
+      if (index >= 0) {
+        registered.splice(index, 1)
+        rebuild()
+      }
     }
   },
-  list(): readonly SidebarTabSpec[] {
-    return tabs
+
+  open(spec: SidebarTabSpec): void {
+    if (state.tabs.some((tab) => tab.id === spec.id)) {
+      sidebarRightTabs.activate(spec.id)
+      return
+    }
+    opened = [...opened, spec]
+    activeId = spec.id
+    rebuild()
   },
+
+  close(id: string): void {
+    const index = state.tabs.findIndex((tab) => tab.id === id && tab.closable)
+    if (index < 0) return
+    // 关掉当前标签后回到相邻标签：优先右边的，没有就取左边的。
+    const fallback = state.tabs[index + 1]?.id ?? state.tabs[index - 1]?.id ?? ''
+    opened = opened.filter((tab) => tab.id !== id)
+    if (activeId === id) activeId = fallback
+    rebuild()
+  },
+
+  activate(id: string): void {
+    if (activeId === id || !state.tabs.some((tab) => tab.id === id)) return
+    activeId = id
+    state = { tabs: state.tabs, activeId }
+    notify()
+  },
+
+  list(): readonly SidebarTabEntry[] {
+    return state.tabs
+  },
+
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  },
+
+  getSnapshot(): SidebarTabsState {
+    return state
+  },
+}
+
+export type WorkItemTabFactory = (workItemId: string, title: string) => SidebarTabSpec
+
+let workItemTabFactory: WorkItemTabFactory | null = null
+
+/** 由 main.tsx 注入：工作项标签的渲染需要 live 核心，host-sim 不直接依赖它。 */
+export function registerWorkItemTabFactory(factory: WorkItemTabFactory): void {
+  workItemTabFactory = factory
+}
+
+/** 计划列表等面板入口打开工作项标签；同一 id 只开一个。 */
+export function openWorkItem(workItemId: string, title: string): void {
+  if (workItemTabFactory === null) throw new Error('工作项标签未注册：只有 ?demo=live 会注册')
+  sidebarRightTabs.open(workItemTabFactory(workItemId, title))
 }
 
 export function readHostContext(search: string): HostContext & { readonly heartbeatMs: number } {

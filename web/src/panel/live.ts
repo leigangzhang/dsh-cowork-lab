@@ -17,19 +17,26 @@
 import { useEffect, useState } from 'react'
 import { createMemoryPorts } from '../../../src/adapters/memory/index.ts'
 import {
+  anchorFromRange,
   createInboxResolver,
   createOrchestrator,
   createPlanStore,
   createReconciler,
   createRunParamsCommand,
+  createWorkItemCommands,
   effectiveRunParams,
   EMPTY_PROJECTION,
+  EMPTY_WORK_ITEMS,
   handleCoworkPlan,
   projectEvents,
+  projectWorkItems,
+  workItemView,
   type InboxResolver,
   type PlanStore,
   type Projection,
   type SetRunParamsResult,
+  type WorkItemCommands,
+  type WorkItemProjection,
 } from '../../../src/core/index.ts'
 import {
   DEFAULT_RUN_PARAMS,
@@ -44,8 +51,14 @@ import {
   type Policy,
   type ProjectId,
   type RunParams,
+  type SessionId,
+  type Task,
   type TaskDraft,
+  type TaskId,
   type ToolCaller,
+  type WorkItem,
+  type WorkItemId,
+  type WorkItemView,
 } from '../../../src/protocol/index.ts'
 import type { SimulatedEventStream } from '../host/host-sim.ts'
 import { MemoryTopicDirectory } from '../host/memory-topics.ts'
@@ -61,6 +74,54 @@ const BOARD_TASK = 'T4'
 const BLOCKED_BODY = '收件箱标题要不要带来源计划的名称？演示里带与不带都能过。'
 /** T-0023 的种子：一条长期规则（P2 只列出来，不接宿主配置）。 */
 const SEED_POLICY_TEXT = '不要改 docs/protocol.md'
+
+/** T-0030 的种子：T4 产出的工作项。 */
+const BOARD_WORK_ITEM: WorkItemId = 'W1'
+const BOARD_DOC_PATH = 'docs/p2-board.md'
+const ANNOTATED_SENTENCE = '让用户一眼看清哪些任务在跑、哪些在等依赖'
+const INDEPENDENT_SENTENCE = '默认展示当前计划，不额外选择'
+const BOARD_DOC = [
+  '# 列表视图设计方案',
+  '',
+  '列表视图把 Feature 分组，按任务号排序，让用户一眼看清哪些任务在跑、哪些在等依赖。',
+  '',
+  '## 目标',
+  '',
+  '- 默认展示当前计划，不额外选择',
+  '- 完成数、活跃时间与 token 都从投影计算',
+  '- 窄面板只留任务号、标题、状态与活跃耗时',
+  '',
+  '## 数据来源',
+  '',
+  '面板只认本地投影，不另造一份演示数据：',
+  '',
+  '```ts',
+  'const projection = await store.snapshot()',
+  'const view = planViewData(projection, planId, now)',
+  '```',
+  '',
+  '## 列与口径',
+  '',
+  '| 列 | 来源 | 说明 |',
+  '| --- | --- | --- |',
+  '| 状态 | task.status | 与 Chip 色调一致 |',
+  '| 会话 | assignment.sessionId | 已释放的取最近一条 |',
+  '| 活跃 | observePlan | 扣除宿主睡眠 |',
+  '| token | assignment.tokensAtEnd | 本任务用量 |',
+  '',
+  '## 交互',
+  '',
+  '1. 点击「列表」标签进入列表视图',
+  '2. 有工作项的任务行显示「打开文档」',
+  '3. 点击后在右侧栏打开独立标签',
+  '',
+  '## 待确认',
+  '',
+  '收件箱标题要不要带来源计划的名称？演示里带与不带都能过。',
+  '',
+  '> 先按不带名称实现，等真宿主接入后再定。',
+  '',
+].join('\n')
 
 function taskContract(input: {
   readonly objective: string
@@ -161,6 +222,12 @@ export interface LiveCore {
   snapshot(): Promise<PanelSnapshot>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
   setRunParams(planId: string, patch: Partial<RunParams>): Promise<SetRunParamsResult>
+  /** 工作项的七条命令：加批注、回复、解决、让主题修改、提建议、处理建议、改版。 */
+  readonly workItems: WorkItemCommands
+  /** 一个工作项的完整视图（从事件日志折叠）；不存在为 null。 */
+  workItem(workItemId: WorkItemId): Promise<WorkItemView | null>
+  /** 任务 → 工作项；计划列表用它判断哪些任务有文档。 */
+  workItemsForTask(taskId: TaskId): Promise<readonly WorkItem[]>
 }
 
 /** 面板首屏快照 → 本地投影。 */
@@ -213,6 +280,39 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
   const reconciler = createReconciler({ projectId: PROJECT_ID, ports, store, newInboxItemId })
   const resolver: InboxResolver = createInboxResolver({ projectId: PROJECT_ID, ports, store })
   const runParams = createRunParamsCommand({ projectId: PROJECT_ID, ports, store })
+
+  let threadSeq = 0
+  let commentSeq = 0
+  let suggestionSeq = 0
+  const readWorkItems = async (): Promise<WorkItemProjection> => projectWorkItems(
+    EMPTY_WORK_ITEMS,
+    await ports.events.read(),
+  )
+
+  /** 工作项的产出任务当前 / 最近一条 assignment 的会话。 */
+  const resolveSession = async (item: WorkItem): Promise<SessionId | null> => {
+    const projection = await store.snapshot()
+    const candidates = [...projection.assignments.values()].filter(
+      (assignment) => assignment.taskId === item.taskId && assignment.sessionId !== null,
+    )
+    const live = candidates.filter((assignment) => assignment.state !== 'released')
+    const pool = live.length > 0 ? live : candidates
+    pool.sort((left, right) => {
+      const leftAt = Date.parse(left.dispatchedAt ?? left.reservedAt)
+      const rightAt = Date.parse(right.dispatchedAt ?? right.reservedAt)
+      return leftAt - rightAt || left.assignmentId.localeCompare(right.assignmentId)
+    })
+    return pool.at(-1)?.sessionId ?? null
+  }
+
+  const workItems = createWorkItemCommands({
+    projectId: PROJECT_ID,
+    ports,
+    newThreadId: () => `TH${++threadSeq}`,
+    newCommentId: () => `C${++commentSeq}`,
+    newSuggestionId: () => `SG${++suggestionSeq}`,
+    resolveSession,
+  })
 
   // 核心写完的每条领域事件都经模拟 SSE 推给面板；订阅放在种子之前，行为与真实 SSE 一致。
   ports.publisher.subscribe((_projectId, event) => {
@@ -300,6 +400,94 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
     }])
     for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
+    // T-0030 的种子：T4 产出一份工作项，并把它挂到任务的 workItemId 上。
+    // 没有「改任务」的核心命令，关联走 plan.patched 的 tasks 快照（投影按 id 覆盖）。
+    const boardTask = (await store.snapshot()).tasks.get(BOARD_TASK)
+    if (boardTask === undefined) throw new Error(`live 种子任务不存在：${BOARD_TASK}`)
+    const itemNow = ports.clock.now()
+    const workItem: WorkItem = {
+      workItemId: BOARD_WORK_ITEM,
+      planId: PLAN_ID,
+      taskId: BOARD_TASK,
+      title: boardTask.title,
+      path: BOARD_DOC_PATH,
+      kind: 'markdown',
+      text: BOARD_DOC,
+      revision: 1,
+      createdAt: itemNow,
+      updatedAt: itemNow,
+    }
+    const itemEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'workitem.created',
+      actor: 'topic',
+      payload: { item: workItem },
+    }])
+    for (const event of itemEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    const linkPlan = (await store.snapshot()).plans.get(PLAN_ID)
+    if (linkPlan === undefined) throw new Error(`live 种子计划不存在：${PLAN_ID}`)
+    const linkedTask: Task = { ...boardTask, workItemId: workItem.workItemId, planRev: linkPlan.rev + 1 }
+    const linkEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'plan.patched',
+      actor: 'topic',
+      payload: {
+        planId: PLAN_ID,
+        fromRev: linkPlan.rev,
+        toRev: linkPlan.rev + 1,
+        patch: {
+          planId: PLAN_ID,
+          baseRev: linkPlan.rev,
+          reason: `关联工作项 ${workItem.workItemId}`,
+          ops: [],
+        },
+        features: [],
+        tasks: [linkedTask],
+      },
+    }])
+    for (const event of linkEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    // 一条用户批注 + 主题回复 + 主题建议（回应批注）；第二处是主题主动建议。
+    const annotatedAt = BOARD_DOC.indexOf(ANNOTATED_SENTENCE)
+    const independentAt = BOARD_DOC.indexOf(INDEPENDENT_SENTENCE)
+    if (annotatedAt < 0 || independentAt < 0) throw new Error('live 工作项种子句子不在正文里')
+    const annotatedAnchor = (): ReturnType<typeof anchorFromRange> => anchorFromRange(
+      BOARD_DOC,
+      annotatedAt,
+      annotatedAt + ANNOTATED_SENTENCE.length,
+      1,
+    )
+    const { threadId } = await workItems.addAnnotation({
+      workItemId: workItem.workItemId,
+      anchor: annotatedAnchor(),
+      body: '这句话有点长，拆开更好读。',
+      author: 'user',
+    })
+    await workItems.reply({
+      threadId,
+      body: '好，我提一个短一点的版本。',
+      author: 'topic',
+    })
+    await workItems.propose({
+      workItemId: workItem.workItemId,
+      anchor: annotatedAnchor(),
+      replacement: '让用户一眼看清任务在跑还是在等依赖',
+      author: 'topic',
+      threadId,
+      rationale: '回应批注：缩短句子。',
+    })
+    await workItems.propose({
+      workItemId: workItem.workItemId,
+      anchor: anchorFromRange(BOARD_DOC, independentAt, independentAt + INDEPENDENT_SENTENCE.length, 1),
+      replacement: '默认展示当前计划，不额外选择视图',
+      author: 'topic',
+      threadId: null,
+      rationale: '把「选择视图」说清楚，避免和切换计划混淆。',
+    })
+
     return ports.events.head()
   }
 
@@ -341,6 +529,17 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
 
     setRunParams(planId, patch) {
       return runParams.setRunParams(planId, patch)
+    },
+
+    workItems,
+
+    async workItem(workItemId) {
+      return workItemView(await readWorkItems(), workItemId)
+    },
+
+    async workItemsForTask(taskId) {
+      const projection = await readWorkItems()
+      return [...projection.items.values()].filter((item) => item.taskId === taskId)
     },
   }
 }
