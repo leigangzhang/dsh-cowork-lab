@@ -10,6 +10,7 @@ import type {
   AssignmentId,
   Feature,
   FeatureId,
+  InboxItemId,
   IsoTime,
   Message,
   MessageId,
@@ -45,6 +46,10 @@ export const WATCHDOG_SIGNALS = [
   'policies_behind',
 ] as const
 export type WatchdogSignalKind = (typeof WATCHDOG_SIGNALS)[number]
+
+/** 看门狗信号的处置（P2）：状态询问、标为 suspect、回收租约、补发 policies、收件箱告警。 */
+export const WATCHDOG_ACTIONS = ['status_query', 'mark_suspect', 'reclaim', 'resend_policies', 'alert'] as const
+export type WatchdogAction = (typeof WATCHDOG_ACTIONS)[number]
 
 /** 事件类型 → 载荷。新增事件类型属于协议变更。 */
 export interface EventPayloads {
@@ -113,6 +118,14 @@ export interface EventPayloads {
     readonly taskId: TaskId | null
     readonly assignmentId: AssignmentId | null
     readonly evidence: string
+    /** 去重键（P2），见 core/watchdog.ts。 */
+    readonly key: string
+    readonly action: WatchdogAction
+    readonly sessionId: SessionId | null
+    /** dry-run：只记信号，不执行处置（P2）。 */
+    readonly dryRun: boolean
+    /** 这次处置写入的收件箱条目；没有写或 dry-run 为 null（P2）。 */
+    readonly inboxItemId: InboxItemId | null
   }
   'inbox.item_added': { readonly item: InboxItem }
   'inbox.item_resolved': { readonly itemId: string; readonly resolution: string }

@@ -5,8 +5,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { evaluateLeases, type WatchdogAction, type WatchdogInput } from '../../src/core/index.ts'
-import type { Assignment, Plan, Task, WatchdogSignalKind } from '../../src/protocol/index.ts'
+import { evaluateLeases, type WatchdogInput } from '../../src/core/index.ts'
+import type { Assignment, Plan, Task, WatchdogAction, WatchdogSignalKind } from '../../src/protocol/index.ts'
 import type { ObservedSession } from '../../src/ports/index.ts'
 import { NOW, assignment, plan, session, task } from '../fixtures/builders.ts'
 import { ruleOptions } from './pending.ts'

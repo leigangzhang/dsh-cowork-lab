@@ -52,6 +52,8 @@ export interface InboxItem {
   readonly taskId: TaskId | null
   /** 来源消息。 */
   readonly msgId: Message['msgId'] | null
+  /** 会话直达入口（P2，看门狗告警用）；没有时缺省或为 null。 */
+  readonly sessionId?: SessionId | null
   readonly actions: readonly InboxAction[]
   readonly createdAt: IsoTime
   readonly resolvedAt: IsoTime | null

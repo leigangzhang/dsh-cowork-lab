@@ -108,7 +108,17 @@ const CASES: readonly Case[] = [
         ev(2, 'timer.set', {
           timer: { timerId: 'w', kind: 'watchdog', dueAt: at(9), everySeconds: 60, target: { kind: 'project' }, wakesMaster: false },
         }),
-        ev(3, 'watchdog.signal', { kind: 'stalled', taskId: 'T1', assignmentId: null, evidence: '' }),
+        ev(3, 'watchdog.signal', {
+          kind: 'stalled',
+          taskId: 'T1',
+          assignmentId: null,
+          evidence: '',
+          key: 'stalled:X',
+          action: 'status_query',
+          sessionId: null,
+          dryRun: true,
+          inboxItemId: null,
+        }),
         ev(4, 'plan.validated', { planId: 'P1', rev: 1, issues: [] }),
       ])
       assert.equal(p.seq, 4)
