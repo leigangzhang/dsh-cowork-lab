@@ -40,11 +40,24 @@
  *     事件顺序：watchdog.signal → assignment.released（reclaim）→ task.status_changed（按发生顺序）→ inbox.item_added。
  *  6. 返回 { dryRun, findings }。
  */
-import type { Assignment, DomainEvent, InboxItem, InboxItemId, ProjectId } from '../protocol/index.ts'
+import type {
+  Assignment,
+  AssignmentId,
+  DomainEvent,
+  InboxAction,
+  InboxItem,
+  InboxItemId,
+  IsoTime,
+  NewDomainEvent,
+  ProjectId,
+  SessionId,
+  Task,
+  TaskStatus,
+} from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { evaluateLeases, type WatchdogFinding, type WatchdogInput } from './watchdog.ts'
+import { canTransition } from './task-state.ts'
 import type { PlanStore } from './plan-store.ts'
-import type { WatchdogFinding, WatchdogInput } from './watchdog.ts'
 
 export interface LedgerInput {
   /** 事件日志（可以含其他类型，只看 watchdog.signal）。 */
@@ -55,8 +68,54 @@ export interface LedgerInput {
 
 export type WatchdogLedger = Pick<WatchdogInput, 'openQueries' | 'injections' | 'handledKeys'>
 
-export function watchdogLedger(_input: LedgerInput): WatchdogLedger {
-  throw new NotImplementedError('watchdogLedger')
+export function watchdogLedger(input: LedgerInput): WatchdogLedger {
+  const assignmentsById = new Map(input.assignments.map((assignment) => [assignment.assignmentId, assignment]))
+  const inboxById = new Map(input.inbox.map((item) => [item.itemId, item]))
+  const signals = input.events
+    .filter((event) => event.type === 'watchdog.signal')
+    .sort((left, right) => left.seq - right.seq)
+
+  const latestQueries = new Map<AssignmentId, { assignmentId: AssignmentId; at: IsoTime }>()
+  const injections: { sessionId: SessionId; at: IsoTime }[] = []
+  const handled = new Set<string>()
+  const handledKeys: string[] = []
+
+  const markHandled = (key: string): void => {
+    if (handled.has(key)) return
+    handled.add(key)
+    handledKeys.push(key)
+  }
+
+  for (const event of signals) {
+    const payload = event.payload
+    if (payload.action === 'status_query') {
+      if (payload.assignmentId === null) continue
+      latestQueries.set(payload.assignmentId, { assignmentId: payload.assignmentId, at: event.at })
+      if (payload.sessionId !== null) injections.push({ sessionId: payload.sessionId, at: event.at })
+    } else if (payload.action === 'resend_policies') {
+      if (payload.sessionId !== null) injections.push({ sessionId: payload.sessionId, at: event.at })
+      markHandled(payload.key)
+    } else if (payload.action === 'alert') {
+      if (payload.inboxItemId === null) {
+        // dry-run 没有收件箱条目，但信号仍算已处理，避免下一 tick 重复记录。
+        markHandled(payload.key)
+        continue
+      }
+      const item = inboxById.get(payload.inboxItemId)
+      if (item !== undefined && item.resolvedAt === null) markHandled(payload.key)
+    }
+  }
+
+  const openQueries: { assignmentId: AssignmentId; at: IsoTime }[] = []
+  for (const query of latestQueries.values()) {
+    const assignment = assignmentsById.get(query.assignmentId)
+    if (assignment === undefined || assignment.state === 'released') continue
+    // 询问之后有进展（lastProgressAt 不早于询问时间）视为已回应。
+    if (assignment.lastProgressAt !== null && Date.parse(assignment.lastProgressAt) >= Date.parse(query.at)) continue
+    openQueries.push(query)
+  }
+
+  return { openQueries, injections, handledKeys }
 }
 
 export interface ReconcileDeps {
@@ -75,10 +134,179 @@ export interface Reconciler {
   reconcile(options: { readonly dryRun: boolean }): Promise<ReconcileReport>
 }
 
-export function createReconciler(_deps: ReconcileDeps): Reconciler {
+const INBOX_ACTIONS: Readonly<Record<'open_session' | 'requeue' | 'cancel', InboxAction>> = {
+  open_session: { actionId: 'open_session', label: '打开会话', primary: true },
+  requeue: { actionId: 'requeue', label: '重新派发', primary: true },
+  cancel: { actionId: 'cancel', label: '取消任务', primary: false },
+}
+
+/** 该处置是否会写收件箱条目；只读任务的 reclaim 不写。 */
+function writesInbox(finding: WatchdogFinding, task: Task): boolean {
+  if (finding.action === 'alert' || finding.action === 'mark_suspect') return true
+  if (finding.action === 'reclaim') return task.contract.inScope.length > 0
+  return false
+}
+
+function inboxLabel(finding: WatchdogFinding): string {
+  if (finding.action === 'mark_suspect') return '疑似停滞'
+  if (finding.action === 'reclaim') return '会话丢失'
+  if (finding.kind === 'approval_pending') return '审批挂起'
+  if (finding.kind === 'overrun') return '超时'
+  return '告警'
+}
+
+function inboxActions(finding: WatchdogFinding): readonly InboxAction[] {
+  if (finding.action === 'alert') {
+    if (finding.kind === 'approval_pending') return [INBOX_ACTIONS.open_session]
+    return [INBOX_ACTIONS.open_session, INBOX_ACTIONS.cancel]
+  }
+  return [INBOX_ACTIONS.requeue, INBOX_ACTIONS.cancel]
+}
+
+/** 收件箱一行标题：evidence 第一行去首尾空白后截到 40 个码点。 */
+function titleFor(finding: WatchdogFinding): string {
+  const firstLine = (finding.evidence.split('\n')[0] ?? '').trim()
+  return `${finding.taskId} ${inboxLabel(finding)}：${[...firstLine].slice(0, 40).join('')}`
+}
+
+function statusEvent(
+  projectId: ProjectId,
+  at: string,
+  taskId: Task['taskId'],
+  from: TaskStatus,
+  to: TaskStatus,
+  cause: 'lease_expired' | 'session_lost',
+  note: string | null,
+): NewDomainEvent {
   return {
-    reconcile: async () => {
-      throw new NotImplementedError('reconcile')
+    at,
+    projectId,
+    type: 'task.status_changed',
+    actor: 'watchdog',
+    payload: { taskId, from, to, cause, note },
+  }
+}
+
+export function createReconciler(deps: ReconcileDeps): Reconciler {
+  const { projectId, ports, store } = deps
+
+  const appendAndPublish = async (events: readonly NewDomainEvent[]): Promise<void> => {
+    if (events.length === 0) return
+    const written = await ports.events.append(events)
+    for (const event of written) ports.publisher.publish(projectId, { type: 'event', event })
+  }
+
+  return {
+    reconcile: async ({ dryRun }) => {
+      const now = ports.clock.now()
+      const snapshot = await store.snapshot()
+      const sessions = await ports.sessions.listSessions()
+      const events = await ports.events.read()
+      const assignments = [...snapshot.assignments.values()]
+      const findings = evaluateLeases({
+        now,
+        plans: [...snapshot.plans.values()],
+        tasks: [...snapshot.tasks.values()],
+        assignments,
+        sessions,
+        ...watchdogLedger({ events, assignments, inbox: [...snapshot.inbox.values()] }),
+      })
+
+      for (const finding of findings) {
+        const task = snapshot.tasks.get(finding.taskId)
+        const inboxItemId = !dryRun && task !== undefined && writesInbox(finding, task) ? deps.newInboxItemId() : null
+        const signal: NewDomainEvent = {
+          at: now,
+          projectId,
+          type: 'watchdog.signal',
+          actor: 'watchdog',
+          payload: {
+            kind: finding.kind,
+            taskId: finding.taskId,
+            assignmentId: finding.assignmentId,
+            evidence: finding.evidence,
+            key: finding.key,
+            action: finding.action,
+            sessionId: finding.sessionId,
+            dryRun,
+            inboxItemId,
+          },
+        }
+        const batch: NewDomainEvent[] = [signal]
+
+        if (!dryRun && task !== undefined) {
+          if (finding.action === 'mark_suspect') {
+            if (canTransition(task.status, 'suspect')) {
+              batch.push(statusEvent(projectId, now, task.taskId, task.status, 'suspect', 'lease_expired', finding.evidence))
+            }
+          } else if (finding.action === 'reclaim') {
+            batch.push({
+              at: now,
+              projectId,
+              type: 'assignment.released',
+              actor: 'watchdog',
+              payload: { assignmentId: finding.assignmentId, reason: 'session_lost' },
+            })
+            if (task.contract.inScope.length === 0) {
+              // 只读任务不占写集合，能回 ready 就直接回；表不允许时经 suspect 中转。
+              if (canTransition(task.status, 'ready')) {
+                batch.push(statusEvent(projectId, now, task.taskId, task.status, 'ready', 'session_lost', null))
+              } else if (canTransition(task.status, 'suspect') && canTransition('suspect', 'ready')) {
+                batch.push(statusEvent(projectId, now, task.taskId, task.status, 'suspect', 'session_lost', null))
+                batch.push(statusEvent(projectId, now, task.taskId, 'suspect', 'ready', 'session_lost', null))
+              }
+            } else if (task.status !== 'suspect' && canTransition(task.status, 'suspect')) {
+              batch.push(statusEvent(projectId, now, task.taskId, task.status, 'suspect', 'session_lost', null))
+            }
+          }
+
+          if (inboxItemId !== null) {
+            const item: InboxItem = {
+              itemId: inboxItemId,
+              kind: 'alert',
+              priority: 'high',
+              title: titleFor(finding),
+              body: finding.evidence,
+              planId: task.planId,
+              taskId: task.taskId,
+              msgId: null,
+              sessionId: finding.sessionId,
+              actions: inboxActions(finding),
+              createdAt: now,
+              resolvedAt: null,
+            }
+            batch.push({ at: now, projectId, type: 'inbox.item_added', actor: 'watchdog', payload: { item } })
+          }
+        }
+
+        await appendAndPublish(batch)
+
+        if (dryRun) continue
+        if (finding.action === 'status_query' && finding.sessionId !== null) {
+          try {
+            await ports.sessions.prompt({
+              sessionId: finding.sessionId,
+              mode: 'steer',
+              text: `【状态询问】${finding.taskId}：看门狗发现 ${finding.kind}。请调用 cowork_task_report 报告当前状态（progress / blocked / done）。`,
+            })
+          } catch {
+            // 信号已经落库，注入失败不影响冷却与下一次对账，继续下一条。
+          }
+        } else if (finding.action === 'resend_policies' && finding.sessionId !== null && task !== undefined) {
+          const plan = snapshot.plans.get(task.planId)
+          if (plan !== undefined) {
+            const text = `【规则更新】policies rev ${plan.policiesRev}：`
+              + plan.policies.map((policy) => `\n- ${policy.text}`).join('')
+            try {
+              await ports.sessions.prompt({ sessionId: finding.sessionId, mode: 'steer', text })
+            } catch {
+              // 同上：信号已记下；补发失败留给下一次策略版本或后续对账。
+            }
+          }
+        }
+      }
+
+      return { dryRun, findings }
     },
   }
 }
