@@ -15,9 +15,11 @@ import { PLAN_VIEWS, type PlanViewData, type PlanViewId } from './plan-view-data
 
 export interface PlanViewsProps {
   readonly data: PlanViewData
+  /** P5：DAG 补丁预览里的批准 / 驳回，走收件箱同一个操作（apply_patch / reject_patch）。 */
+  readonly onResolveInbox?: (itemId: string, actionId: string) => void
 }
 
-export function PlanViews({ data }: PlanViewsProps): ReactElement {
+export function PlanViews({ data, onResolveInbox }: PlanViewsProps): ReactElement {
   const [view, setView] = useState<PlanViewId>('dag')
 
   return (
@@ -51,7 +53,7 @@ export function PlanViews({ data }: PlanViewsProps): ReactElement {
       >
         {view === 'list' ? <PlanList data={data} /> : null}
         {view === 'gantt' ? <PlanGantt data={data} /> : null}
-        {view === 'dag' ? <PlanDag data={data} /> : null}
+        {view === 'dag' ? <PlanDag data={data} onResolveInbox={onResolveInbox} /> : null}
       </div>
     </Card>
   )

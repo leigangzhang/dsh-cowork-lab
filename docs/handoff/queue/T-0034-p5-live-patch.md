@@ -1,0 +1,36 @@
+---
+id: T-0034
+title: P5 宿主接线：补丁命令进 live 核心，演示补丁
+from: claude
+to: dsh
+kind: task
+phase: P5
+status: open
+writeSet: [web/src/panel/live.ts, web/src/main.tsx, tests/core/live-patch.test.ts]
+accept: [npm run check, npm run e2e]
+dependsOn: [T-0033]
+created: 2026-12-05
+---
+
+## 目标
+
+T-0033 完成后做。把补丁命令接进 `?demo=live` 的浏览器内核心，让 DAG 补丁预览（Claude 已写好界面：`web/src/panel/plan-dag.tsx`、`patch-preview.ts`）有真实数据可显示。
+
+1. `createLiveCore` 里用 `createPatchCommands`（projectId、ports、`pathExists: () => true`、提案 id `PP<n>`、收件箱 id 沿用现有 `newInboxItemId`）。
+2. `LiveCore.resolveInbox`：条目 kind = `replan` 且 actionId 是 `apply_patch` / `reject_patch` 时，改调 `patches.resolveProposal(提案 id, 'apply' | 'reject', note)`（提案按 `inboxItemId` 在快照的 `proposals` 里找），不走 `createInboxResolver`。其余照旧。
+3. `LiveCore` 加 `submitPatch(patch: PlanPatch)`（actor 'planner'），返回 `SubmitPatchResult`。
+4. 演示补丁：URL 带 `patch=1`（`?demo=live&patch=1`）时，种子跑完后提交一份补丁（计划是 manual，会成为提案进收件箱）：
+   - reason：`收件箱截图基线拆成两步，并补一个回归任务`
+   - ops：`split` T2 → `T2a`「收件箱亮色基线」（依赖 T1）、`T2b`「收件箱暗色基线」（依赖 T2a）；`add` `T5`「收件箱回归」（F-inbox，依赖 T2b）。
+   契约照 T2 的写法用 `taskContract(...)`。不带 `patch=1` 时行为与现在完全一样（现有截图基线不能变）。
+5. 单测 `tests/core/live-patch.test.ts`：建 live 核心 → submitPatch → 快照里有 open 提案和 replan 条目 → resolveInbox(apply_patch) → T2 取消、T2a/T2b/T5 出现、提案 applied；另一条驳回。（live.ts 依赖浏览器 API 的话用现有单测的办法，或只测能在 node 跑的部分，在交付里说明。）
+
+## 约束
+
+- 不改 `src/`、`web/src/panel/plan-dag*.tsx`、`patch-preview.ts`、`web/src/shared/`；协议不够用写 protocol-gap。
+- e2e 全绿且现有基线不变（`npm run e2e`）；本单不新增截图基线（补丁预览的 e2e 和基线由 Claude 写）。
+- 共用检出：只 `git add` writeSet 里的路径和本工单文件；提交推到 main。
+
+## 交付
+
+## 评审
