@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P3
-status: delivered
+status: accepted
 writeSet: [src/core/plan-observe.ts, src/core/watchdog.ts, src/core/reconcile.ts, tests/rules/active-time.pending]
 accept: [npm run check]
 dependsOn: []
@@ -56,3 +56,8 @@ P2 已知问题：睡眠时间计入 overrun 的墙钟。P3 新事件 `host.susp
 - 协议缺口 / 用例异议：无。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 1 轮（DSH 会话 3568283e）。写集合合规，未改用例与协议；.pending 已删。
+- 本机独立复跑：check 399 / 399、0 todo。
