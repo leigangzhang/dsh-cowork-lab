@@ -25,9 +25,12 @@ style.textContent = LAB_STYLESHEET
 document.head.appendChild(style)
 
 const stream = new SimulatedEventStream(host.heartbeatMs)
-const demoParam = new URLSearchParams(window.location.search).get('demo')
+const params = new URLSearchParams(window.location.search)
+const demoParam = params.get('demo')
 const demo = demoParam === 'p1' ? P1_DEMO : demoParam === 'p2' ? P2_DEMO : null
-const live = demoParam === 'live' ? createLiveCore(stream) : null
+const live = demoParam === 'live'
+  ? createLiveCore(stream, { demoPatch: params.get('patch') === '1' })
+  : null
 if (live !== null) {
   // 计划列表只拿到任务，不知道 live 核心；工作项标签的渲染在这里注入。
   registerWorkItemTabFactory((workItemId, title) => ({
