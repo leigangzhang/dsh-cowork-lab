@@ -23,6 +23,7 @@ import type {
   TaskId,
 } from './model.ts'
 import type { DomainEvent } from './events.ts'
+import type { PatchProposal } from './patch.ts'
 import type { TextAnchor, WorkItemView } from './work-item.ts'
 
 export const PROTOCOL_VERSION = '0.1.0'
@@ -76,6 +77,8 @@ export interface PanelSnapshot {
   readonly assignments: readonly Assignment[]
   readonly inbox: readonly InboxItem[]
   readonly runParams: RunParams
+  /** P5：全部补丁提案（含已结束的），按 createdAt 升序；DAG 补丁预览叠加 status = open 的那份。 */
+  readonly patchProposals: readonly PatchProposal[]
 }
 
 /** 活动流的一行。 */

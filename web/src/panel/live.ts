@@ -239,6 +239,7 @@ export function projectionFromSnapshot(snapshot: PanelSnapshot): Projection {
     tasks: new Map(snapshot.tasks.map((task) => [task.taskId, task])),
     assignments: new Map(snapshot.assignments.map((assignment) => [assignment.assignmentId, assignment])),
     inbox: new Map(snapshot.inbox.map((item) => [item.itemId, item])),
+    proposals: new Map(snapshot.patchProposals.map((proposal) => [proposal.proposalId, proposal])),
   }
 }
 
@@ -520,6 +521,9 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
         assignments: [...projection.assignments.values()],
         inbox: [...projection.inbox.values()],
         runParams: plan === null ? DEFAULT_RUN_PARAMS : effectiveRunParams(DEFAULT_RUN_PARAMS, plan).params,
+        patchProposals: [...projection.proposals.values()].sort(
+          (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt),
+        ),
       }
     },
 

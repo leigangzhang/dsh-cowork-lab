@@ -11,7 +11,7 @@
 | `model.ts` | Plan、Feature、Task（含 TaskContract）、Assignment、Message、Timer、Policy、RunParams、TopicProfile / TopicRuntime |
 | `task-state.ts` | 任务状态转换表、活跃与终态、转换原因 |
 | `plan-state.ts` | 计划状态转换表 `PLAN_TRANSITIONS`（draft → approved → active ⇄ paused → done / cancelled） |
-| `patch.ts` | PlanDraft（导入或规划器产出）、PlanPatch 与 7 种补丁操作、PlanIssue（校验结果） |
+| `patch.ts` | PlanDraft（导入或规划器产出）、PlanPatch 与 7 种补丁操作、PlanIssue（校验结果；P5 加 plan_closed、unknown_task、task_locked、cancelled_dependency）、PatchProposal 与批准原因（P5） |
 | `tools.ts` | 四个新工具的参数与结果、调用者门禁 |
 | `events.ts` | 事件目录（21 种，P2 加 `plan.run_params_changed`）、DomainEvent 信封、看门狗信号（P2 加 `approval_pending`、`WATCHDOG_ACTIONS`，`watchdog.signal` 载荷加 key / action / sessionId / dryRun / inboxItemId） |
 | `panel.ts` | 收件箱条目（P2 加可选 `sessionId`）、面板快照、HTTP 路由、SSE 事件、`PROTOCOL_VERSION` |
@@ -64,6 +64,8 @@
 
 工作项事件（P4）：`workitem.created / revised`、`annotation.added / replied / resolved / asked`、`suggestion.proposed / resolved`。计划投影把它们当空操作，只推进 seq；由 `projectWorkItems` 单独折叠。`workitem.revised` 是整篇替换，revision 必须是当前 + 1，折叠时重定位该工作项的批注和待处理建议。
 
+补丁提案事件（P5）：`plan.patch_proposed { proposal }`（随后同一次 append 写收件箱 replan 条目）、`plan.patch_resolved { proposalId, status: applied | rejected | stale, toRev }`（applied 时同一次 append 里先写 plan.patched）。计划投影的 `proposals` 折叠它们；面板快照带 `patchProposals`，DAG 补丁预览叠加 status = open 的提案。
+
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
 ## 6. 面板接口与 SSE
@@ -79,7 +81,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 
 - 端口（`src/ports/`）：Clock、EventLog、SessionHost、Ticker、KvStore、PanelPublisher。`ObservedSession.pendingApprovalSince`（P2 加）：会话挂在宿主审批上的开始时间，没有为 null。核心代码只依赖端口；测试用注入时钟，不用 sleep。
 - 核心（`src/core/`）：scheduler、router、watchdog、bus 是纯函数，plan-store 是事件之上的投影与命令。规则写在各文件头，表格用例在 `tests/rules/`。
-- PlanStore（`plan-store.ts`）：命令层，每条命令「校验 → 一次 `events.append` 写入 → 逐条经 publisher 推送」。P0 三条命令：`snapshot`、`importPlan`（返回 `planId` 或 null 与问题列表；有 error 不入库，featureId / taskId 项目内唯一）、`setPlanStatus`（按 `PLAN_TRANSITIONS`）。拒绝抛 `PlanCommandError`（`unknown_plan` / `illegal_status`）。`applyPatch` 留到 P5。
+- PlanStore（`plan-store.ts`）：命令层，每条命令「校验 → 一次 `events.append` 写入 → 逐条经 publisher 推送」。P0 三条命令：`snapshot`、`importPlan`（返回 `planId` 或 null 与问题列表；有 error 不入库，featureId / taskId 项目内唯一）、`setPlanStatus`（按 `PLAN_TRANSITIONS`）。拒绝抛 `PlanCommandError`（`unknown_plan` / `illegal_status`）。`applyPatch` 已由 P5 的 `plan-submit.ts`（`createPatchCommands`）取代，PlanStore 上的占位保留到迁回前删除。
 - 派发轮（`dispatch-round.ts`，P1）：scheduleRound → 逐个 routeTask → 事件（晋升、assignment.reserved、ready→reserved）+ 投递清单；宿主调用由编排器做。
 - 上报处理（`task-report.ts`，P1）：`cowork_task_report` → message.posted、assignment.progress、状态转换；done 先确定性复核（HEAD、越界、命令退出码），不过进收件箱。
 - 调度器（P0 规则）：候选 → 依赖 → 人工门 → 禁开时段 → 排序（关键路径、计划优先级、等待时长、taskId）→ Feature 串行 → 路径锁 → 槽位。P0 用字典序排序，加权打分推迟到并行阶段（P5）。
@@ -91,6 +93,9 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 消息总线（`bus.ts`，P2）：`classifyMessage` → record / inject / wake / inbox / deliver；blocker 只进收件箱不唤醒 master（与 P1 一致）；`takeWakeBatch` 去重（dedupeKey 留最新）、排序（优先级 → 时间）、60 秒窗口合批、每批 ≤ 5。
 - 文字锚点（`text-anchor.ts`，P4）：`anchorFromRange`（原文 + 前后各 32 码元 + 行号 + 版本）；`relocateAnchor`（找原文的全部候选，按前后文匹配长度打分，同分取离原行号最近、再取靠前；exact / moved / stale）；`applySuggestion`；`suggestionSegments`（待处理建议叠在原文上，重叠的后来者进 conflicts，找不到的进 stale）。
 - 工作项（`work-item.ts`，P4）：`projectWorkItems` 严格折叠工作项事件；`workItemView`；`createWorkItemCommands` 七条命令（addAnnotation、reply、resolveThread、askTopic、propose、resolveSuggestion、revise），被拒抛 `WorkItemError(code)`。接受建议在同一次 append 里先写 `suggestion.resolved` 再写 `workitem.revised`。「让主题修改」排队投给主题会话，要求用建议模式。
+- 补丁计算（`plan-patch.ts`，P5）：`planPatch(input, patch, ctx)` 纯函数。整份拒绝 stale_rev / plan_closed；逐个操作作用在工作副本上，「可编辑」= pending / ready / replanning（cancel 只拒绝 done / cancelled）；split / merge 取消原任务并把下游依赖改指新任务；补丁后用 validatePlanDraft 复核（warning 只留涉及新增或变化任务的）并查 cancelled_dependency。结果：toRev、新增 Feature、新增或内容变化的任务快照、状态转换（取消、replanning → pending、ready 多了未完成前驱 → pending，cause 一律 patch_applied）、释放在途 assignment、批准原因（manual / high_risk / cancels_active / replan_budget；draft 计划不需要批准，auto 只看预算）。
+- 补丁入库（`plan-submit.ts`，P5）：`createPatchCommands` 的 `submitPatch`（不需要批准 → plan.patched + assignment.released + task.status_changed；需要批准 → plan.patch_proposed + 收件箱 replan 条目，操作 apply_patch / reject_patch）与 `resolveProposal`（批准时按当前快照重算，计划已变则提案 stale）；`handlePlanSubmit` = cowork_plan_submit（P5 第一批只收 kind = patch）。
+- 合并许可（`merge-permit.ts`，P5）：`mergePermit` → merge / fix（退回主题：HEAD、门禁、评审）/ escalate（越界、跨主题 → master；高敏感 → 用户）。跨主题给默认建议：对方没有在途任务 → sequence（排序），否则 integration（集成任务）。
 - 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
 
 ## 8. 版本

@@ -14,6 +14,8 @@
  * | plan.validated | 无 |
  * | plan.status_changed | plan.status = to，rev = event.payload.rev，updatedAt = at；当前 status ≠ from 则抛错 |
  * | plan.patched | 当前 rev ≠ fromRev 则抛错；plan.rev = toRev，updatedAt = at；features、tasks 按 id 覆盖或插入 |
+ * | plan.patch_proposed | P5：插入 proposal（proposalId 已存在则抛错；计划不存在则抛错） |
+ * | plan.patch_resolved | P5：status 取载荷，resolvedAt = at；提案不存在或已不是 open 则抛错 |
  * | plan.policy_changed | rev、policiesRev 取载荷；added 追加到 policies；removedPolicyId 从 policies 删除（不存在则抛错）；updatedAt = at |
  * | plan.run_params_changed | P2：rev 取载荷；runParams = 载荷 runParams（整体替换）；updatedAt = at；计划不存在则抛错 |
  * | feature.topic_bound | feature.topicId = topicId |
@@ -31,6 +33,7 @@ import type {
   DomainEvent,
   Feature,
   InboxItem,
+  PatchProposal,
   Plan,
   PlanId,
   Task,
@@ -45,6 +48,8 @@ export interface Projection {
   readonly tasks: ReadonlyMap<string, Task>
   readonly assignments: ReadonlyMap<string, Assignment>
   readonly inbox: ReadonlyMap<string, InboxItem>
+  /** P5：补丁提案，按 proposalId。 */
+  readonly proposals: ReadonlyMap<string, PatchProposal>
 }
 
 export const EMPTY_PROJECTION: Projection = Object.freeze({
@@ -54,6 +59,7 @@ export const EMPTY_PROJECTION: Projection = Object.freeze({
   tasks: new Map(),
   assignments: new Map(),
   inbox: new Map(),
+  proposals: new Map(),
 })
 
 function requirePlan(plans: ReadonlyMap<PlanId, Plan>, seq: number, planId: PlanId): Plan {
@@ -103,6 +109,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
   const tasks = new Map(base.tasks)
   const assignments = new Map(base.assignments)
   const inbox = new Map(base.inbox)
+  const proposals = new Map(base.proposals)
   let seq = base.seq
 
   for (const event of events) {
@@ -153,6 +160,24 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
         plans.set(event.payload.planId, { ...current, rev: event.payload.toRev, updatedAt: event.at })
         for (const feature of event.payload.features) features.set(feature.featureId, feature)
         for (const task of event.payload.tasks) tasks.set(task.taskId, task)
+        break
+      }
+      case 'plan.patch_proposed': {
+        const proposal = event.payload.proposal
+        requirePlan(plans, event.seq, proposal.planId)
+        if (proposals.has(proposal.proposalId)) {
+          throw new ProjectionError(event.seq, `补丁提案已存在：${proposal.proposalId}`)
+        }
+        proposals.set(proposal.proposalId, proposal)
+        break
+      }
+      case 'plan.patch_resolved': {
+        const current = proposals.get(event.payload.proposalId)
+        if (current === undefined) throw new ProjectionError(event.seq, `补丁提案不存在：${event.payload.proposalId}`)
+        if (current.status !== 'open') {
+          throw new ProjectionError(event.seq, `补丁提案已结束：${event.payload.proposalId}`)
+        }
+        proposals.set(current.proposalId, { ...current, status: event.payload.status, resolvedAt: event.at })
         break
       }
       case 'plan.policy_changed': {
@@ -293,5 +318,5 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
     }
   }
 
-  return { seq, plans, features, tasks, assignments, inbox }
+  return { seq, plans, features, tasks, assignments, inbox, proposals }
 }
