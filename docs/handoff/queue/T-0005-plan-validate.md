@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: delivered
+status: accepted
 writeSet: [src/core/plan-validate.ts, tests/rules/plan-validate.pending]
 accept: [npm run check]
 dependsOn: []
@@ -46,3 +46,8 @@ created: 2026-12-05
 计划校验 31 条全部通过；无对用例期望值的异议。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 写集合合规：86c232b 只改 `src/core/plan-validate.ts` 并删 `.pending`。
+- 复跑 `npm run check`：155 / 155，todo 0。

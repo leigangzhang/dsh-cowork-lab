@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: delivered
+status: accepted
 writeSet: [src/core/plan-projection.ts, tests/rules/plan-projection.pending]
 accept: [npm run check]
 dependsOn: []
@@ -48,3 +48,8 @@ created: 2026-12-05
 投影 30 条全部通过；无对用例期望值的异议。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 写集合合规：c7ed63d 只改 `src/core/plan-projection.ts` 并删 `.pending`。
+- 复跑 `npm run check`：155 / 155，todo 0；`switch` 用 never 做了穷尽检查。
