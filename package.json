@@ -15,7 +15,8 @@
     "dev": "node scripts/build.mjs --watch & node scripts/serve.mjs",
     "serve": "node scripts/serve.mjs",
     "e2e": "npm run build && playwright test",
-    "e2e:update": "npm run build && playwright test --update-snapshots"
+    "e2e:update": "npm run build && playwright test --update-snapshots",
+    "handoff": "node scripts/handoff.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

@@ -11,7 +11,7 @@
 | `src/protocol/` | **只有 Claude** | 协议类型、事件目录、工具参数、面板接口。见第 2 节。 |
 | `src/ports/` | 只有 Claude | 宿主能力接口。 |
 | `src/core/` | 接口与规则注释：Claude；函数体：DSH | 按 `tests/rules/` 的用例补实现。不改导出的类型和函数签名。 |
-| `tests/rules/` | 用例：Claude；`pending.ts`：DSH 只能删条目 | 期望值是规则的定义，不能改。见第 3 节。 |
+| `tests/rules/` | 用例：Claude；`*.pending` 标记：DSH 只能删 | 期望值是规则的定义，不能改。见第 3 节。 |
 | `tests/core/`、`tests/fixtures/` | DSH 可以加 | 加用例可以，改已有用例的期望值要先问。 |
 | `src/adapters/` | DSH | 内存适配器（原型用，可丢弃）；以后的调试端口适配器也放这里。 |
 | `web/src/host/` | DSH | 宿主模拟，可丢弃。 |
@@ -31,8 +31,8 @@
 ## 3. 规则测试
 
 - `tests/rules/*.test.ts` 是调度器、路由器等纯函数的表格用例，规则正文写在对应 `src/core/*.ts` 的文件头。**以用例为准。**
-- 模块名列在 `tests/rules/pending.ts` 时，它的用例以 todo 运行（失败显示为 `# TODO`，不让 `npm run check` 变红）。
-- 补完一个模块的实现：从 `pending.ts` 删掉它，`npm run check` 全绿才算完成。不能把模块加回 `pending.ts`，不能改期望值，不能跳过或删除用例。
+- `tests/rules/<模块>.pending` 文件存在时，该模块的用例以 todo 运行（失败显示为 `# TODO`，不让 `npm run check` 变红）。
+- 补完一个模块的实现：删掉它的 `.pending` 文件，`npm run check` 全绿才算完成。不能把 `.pending` 加回去，不能改期望值，不能跳过或删除用例。
 - 认为某条用例的期望值错了：在交付说明里写出用例名和理由，由 Claude 决定。
 
 ## 4. 界面
@@ -55,6 +55,8 @@ npm run e2e     # 构建前端 + Playwright 端到端与截图对比
 本机 Chromium 版本与 `@playwright/test` 不一致时：`PW_CHROMIUM_PATH=/path/to/chrome npm run e2e`。
 
 ## 6. 交付
+
+Claude 与 DSH 之间的任务、问题、协议缺口、侦察结果都走交接队列（`docs/handoff/queue/`，说明见 [docs/handoff/README.md](docs/handoff/README.md)）。会话开头 `npm run handoff -- list --to dsh` 看待办，结尾 `npm run handoff -- check` 再提交。
 
 每次交付（推到 main 前）在说明里附上：
 
