@@ -1,27 +1,38 @@
 /**
- * 工作项阅读态（T-0030）：宿主右侧栏标签里的标题行 + Markdown 正文。
+ * 工作项标签（T-0030 起，P4 Claude 接批注层与建议模式）：宿主右侧栏标签里的标题行 + 正文。
  *
- * 批注层与建议模式的界面由 Claude 在这个组件上叠：
- * - 正文容器带 `data-testid="work-item-body"`，也可以用 `bodyRef` 直接拿 DOM；
- * - `children` 渲染在正文容器内、Markdown 之后，作为批注层的挂载点。
+ * - 「阅读」：宿主 MarkdownText 渲染 + 批注层（AnnotatedDocument）。
+ * - 「修订」：建议模式，待处理建议叠在源码上，接受 / 拒绝（SuggestionView）。
+ * 正文容器带 `data-testid="work-item-body"`。
  */
-import type { ReactElement, ReactNode, Ref } from 'react'
+import { useState, type ReactElement } from 'react'
 import type { WorkItemView } from '../../../src/protocol/index.ts'
-import { MarkdownText } from '../host/markdown-text.tsx'
+import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
+import { AnnotatedDocument } from './annotation-layer.tsx'
+import { SuggestionView } from './suggestion-view.tsx'
+import type { WorkItemActions } from './work-item-actions.ts'
+
+export const WORK_ITEM_MODES = [
+  { id: 'read', label: '阅读' },
+  { id: 'review', label: '修订' },
+] as const
+export type WorkItemMode = (typeof WORK_ITEM_MODES)[number]['id']
 
 export interface WorkItemTabProps {
   readonly view: WorkItemView
-  /** 正文容器，供批注层量选区。 */
-  readonly bodyRef?: Ref<HTMLDivElement>
-  /** 批注层等叠加元素；渲染在正文容器内、Markdown 之后。 */
-  readonly children?: ReactNode
+  /** null：只读（没有接上命令）。 */
+  readonly actions?: WorkItemActions | null
+  readonly utcOffsetMinutes?: number
+  readonly initialMode?: WorkItemMode
 }
 
-export function WorkItemTab({ view, bodyRef, children }: WorkItemTabProps): ReactElement {
+export function WorkItemTab({ view, actions = null, utcOffsetMinutes = 0, initialMode = 'read' }: WorkItemTabProps): ReactElement {
+  const [mode, setMode] = useState<WorkItemMode>(initialMode)
   const pendingSuggestions = view.suggestions.filter((suggestion) => suggestion.status === 'open').length
+  const openThreads = view.threads.filter((thread) => !thread.resolved).length
   return (
-    <section className="cwl-work-item" data-testid="work-item-tab">
+    <section className="cwl-work-item" data-testid="work-item-tab" data-mode={mode}>
       <header className="cwl-work-item-head">
         <h2 className="cwl-work-item-title" title={view.item.title} data-testid="work-item-title">
           {view.item.title}
@@ -30,16 +41,34 @@ export function WorkItemTab({ view, bodyRef, children }: WorkItemTabProps): Reac
           <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
           <Chip className="cwl-chip" tone="neutral" testId="work-item-revision">r{view.item.revision}</Chip>
           <span className="cwl-work-item-stat" data-testid="work-item-thread-count">
-            {view.threads.length} 条批注
+            {openThreads} 条批注
           </span>
           <span className="cwl-work-item-stat" data-testid="work-item-suggestion-count">
             {pendingSuggestions} 条待处理建议
           </span>
         </div>
       </header>
-      <div className="cwl-work-item-body" data-testid="work-item-body" ref={bodyRef}>
-        <MarkdownText text={view.item.text} className="cwl-work-item-md" />
-        {children}
+      <div className="cwl-panel-tabs cwl-work-item-modes" role="tablist" aria-label="文档视图">
+        {WORK_ITEM_MODES.map((entry) => (
+          <Button
+            key={entry.id}
+            role="tab"
+            variant="ghost"
+            className="cwl-panel-tab"
+            testId={`work-item-mode-${entry.id}`}
+            ariaSelected={mode === entry.id}
+            onClick={() => setMode(entry.id)}
+          >
+            {entry.id === 'review' && pendingSuggestions > 0 ? `${entry.label} ${pendingSuggestions}` : entry.label}
+          </Button>
+        ))}
+      </div>
+      <div className="cwl-work-item-body" data-testid="work-item-body">
+        {mode === 'read' ? (
+          <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+        ) : (
+          <SuggestionView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+        )}
       </div>
     </section>
   )

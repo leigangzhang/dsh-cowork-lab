@@ -2,11 +2,12 @@
  * 宿主标签里的工作项加载器（T-0030）：把 useWorkItem 接到 WorkItemTab。
  * 放在 host/ 是因为它是模拟宿主的部分；面板侧的 WorkItemTab 保持纯展示、只吃 WorkItemView。
  */
-import type { ReactElement } from 'react'
-import type { WorkItemId } from '../../../src/protocol/index.ts'
+import { useMemo, type ReactElement } from 'react'
+import { DEFAULT_RUN_PARAMS, type WorkItemId } from '../../../src/protocol/index.ts'
 import type { LiveCore } from '../panel/live.ts'
 import { useWorkItem } from '../panel/work-item-data.ts'
 import { WorkItemTab } from '../panel/work-item-tab.tsx'
+import { workItemActions } from '../panel/work-item-actions.ts'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { SimulatedEventStream } from './host-sim.ts'
 
@@ -18,6 +19,7 @@ export interface WorkItemTabHostProps {
 
 export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostProps): ReactElement {
   const state = useWorkItem(live, workItemId, stream)
+  const actions = useMemo(() => workItemActions(live.workItems, workItemId), [live, workItemId])
   if (!state.loaded) {
     return <p className="cwl-work-item-loading" data-testid="work-item-loading">正在读取文档…</p>
   }
@@ -28,5 +30,5 @@ export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostPro
       </EmptyState>
     )
   }
-  return <WorkItemTab view={state.view} />
+  return <WorkItemTab view={state.view} actions={actions} utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes} />
 }
