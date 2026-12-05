@@ -61,6 +61,7 @@ import type {
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
 import { evaluateLeases, type WatchdogFinding, type WatchdogInput } from './watchdog.ts'
+import { suspensionsFrom } from './plan-observe.ts'
 import { canTransition } from './task-state.ts'
 import type { PlanStore } from './plan-store.ts'
 
@@ -226,10 +227,22 @@ export function createReconciler(deps: ReconcileDeps): Reconciler {
   }
 
   return {
-    reconcile: async ({ dryRun }) => {
+    reconcile: async ({ dryRun, resumedFrom }) => {
       const now = ports.clock.now()
       const snapshot = await store.snapshot()
       const sessions = await ports.sessions.listSessions()
+      // 1a. 宿主刚睡醒：先把睡眠区间记成事实（dry-run 也写），再按含这段的事实读事件。
+      if (resumedFrom !== undefined && resumedFrom !== null && Date.parse(resumedFrom) < Date.parse(now)) {
+        await appendAndPublish([
+          {
+            at: now,
+            projectId,
+            type: 'host.suspended',
+            actor: 'watchdog',
+            payload: { from: resumedFrom, to: now },
+          },
+        ])
+      }
       const events = await ports.events.read()
       const assignments = [...snapshot.assignments.values()]
       const findings = evaluateLeases({
@@ -239,8 +252,7 @@ export function createReconciler(deps: ReconcileDeps): Reconciler {
         assignments,
         sessions,
         ...watchdogLedger({ events, assignments, inbox: [...snapshot.inbox.values()], dryRun }),
-        // T-0026：按文件头 1a、2 写 host.suspended 并取 suspensionsFrom(events)；DSH 补实现前先传空。
-        suspensions: [],
+        suspensions: suspensionsFrom(events),
       })
 
       for (const finding of findings) {
