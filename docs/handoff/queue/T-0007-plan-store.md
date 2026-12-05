@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: claimed
+status: delivered
 writeSet: [src/core/plan-store.ts, tests/rules/plan-store.pending]
 accept: [npm run check]
 dependsOn: []
@@ -26,5 +26,27 @@ created: 2026-12-05
 - 不改导出的类型和签名，不改用例；觉得用例错了在「交付」写出来。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 改动：`src/core/plan-store.ts` 补完 `createPlanStore`；删除 `tests/rules/plan-store.pending`（用例转为硬门禁）。提交 `b73a806`。
+- 覆盖：`snapshot()` 从事件日志折叠投影；`importPlan` 先跑 `validatePlanDraft`，再合并项目内 featureId/taskId 唯一性检查（每个冲突一条 duplicate_id），按 `PLAN_ISSUE_ORDER` 排序后凡有 error 即返回 `{ planId: null }`，不写事件、不推送、不消耗 id；通过则一次 `events.append` 写 `plan.created` + `plan.validated`，并逐条 `publisher.publish`。`setPlanStatus` 走 `PLAN_TRANSITIONS`，未知计划抛 `unknown_plan`、非法转换抛 `illegal_status`（被拒时不写事件）。`applyPatch` 保持 `NotImplementedError`。
+- 验收（accept：`npm run check`）：
+
+```
+1..167
+# tests 167
+# suites 0
+# pass 167
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 418.935583
+```
+
+- `npm run e2e`：`15 passed (3.6s)`。
+
+PlanStore 12 条全部通过；无对用例期望值的异议。
 
 ## 评审
