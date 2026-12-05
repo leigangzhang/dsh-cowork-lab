@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: open
+status: delivered
 writeSet: [web/src/panel/topic-list.tsx, web/src/panel/cowork-panel.tsx, web/src/kit/kit-styles.ts, e2e/topics.spec.ts, e2e/__screenshots__/topics.spec.ts/, e2e/__screenshots__/inbox.spec.ts/]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -28,5 +28,40 @@ created: 2026-12-05
 - 交付附 `npm run check`、`npm run e2e` 尾部与新增基线路径；看一遍截图，确认亮色不发暗、行不撑宽。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 改动：新建 `web/src/panel/topic-list.tsx`（`TopicList`）；`web/src/panel/cowork-panel.tsx` 在主题标签页接入；`web/src/kit/kit-styles.ts` 末尾加 `cwl-topic-*` 样式。实现提交 `3afe682`。
+- 覆盖：`?demo=p1` 的主题页一行一个主题，显示标题、当前任务号与标题（空闲为「空闲」）、状态 chip（running / idle / blocked → ok / neutral / danger）、上下文用量（`412k` / `96k`）；标题和任务标题用 `min-width: 0` + ellipsis 截断；主题页有演示数据时列表替换空状态，无演示数据时保持「还没有主题。」。新增 `e2e/topics.spec.ts`：行数与任务号、空闲行文案、无演示数据的空状态，加亮 / 暗 × 宽 / 窄 4 张 darwin 基线。
+- 验收（accept：`npm run check`）：
+
+```
+1..225
+# tests 225
+# suites 0
+# pass 225
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+```
+
+- 验收（accept：`npm run e2e`）：
+
+```
+  34 passed (2.3s)
+```
+
+- 新增基线（darwin，12 张）：
+  - `e2e/__screenshots__/topics.spec.ts/topics-light-wide-darwin.png`
+  - `e2e/__screenshots__/topics.spec.ts/topics-light-narrow-darwin.png`
+  - `e2e/__screenshots__/topics.spec.ts/topics-dark-wide-darwin.png`
+  - `e2e/__screenshots__/topics.spec.ts/topics-dark-narrow-darwin.png`
+  - `e2e/__screenshots__/inbox.spec.ts/inbox-collapsed-{light,dark}-{wide,narrow}-darwin.png`
+  - `e2e/__screenshots__/inbox.spec.ts/inbox-expanded-{light,dark}-{wide,narrow}-darwin.png`
+- 截图检查：看了 topics 的亮 / 暗 × 宽 / 窄 4 张与 inbox 的新 darwin 基线；亮色不发暗，1024 窄屏行仍在面板内、长文本省略，暗色对比正常。linux 基线未生成（Mac 上跑不出 linux 基线），留给 Claude。
+- diff 摘要：改 `web/src/panel/`、`web/src/kit/`、`e2e/` 与 12 张 darwin 基线；未改 `inbox.tsx`、`demo.ts`、`web/src/shared/`、`docs/protocol.md`、协议或核心。
+- 备注：计划页（`Inbox` + 空状态）沿用 Claude 已提交的 linux 基线里的呈现，本次不动；主题页按工单要求在有演示数据时用列表替换空状态。空闲行任务位与状态 chip 都显示「空闲」，若嫌重复可去掉其一（需同步改 spec 与基线）。
+- 协议缺口 / 用例异议：无。
 
 ## 评审
