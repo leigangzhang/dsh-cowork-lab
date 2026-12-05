@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P4
-status: open
+status: delivered
 writeSet: [package.json, package-lock.json, web/src/panel/block-editor.tsx, web/src/panel/block-edit.ts, web/src/panel/block-editor-styles.ts, web/src/lab/, web/src/main.tsx, tests/core/block-edit.test.ts, e2e/block-editor.spec.ts, e2e/__screenshots__/block-editor.spec.ts/]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0030]
@@ -36,5 +36,51 @@ created: 2026-12-05
 - 共用检出：只 `git add` 本单 writeSet 里的路径和工单文件，不要 `git add -A`。
 
 ## 交付
+
+### 2026-12-05 第 1 轮（dsh）
+
+- 实现：
+  - `web/src/panel/block-edit.ts`（新）：`blockSource`、`replaceBlock`、`applyFormat`。行号 1 起、闭区间；`replaceBlock` 保留其它行与全文末尾换行；行内格式支持包裹 / 去掉包裹（选区带标记或选区是内侧文字两种写法），空选区插入一对标记、光标居中；link 插入 `[选区](url)` 并选中 `url`；行级格式作用于选区覆盖的整行，再点一次去掉，切换格式时先清掉旧的块级标记；有序列表按非空行编号；越界抛 `RangeError`。
+  - `web/src/panel/block-editor.tsx`（新）：CodeMirror 6 块内编辑器。自动增高（最少 3 行）、无外框阴影，主题全部接 `var(--cwk-*)`；工具条 8 个按钮（共享 `Button` ghost + `Tooltip`，没有共享图标就用文字）；Mod-Enter 保存、Escape 取消、Mod-b / Mod-i 加粗 / 斜体；保存用 `replaceBlock` 回调整篇文本与 `revision`，内容没变等同取消；有「未保存」标记。
+  - `web/src/panel/block-editor-styles.ts`（新）：编辑器与演示页样式常量，颜色只用 token，字重 ≤ 500，圆角只用 token。
+  - `web/src/lab/block-editor-demo.tsx`（新）：`?view=block-editor`，固定 24 行 Markdown 按空行切块，阅读态用宿主 `MarkdownText`，点块原位换成编辑器；保存后更新本地文本与 `r<revision>`；同一时刻只允许一个块编辑器。样式由演示页挂上。
+  - `web/src/main.tsx`：只加 `view=block-editor` 路由分支。
+  - `tests/core/block-edit.test.ts`（新）：9 条，覆盖取值 / 替换 / 四种行内 / 四种行级 / 切换 / 空行 / 越界 / 无 CR。
+  - `e2e/block-editor.spec.ts`（新）：点段落进入编辑 → 全选加粗 → Mod-Enter 保存 → 出现 `<strong>` 且版本 + 1；Escape 取消不改；同一时刻只有一个编辑器；4 张截图基线。
+- 验收（accept：`npm run check`，退出码 0；447 条含并行会话工作区里的 annotation-map 测试 8 条）：
+
+```text
+1..447
+# tests 447
+# suites 0
+# pass 447
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+```
+
+- 验收（accept：`npm run e2e`，退出码 0）：
+
+```text
+  97 passed (5.6s)
+```
+
+- 新增 darwin 基线（4 张，`e2e/__screenshots__/block-editor.spec.ts/`）：
+  - `block-editor-{light,dark}-{wide,narrow}-darwin.png`
+- 更新的既有基线：无（`npm run e2e` 对既有 60 张基线全绿）。
+- 截图检查：看过亮宽、暗窄（另两张同构）；编辑中的工具条、3 行最小高度、取消 / 保存按钮、阅读态其余块正常，暗色 token 生效。
+- 新依赖（精确版本，devDependencies，共 22 个新包 = 5 个直接 + 17 个传递）：
+  - `@codemirror/state@6.7.6`
+  - `@codemirror/view@6.43.15`
+  - `@codemirror/commands@6.11.1`
+  - `@codemirror/language@6.13.1`
+  - `@codemirror/lang-markdown@6.5.2`
+  - 传递依赖含 `@codemirror/autocomplete`、`lang-css`、`lang-html`、`lang-javascript`、`lint`、`@lezer/*` 等；不引入 basic-setup、主题包或 `@types/*`。
+- diff 摘要：13 个文件，+1092。
+  - 新增 `block-edit.ts`、`block-editor.tsx`、`block-editor-styles.ts`、`lab/block-editor-demo.tsx`、`tests/core/block-edit.test.ts`、`e2e/block-editor.spec.ts` 与 4 张基线。
+  - 改 `web/src/main.tsx`（+3 行路由）、`package.json` / `package-lock.json`。
+  - 未改 `src/`、`web/src/shared/`、`web/src/host/`、`work-item-tab.tsx`、`kit-styles.ts`、`styles.ts`；未碰并行会话的 annotation 文件。实现提交 `add01da`。
+- 协议缺口 / 用例异议：无。接入说明：`BlockEditor` 保存只回调整篇新文本与 `baseRevision`，由调用方决定命令；样式在 `block-editor-styles.ts`，Claude 接入时并进 `styles.ts`。
 
 ## 评审
