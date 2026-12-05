@@ -23,6 +23,7 @@ import type {
   TaskId,
 } from './model.ts'
 import type { DomainEvent } from './events.ts'
+import type { TextAnchor, WorkItemView } from './work-item.ts'
 
 export const PROTOCOL_VERSION = '0.1.0'
 
@@ -107,6 +108,34 @@ export interface PanelRoutes {
   'POST /plans/:planId/run-params': {
     readonly body: { readonly sessionId: SessionId; readonly runParams: Partial<RunParams> }
     readonly response: { readonly ok: boolean; readonly rev: number }
+  }
+  /** P4：工作项在宿主右侧栏标签里打开时读一次，之后靠 SSE 的工作项事件折叠。 */
+  'GET /work-items/:workItemId': { readonly query: { readonly sessionId: SessionId }; readonly response: WorkItemView }
+  'POST /work-items/:workItemId/annotations': {
+    readonly body: { readonly sessionId: SessionId; readonly anchor: TextAnchor; readonly body: string }
+    readonly response: { readonly threadId: string }
+  }
+  'POST /annotations/:threadId/replies': {
+    readonly body: { readonly sessionId: SessionId; readonly body: string }
+    readonly response: { readonly commentId: string }
+  }
+  'POST /annotations/:threadId/resolve': {
+    readonly body: { readonly sessionId: SessionId; readonly resolved: boolean }
+    readonly response: { readonly ok: boolean }
+  }
+  /** 「让主题修改」：把批注排队投给产出这个工作项的主题会话。 */
+  'POST /annotations/:threadId/ask': {
+    readonly body: { readonly sessionId: SessionId }
+    readonly response: { readonly sessionId: SessionId }
+  }
+  'POST /suggestions/:suggestionId/resolve': {
+    readonly body: { readonly sessionId: SessionId; readonly accept: boolean }
+    readonly response: { readonly revision: number }
+  }
+  /** 用户在编辑态保存（块内编辑）；baseRevision 不是当前版本时拒绝。 */
+  'POST /work-items/:workItemId/revise': {
+    readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
+    readonly response: { readonly revision: number }
   }
   'GET /events': {
     readonly query: { readonly sessionId: SessionId; readonly after?: number }

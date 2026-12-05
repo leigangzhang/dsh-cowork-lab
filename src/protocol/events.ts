@@ -31,6 +31,7 @@ import type {
 import type { PlanIssue, PlanPatch } from './patch.ts'
 import type { TaskTransitionCause } from './task-state.ts'
 import type { InboxItem } from './panel.ts'
+import type { WorkItemEventPayloads } from './work-item.ts'
 
 /**
  * 看门狗对账产生的信号类型；只产生信号，不直接改业务状态。
@@ -52,8 +53,8 @@ export type WatchdogSignalKind = (typeof WATCHDOG_SIGNALS)[number]
 export const WATCHDOG_ACTIONS = ['status_query', 'mark_suspect', 'reclaim', 'resend_policies', 'alert'] as const
 export type WatchdogAction = (typeof WATCHDOG_ACTIONS)[number]
 
-/** 事件类型 → 载荷。新增事件类型属于协议变更。 */
-export interface EventPayloads {
+/** 事件类型 → 载荷。新增事件类型属于协议变更。工作项、批注、建议的事件（P4）见 work-item.ts。 */
+export interface EventPayloads extends WorkItemEventPayloads {
   'plan.created': { readonly plan: Plan; readonly features: readonly Feature[]; readonly tasks: readonly Task[] }
   'plan.validated': { readonly planId: PlanId; readonly rev: number; readonly issues: readonly PlanIssue[] }
   'plan.status_changed': {
@@ -165,6 +166,14 @@ export const EVENT_TYPES = [
   'host.suspended',
   'inbox.item_added',
   'inbox.item_resolved',
+  'workitem.created',
+  'workitem.revised',
+  'annotation.added',
+  'annotation.replied',
+  'annotation.resolved',
+  'annotation.asked',
+  'suggestion.proposed',
+  'suggestion.resolved',
 ] as const satisfies readonly EventType[]
 
 /** 谁触发了事件。 */
