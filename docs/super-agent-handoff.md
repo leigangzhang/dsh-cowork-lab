@@ -87,7 +87,7 @@ Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/qu
 
 | 阶段 | 文档 | 状态 |
 |---|---|---|
-| P0 基础 | [docs/handoff/P0.md](handoff/P0.md) | 进行中：调度器、路由器已实现（check 94/94），Mac 基线与六项探针完成；校验与投影已实现（check 155/155）；控件展示页与 linux 基线完成；剩 T-0007 PlanStore 实现、T-0008 darwin 基线 |
+| P0 基础 | [docs/handoff/P0.md](handoff/P0.md) | 完成（2026-12-05）：五个核心模块 check 167/167；壳与展示页 linux + darwin 基线齐全 |
 | P1 串行调度 | docs/handoff/P1.md | 未开始 |
 | P2 看门狗与消息总线 | docs/handoff/P2.md | 未开始 |
 | P3 计划可视化 | docs/handoff/P3.md | 未开始 |

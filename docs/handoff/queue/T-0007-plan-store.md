@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: delivered
+status: accepted
 writeSet: [src/core/plan-store.ts, tests/rules/plan-store.pending]
 accept: [npm run check]
 dependsOn: []
@@ -50,3 +50,8 @@ created: 2026-12-05
 PlanStore 12 条全部通过；无对用例期望值的异议。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 写集合合规：b73a806 只改 `src/core/plan-store.ts` 并删 `.pending`；没有 `as any`、没有读系统时间。
+- 复跑 `npm run check`：167 / 167，todo 0；`npm run e2e`（linux）15 / 15。

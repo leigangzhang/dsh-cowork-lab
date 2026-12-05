@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P0
-status: delivered
+status: accepted
 writeSet: [e2e/__screenshots__/gallery.spec.ts/]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -55,3 +55,8 @@ created: 2026-12-05
 ```
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 写集合合规：b6329c9 只新增 4 张 darwin 基线，linux 基线与 spec 未动。
+- 看过 light-narrow-darwin：布局与 linux 一致，菜单不压下一节。Mac 上 500 字重（PingFang Medium）看起来比 linux 粗，属于字体差异，符合字重 ≤ 500 的规则，不改。
