@@ -8,6 +8,7 @@ import { useState, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { Card } from '../shared/ui/card.tsx'
 import { PlanDag } from './plan-dag.tsx'
+import { PlanGantt } from './plan-gantt.tsx'
 import { PlanList } from './plan-list.tsx'
 import { PlanObserveBar } from './plan-observe-bar.tsx'
 import { PLAN_VIEWS, type PlanViewData, type PlanViewId } from './plan-view-data.ts'
@@ -49,11 +50,7 @@ export function PlanViews({ data }: PlanViewsProps): ReactElement {
         data-testid={`plan-view-${view}`}
       >
         {view === 'list' ? <PlanList data={data} /> : null}
-        {view === 'gantt' ? (
-          <p className="cwl-plan-empty" data-testid="plan-gantt-placeholder">
-            甘特视图稍后接入。
-          </p>
-        ) : null}
+        {view === 'gantt' ? <PlanGantt data={data} /> : null}
         {view === 'dag' ? <PlanDag data={data} /> : null}
       </div>
     </Card>

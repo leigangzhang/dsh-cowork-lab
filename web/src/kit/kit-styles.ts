@@ -203,4 +203,65 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
   .cwl-plan-row { grid-template-columns: 32px minmax(0, 1fr) 58px 44px; gap: 4px; }
   .cwl-plan-col-session, .cwl-plan-col-start, .cwl-plan-col-finish, .cwl-plan-col-token { display: none; }
 }
+
+/* 甘特视图（T-0028）：左侧任务列 + 右侧时间轴；条用 div 画，不引图表库。 */
+.cwl-gantt { min-width: 0; }
+.cwl-gantt-scroll { overflow-x: auto; overflow-y: hidden; }
+.cwl-gantt-inner { display: flex; align-items: stretch; min-width: 0; }
+.cwl-gantt-labels {
+  flex: 0 0 190px; width: 190px; box-sizing: border-box; padding-right: 10px;
+  position: sticky; left: 0; z-index: 2; background: var(--cwk-surface);
+}
+.cwl-gantt-axis-spacer { height: 24px; }
+.cwl-gantt-group {
+  display: flex; align-items: center; height: 24px; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--cwk-muted); font-size: 12px; font-weight: 500;
+}
+.cwl-gantt-label { display: flex; align-items: center; gap: 6px; height: 30px; min-width: 0; }
+.cwl-gantt-id { flex: 0 0 auto; color: var(--cwk-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.cwl-gantt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.cwl-gantt-time { position: relative; flex: 1 1 0; min-width: 0; }
+.cwl-gantt-axis { position: relative; height: 24px; }
+.cwl-gantt-tick {
+  position: absolute; top: 2px; white-space: nowrap;
+  color: var(--cwk-soft); font-size: 10.5px; font-variant-numeric: tabular-nums;
+}
+.cwl-gantt-track { position: relative; height: 30px; }
+.cwl-gantt-track::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%;
+  border-top: 0.5px dashed var(--cwk-borderSoft);
+}
+.cwl-gantt-slot { position: absolute; top: 8px; height: 14px; }
+.cwl-gantt-slot .cwk-tip { display: block; height: 100%; }
+.cwl-gantt-bar {
+  display: block; width: 100%; height: 100%; min-width: 2px;
+  box-sizing: border-box; border-radius: var(--cwk-radius-xs);
+}
+.cwl-gantt-bar-done { background: var(--cwk-success); }
+.cwl-gantt-bar-active { background: var(--cwk-accent); }
+.cwl-gantt-bar-estimated { background: var(--cwk-surface); box-shadow: inset 0 0 0 1px var(--cwk-soft); }
+.cwl-gantt-bar-cancelled { background: var(--cwk-surfaceMuted); box-shadow: inset 0 0 0 1px var(--cwk-border); }
+.cwl-gantt-rem {
+  position: absolute; top: 10px; height: 10px; box-sizing: border-box;
+  border: 1px dashed var(--cwk-accent); border-left: 0; opacity: 0.55;
+}
+.cwl-gantt-note {
+  position: absolute; top: 8px; white-space: nowrap;
+  color: var(--cwk-muted); font-size: 10.5px; text-decoration: line-through;
+}
+.cwl-gantt-now { position: absolute; top: 18px; bottom: 0; width: 1px; background: var(--cwk-accent); opacity: 0.85; }
+.cwl-gantt-now::before {
+  content: ""; position: absolute; top: 0; left: -3px;
+  width: 7px; height: 7px; border-radius: 50%; background: var(--cwk-accent);
+}
+
+/* 窄面板：任务列只留任务号，时间轴横向滚动，标签列吸在左边。 */
+@container (max-width: 360px) {
+  .cwl-gantt-inner { min-width: 520px; }
+  .cwl-gantt-labels { flex-basis: 52px; width: 52px; }
+  .cwl-gantt-name { display: none; }
+  .cwl-gantt-group { height: 14px; }
+  .cwl-gantt-labels .cwl-gantt-group { visibility: hidden; }
+}
 `
