@@ -34,8 +34,20 @@
  *  4. nextDueAt：余下没发出的为空 → null；本次发了且还有剩 → now（下一 tick 继续发）；
  *     本次没发 → 余下最早的 createdAt + WAKE_BATCH_WINDOW_SECONDS。时间都写成 Date#toISOString() 的格式。
  */
-import type { Autonomy, InboxKind, IsoTime, Message, MessageId, MessagePriority } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import {
+  DOWNLINK_KINDS,
+  UPLINK_KINDS,
+  type Autonomy,
+  type DownlinkKind,
+  type InboxKind,
+  type IsoTime,
+  type Message,
+  type MessageId,
+  type MessageKind,
+  type MessagePriority,
+  type UplinkKind,
+} from '../protocol/index.ts'
+import { BusError } from './errors.ts'
 
 export const WAKE_BATCH_WINDOW_SECONDS = 60
 export const WAKE_BATCH_MAX = 5
@@ -57,8 +69,63 @@ export type BusDisposition =
   | { readonly kind: 'inbox'; readonly inboxKind: InboxKind; readonly wake: WakeTiming | 'none' }
   | { readonly kind: 'deliver'; readonly mode: 'queue' | 'steer' }
 
-export function classifyMessage(_message: Message, _context: BusContext): BusDisposition {
-  throw new NotImplementedError('classifyMessage')
+const PRIORITY_RANK: Readonly<Record<MessagePriority, number>> = { low: 0, normal: 1, high: 2, urgent: 3 }
+
+/** 下行里插队的 kind：插队到当前回合；其余（assign、answer）排队。 */
+const STEER_DOWNLINK: ReadonlySet<DownlinkKind> = new Set(['steer', 'cancel', 'status-query'])
+
+function isDownlink(kind: MessageKind): kind is DownlinkKind {
+  return (DOWNLINK_KINDS as readonly string[]).includes(kind)
+}
+
+function isUplink(kind: MessageKind): kind is UplinkKind {
+  return (UPLINK_KINDS as readonly string[]).includes(kind)
+}
+
+/** 唤醒时机：urgent 立即，其余在窗口内合批。 */
+function wakeTiming(priority: MessagePriority): WakeTiming {
+  return priority === 'urgent' ? 'now' : 'window'
+}
+
+/** 静默处置：low 只记账，其余经 inject 并入 master 下一回合。 */
+function silentDisposition(priority: MessagePriority): BusDisposition {
+  return priority === 'low' ? { kind: 'record' } : { kind: 'inject' }
+}
+
+export function classifyMessage(message: Message, context: BusContext): BusDisposition {
+  if (message.to.role === 'topic') {
+    if (!isDownlink(message.kind)) {
+      // 主题之间不互发消息（主文档已定）。
+      throw new BusError('topic_to_topic', `主题之间不互发消息：${message.from.role} → ${message.to.topicId}`)
+    }
+    return { kind: 'deliver', mode: STEER_DOWNLINK.has(message.kind) ? 'steer' : 'queue' }
+  }
+
+  if (message.to.role === 'plugin') return { kind: 'record' }
+
+  // 发给 master：下行 kind 不该出现，只记账。
+  if (!isUplink(message.kind)) return { kind: 'record' }
+
+  switch (message.kind) {
+    case 'progress':
+      return { kind: 'record' }
+    case 'done':
+      if (context.highRiskMerge) {
+        return { kind: 'inbox', inboxKind: 'merge-high-risk', wake: wakeTiming(message.priority) }
+      }
+      if (context.crossTopicConflict) return { kind: 'wake', batch: wakeTiming(message.priority) }
+      return silentDisposition(message.priority)
+    case 'question':
+      return { kind: 'wake', batch: wakeTiming(message.priority) }
+    case 'blocker':
+      // 用户在收件箱里回复，不唤醒 master（P1 ee194f02 已定）。
+      return { kind: 'inbox', inboxKind: 'blocker', wake: 'none' }
+    case 'conflict':
+      return { kind: 'wake', batch: wakeTiming(message.priority) }
+    case 'replan-request':
+      // auto 下由规划器自动批准，不需要 master。
+      return context.autonomy === 'auto' ? silentDisposition(message.priority) : { kind: 'wake', batch: wakeTiming(message.priority) }
+  }
 }
 
 /** 待唤醒队列里的一条：classifyMessage 判为唤醒（wake，或 inbox 且 wake ≠ none）的消息。 */
@@ -79,8 +146,70 @@ export interface WakeBatch {
   readonly nextDueAt: IsoTime | null
 }
 
-export function takeWakeBatch(_pending: readonly PendingWake[], _now: IsoTime): WakeBatch {
-  throw new NotImplementedError('takeWakeBatch')
+export function takeWakeBatch(pending: readonly PendingWake[], now: IsoTime): WakeBatch {
+  // 1. 去重：同一 dedupeKey 只留 createdAt 最晚的一条，相同时留输入里靠后的。
+  const latestByKey = new Map<string, PendingWake>()
+  for (const item of pending) {
+    if (item.dedupeKey === null) continue
+    const current = latestByKey.get(item.dedupeKey)
+    if (current === undefined || Date.parse(item.createdAt) >= Date.parse(current.createdAt)) {
+      latestByKey.set(item.dedupeKey, item)
+    }
+  }
+  const survivors = pending.filter(
+    (item) => item.dedupeKey === null || latestByKey.get(item.dedupeKey) === item,
+  )
+  const survivorSet = new Set(survivors)
+  const superseded = pending.filter((item) => !survivorSet.has(item)).map((item) => item.msgId)
+
+  // 2. 排序：优先级高的在前，再按 createdAt，再按输入顺序。
+  const ordered = survivors
+    .map((item, index) => ({ item, index }))
+    .sort(
+      (a, b) =>
+        PRIORITY_RANK[b.item.priority] - PRIORITY_RANK[a.item.priority] ||
+        Date.parse(a.item.createdAt) - Date.parse(b.item.createdAt) ||
+        a.index - b.index,
+    )
+    .map(({ item }) => item)
+
+  // 3. 到期：有要立即唤醒的，或最早一条已在窗口外。
+  const earliestAt = mostRecentCreatedAt(ordered, 'earliest')
+  const due =
+    ordered.some((item) => item.wake === 'now') ||
+    (earliestAt !== null && Date.parse(earliestAt) <= Date.parse(now) - WAKE_BATCH_WINDOW_SECONDS * 1000)
+  const sent = due ? ordered.slice(0, WAKE_BATCH_MAX) : []
+  const remaining = due ? ordered.slice(WAKE_BATCH_MAX) : ordered
+
+  // 4. nextDueAt：队列空 → null；本次发了还有剩 → now；没发 → 余下最早 + 窗口。
+  let nextDueAt: IsoTime | null = null
+  if (remaining.length > 0) {
+    if (sent.length > 0) {
+      nextDueAt = new Date(now).toISOString()
+    } else {
+      const earliestRemaining = mostRecentCreatedAt(remaining, 'earliest')
+      nextDueAt =
+        earliestRemaining === null
+          ? null
+          : new Date(Date.parse(earliestRemaining) + WAKE_BATCH_WINDOW_SECONDS * 1000).toISOString()
+    }
+  }
+
+  return { send: sent.map((item) => item.msgId), superseded, nextDueAt }
+}
+
+/** 取最早或最晚的 createdAt。 */
+function mostRecentCreatedAt(items: readonly PendingWake[], which: 'earliest' | 'latest'): IsoTime | null {
+  let picked: IsoTime | null = null
+  for (const item of items) {
+    if (picked === null) {
+      picked = item.createdAt
+      continue
+    }
+    const diff = Date.parse(item.createdAt) - Date.parse(picked)
+    if (which === 'earliest' ? diff < 0 : diff > 0) picked = item.createdAt
+  }
+  return picked
 }
 
 /** 投递键：同一消息对同一会话只投一次。 */
