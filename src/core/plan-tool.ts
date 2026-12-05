@@ -22,6 +22,7 @@
  *      counts 只含数量 > 0 的任务状态；pendingDecisions = 该计划未解决（resolvedAt 为 null）的收件箱条目数。
  *    summary = 每个计划一行 `<planId> <status> rev<rev>：完成 <done>/<任务总数>，待决 <pendingDecisions>`，用 `\n` 连接；
  *    没有计划时为 `没有计划`。ok true；给了 planId 时 planId / rev / status 取该计划，否则为 null。
+ * 4b. replan（P5）：交给 replan.ts 的 replanAction，规则与用例在那里（tests/rules/replan.test.ts）。
  * 5. propose、policy：P1 不支持 → ok false，summary `P1 还不支持 <action>`。
  * 6. 所有 summary 超过 600 字符时截到 599 个字符再加「…」。issues 除 import 外都是 []。
  */
@@ -41,6 +42,7 @@ import {
   type ToolCaller,
 } from '../protocol/index.ts'
 import type { PlanStore } from './plan-store.ts'
+import { replanAction } from './replan.ts'
 
 export const PLAN_SUMMARY_MAX_CHARS = 600
 
@@ -254,6 +256,8 @@ export async function handleCoworkPlan(store: PlanStore, caller: ToolCaller, par
       return changeStatus(store, params)
     case 'status':
       return planStatus(store, params)
+    case 'replan':
+      return replanAction(store, params)
     case 'propose':
     case 'policy':
       return planResult({ ok: false, planId: null, rev: null, status: null, summary: `P1 还不支持 ${params.action}` })

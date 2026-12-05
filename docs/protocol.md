@@ -52,7 +52,7 @@
 
 门禁表在 `TOOL_ACCESS`。子代理只能调 `cowork_plan_submit`，这条同时用来堵「子代理经 cowork_project_init takeOver 抢走 master」的漏洞：迁回时现有 cowork 工具入口也按同一个 `ToolCaller.delegationDepth` 加门禁。
 
-- `cowork_plan` 用 `action` 合并 8 个动作；结果只回 id、版本、≤ 600 字的摘要，不回计划全文。
+- `cowork_plan` 用 `action` 合并 9 个动作（P5 加 replan）；结果只回 id、版本、≤ 600 字的摘要，不回计划全文。
 - `cowork_task_report` 统一上报；`kind=done` 必带 `handoff`（摘要、HEAD、改动路径、命令与退出码、未决问题、产物引用），写进 `.dsh-cowork/handoffs/`。上报类型 `blocked` 对应消息总线的 `blocker`。
 - `cowork_message` 的 `verbatimUserQuote` 用于用户授权或决定的原话转发，正文前加「【用户原话转发】」，插件不改写。
 
@@ -95,6 +95,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 工作项（`work-item.ts`，P4）：`projectWorkItems` 严格折叠工作项事件；`workItemView`；`createWorkItemCommands` 七条命令（addAnnotation、reply、resolveThread、askTopic、propose、resolveSuggestion、revise），被拒抛 `WorkItemError(code)`。接受建议在同一次 append 里先写 `suggestion.resolved` 再写 `workitem.revised`。「让主题修改」排队投给主题会话，要求用建议模式。
 - 补丁计算（`plan-patch.ts`，P5）：`planPatch(input, patch, ctx)` 纯函数。整份拒绝 stale_rev / plan_closed；逐个操作作用在工作副本上，「可编辑」= pending / ready / replanning（cancel 只拒绝 done / cancelled）；split / merge 取消原任务并把下游依赖改指新任务；补丁后用 validatePlanDraft 复核（warning 只留涉及新增或变化任务的）并查 cancelled_dependency。结果：toRev、新增 Feature、新增或内容变化的任务快照、状态转换（取消、replanning → pending、ready 多了未完成前驱 → pending，cause 一律 patch_applied）、释放在途 assignment、批准原因（manual / high_risk / cancels_active / replan_budget；draft 计划不需要批准，auto 只看预算）。
 - 补丁入库（`plan-submit.ts`，P5）：`createPatchCommands` 的 `submitPatch`（不需要批准 → plan.patched + assignment.released + task.status_changed；需要批准 → plan.patch_proposed + 收件箱 replan 条目，操作 apply_patch / reject_patch）与 `resolveProposal`（批准时按当前快照重算，计划已变则提案 stale）；`handlePlanSubmit` = cowork_plan_submit（P5 第一批只收 kind = patch）。
+- 重规划（`replan.ts`，P5）：`cowork_plan { action: 'replan', planId, reason, taskIds? }` 不改计划，只回 `plannerBrief`（计划快照、原因、可改范围、提交格式）；master 派生 planner 子代理，子代理 cowork_plan_submit(kind=patch)。补丁应用后 `patchNotices` 给被取消任务的会话 steer 一句话；未被取消的在跑任务不打断。
 - 合并许可（`merge-permit.ts`，P5）：`mergePermit` → merge / fix（退回主题：HEAD、门禁、评审）/ escalate（越界、跨主题 → master；高敏感 → 用户）。跨主题给默认建议：对方没有在途任务 → sequence（排序），否则 integration（集成任务）。
 - 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
 
