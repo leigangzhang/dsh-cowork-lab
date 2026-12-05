@@ -62,16 +62,19 @@ import type {
   Assignment,
   AssignmentId,
   Feature,
+  FeatureDraft,
   PatchApprovalReason,
   Plan,
+  PlanDraft,
   PlanIssue,
   PlanPatch,
   Task,
+  TaskDraft,
   TaskId,
   TaskStatus,
 } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
-import type { ValidationContext } from './plan-validate.ts'
+import { taskPredecessors } from './plan-observe.ts'
+import { validatePlanDraft, type ValidationContext } from './plan-validate.ts'
 
 /** 补丁问题的输出顺序。 */
 export const PATCH_ISSUE_ORDER: readonly PlanIssue['code'][] = [
@@ -129,6 +132,411 @@ export interface PatchOutcome {
   readonly result: PatchResult | null
 }
 
-export function planPatch(_input: PatchInput, _patch: PlanPatch, _ctx: ValidationContext): PatchOutcome {
-  throw new NotImplementedError('planPatch（P5）')
+const EDITABLE_STATUSES: readonly TaskStatus[] = ['pending', 'ready', 'replanning']
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function makeIssue(
+  code: PlanIssue['code'],
+  message: string,
+  taskIds: readonly TaskId[] = [],
+): PlanIssue {
+  const severity = code === 'path_missing' || code === 'scope_overlap' || code === 'high_risk_gate'
+    ? 'warning'
+    : 'error'
+  return { severity, code, message, taskIds: [...new Set(taskIds)].sort(compareText) }
+}
+
+/** 与 plan-validate 相同：先按 PATCH_ISSUE_ORDER，同类按 taskIds 首元素升序（空列表在前）。 */
+function compareIssues(left: PlanIssue, right: PlanIssue): number {
+  const leftOrder = PATCH_ISSUE_ORDER.indexOf(left.code)
+  const rightOrder = PATCH_ISSUE_ORDER.indexOf(right.code)
+  if (leftOrder !== rightOrder) return leftOrder - rightOrder
+  const leftFirst = left.taskIds[0] ?? ''
+  const rightFirst = right.taskIds[0] ?? ''
+  if (leftFirst !== rightFirst) return compareText(leftFirst, rightFirst)
+  const length = Math.min(left.taskIds.length, right.taskIds.length)
+  for (let index = 0; index < length; index++) {
+    const compared = compareText(left.taskIds[index] as string, right.taskIds[index] as string)
+    if (compared !== 0) return compared
+  }
+  return left.taskIds.length - right.taskIds.length
+}
+
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null) return false
+  const leftArray = Array.isArray(left)
+  if (leftArray !== Array.isArray(right)) return false
+  if (leftArray) {
+    const a = left as readonly unknown[]
+    const b = right as readonly unknown[]
+    return a.length === b.length && a.every((value, index) => deepEqual(value, b[index]))
+  }
+  const a = left as Readonly<Record<string, unknown>>
+  const b = right as Readonly<Record<string, unknown>>
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((key) => Object.hasOwn(b, key) && deepEqual(a[key], b[key]))
+}
+
+function sameList(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+/** dependsOn 去重（保留首次出现位置），并去掉指向任务自身的 id。 */
+function normalizeDependencies(ids: readonly TaskId[], selfId: TaskId): TaskId[] {
+  const result: TaskId[] = []
+  const seen = new Set<TaskId>()
+  for (const id of ids) {
+    if (id === selfId || seen.has(id)) continue
+    seen.add(id)
+    result.push(id)
+  }
+  return result
+}
+
+export function planPatch(input: PatchInput, patch: PlanPatch, ctx: ValidationContext): PatchOutcome {
+  const plan = input.plan
+  if (patch.planId !== plan.planId || patch.baseRev !== plan.rev) {
+    return {
+      issues: [makeIssue('stale_rev', `补丁基于版本 ${patch.baseRev}，当前版本是 ${plan.rev}`)],
+      result: null,
+    }
+  }
+  if (plan.status === 'done' || plan.status === 'cancelled') {
+    return { issues: [makeIssue('plan_closed', `计划已结束：${plan.status}`)], result: null }
+  }
+
+  const toRev = plan.rev + 1
+  const issues: PlanIssue[] = []
+  const features: Feature[] = input.features.map((feature) => ({ ...feature }))
+  const tasks: Task[] = input.tasks.map((task) => ({ ...task }))
+  const taskIndex = new Map<TaskId, number>(tasks.map((task, index) => [task.taskId, index]))
+  const featureIds = new Set(features.map((feature) => feature.featureId))
+  const taskIds = new Set(tasks.map((task) => task.taskId))
+  const originalTasks = new Map(input.tasks.map((task) => [task.taskId, task]))
+  const newFeatures: Feature[] = []
+  const newTaskIds: TaskId[] = []
+  const changedOriginalIds = new Set<TaskId>()
+  const newlyCancelled = new Set<TaskId>()
+  const updateTargets = new Set<TaskId>()
+
+  const isDuplicateFeatureId = (featureId: string): boolean =>
+    featureIds.has(featureId) || input.takenIds.has(featureId)
+  const isDuplicateTaskId = (taskId: TaskId): boolean => taskIds.has(taskId) || input.takenIds.has(taskId)
+
+  const createFeature = (draft: FeatureDraft): Feature => ({
+    ...draft,
+    planId: plan.planId,
+    topicId: draft.topicId ?? null,
+    status: 'pending',
+  })
+  const createTask = (draft: TaskDraft): Task => ({
+    ...draft,
+    planId: plan.planId,
+    contract: { ...draft.contract, policiesRev: plan.policiesRev },
+    status: 'pending',
+    gate: draft.contract.risk === 'high' ? 'pending' : 'none',
+    attempts: 0,
+    planRev: toRev,
+    readySince: null,
+    workItemId: null,
+  })
+
+  const appendFeature = (draft: FeatureDraft): Feature => {
+    const created = createFeature(draft)
+    features.push(created)
+    newFeatures.push(created)
+    featureIds.add(created.featureId)
+    return created
+  }
+  const appendTask = (draft: TaskDraft): Task => {
+    const created = createTask(draft)
+    taskIndex.set(created.taskId, tasks.length)
+    tasks.push(created)
+    newTaskIds.push(created.taskId)
+    taskIds.add(created.taskId)
+    return created
+  }
+  const cancelTask = (index: number): void => {
+    const task = tasks[index] as Task
+    tasks[index] = { ...task, status: 'cancelled' }
+    newlyCancelled.add(task.taskId)
+  }
+  const markChanged = (taskId: TaskId): void => {
+    if (originalTasks.has(taskId)) changedOriginalIds.add(taskId)
+  }
+  /** split / merge 后把其他未取消任务里的原任务依赖换成新任务。 */
+  const replaceDependencies = (replaced: ReadonlySet<TaskId>, replacement: readonly TaskId[]): void => {
+    for (let index = 0; index < tasks.length; index++) {
+      const task = tasks[index] as Task
+      if (task.status === 'cancelled') continue
+      if (!task.dependsOn.some((dependencyId) => replaced.has(dependencyId))) continue
+      const next = normalizeDependencies(
+        task.dependsOn.flatMap((dependencyId) => (replaced.has(dependencyId) ? replacement : [dependencyId])),
+        task.taskId,
+      )
+      if (sameList(task.dependsOn, next)) continue
+      tasks[index] = { ...task, dependsOn: next }
+      markChanged(task.taskId)
+    }
+  }
+
+  for (const op of patch.ops) {
+    switch (op.op) {
+      case 'add': {
+        for (const draft of op.features ?? []) {
+          if (isDuplicateFeatureId(draft.featureId)) {
+            issues.push(makeIssue('duplicate_id', `Feature id 已存在：${draft.featureId}`))
+            continue
+          }
+          appendFeature(draft)
+        }
+        for (const draft of op.tasks) {
+          if (isDuplicateTaskId(draft.taskId)) {
+            issues.push(makeIssue('duplicate_id', `任务 id 已存在：${draft.taskId}`, [draft.taskId]))
+            continue
+          }
+          appendTask(draft)
+        }
+        break
+      }
+      case 'cancel': {
+        for (const taskId of op.taskIds) {
+          const index = taskIndex.get(taskId)
+          if (index === undefined) {
+            issues.push(makeIssue('unknown_task', `任务不存在：${taskId}`, [taskId]))
+            continue
+          }
+          const task = tasks[index] as Task
+          if (task.status === 'done' || task.status === 'cancelled') {
+            issues.push(makeIssue('task_locked', `任务已结束，不能取消：${taskId}`, [taskId]))
+            continue
+          }
+          cancelTask(index)
+        }
+        break
+      }
+      case 'split': {
+        const index = taskIndex.get(op.taskId)
+        if (index === undefined) {
+          issues.push(makeIssue('unknown_task', `任务不存在：${op.taskId}`, [op.taskId]))
+          break
+        }
+        const target = tasks[index] as Task
+        if (!EDITABLE_STATUSES.includes(target.status)) {
+          issues.push(makeIssue('task_locked', `任务状态不可编辑：${op.taskId}`, [op.taskId]))
+          break
+        }
+        const seen = new Set<TaskId>()
+        const duplicates: TaskId[] = []
+        for (const draft of op.into) {
+          if (isDuplicateTaskId(draft.taskId) || seen.has(draft.taskId)) duplicates.push(draft.taskId)
+          seen.add(draft.taskId)
+        }
+        if (duplicates.length > 0) {
+          for (const duplicateId of duplicates) {
+            issues.push(makeIssue('duplicate_id', `任务 id 已存在：${duplicateId}`, [duplicateId]))
+          }
+          break
+        }
+        cancelTask(index)
+        const intoIds: TaskId[] = []
+        for (const draft of op.into) intoIds.push(appendTask(draft).taskId)
+        replaceDependencies(new Set([op.taskId]), intoIds)
+        break
+      }
+      case 'merge': {
+        let failed = false
+        for (const taskId of op.taskIds) {
+          const index = taskIndex.get(taskId)
+          if (index === undefined) {
+            issues.push(makeIssue('unknown_task', `任务不存在：${taskId}`, [taskId]))
+            failed = true
+            continue
+          }
+          const task = tasks[index] as Task
+          if (!EDITABLE_STATUSES.includes(task.status)) {
+            issues.push(makeIssue('task_locked', `任务状态不可编辑：${taskId}`, [taskId]))
+            failed = true
+          }
+        }
+        if (failed) break
+        if (isDuplicateTaskId(op.into.taskId)) {
+          issues.push(makeIssue('duplicate_id', `任务 id 已存在：${op.into.taskId}`, [op.into.taskId]))
+          break
+        }
+        for (const taskId of op.taskIds) {
+          const index = taskIndex.get(taskId)
+          if (index !== undefined) cancelTask(index)
+        }
+        appendTask(op.into)
+        replaceDependencies(new Set(op.taskIds), [op.into.taskId])
+        break
+      }
+      case 'reorder': {
+        const index = taskIndex.get(op.taskId)
+        if (index === undefined) {
+          issues.push(makeIssue('unknown_task', `任务不存在：${op.taskId}`, [op.taskId]))
+          break
+        }
+        const target = tasks[index] as Task
+        if (!EDITABLE_STATUSES.includes(target.status)) {
+          issues.push(makeIssue('task_locked', `任务状态不可编辑：${op.taskId}`, [op.taskId]))
+          break
+        }
+        const next = normalizeDependencies(op.dependsOn, op.taskId)
+        if (!sameList(target.dependsOn, next)) {
+          tasks[index] = { ...target, dependsOn: next }
+          markChanged(op.taskId)
+        }
+        break
+      }
+      case 'reassign': {
+        const index = taskIndex.get(op.taskId)
+        if (index === undefined) {
+          issues.push(makeIssue('unknown_task', `任务不存在：${op.taskId}`, [op.taskId]))
+          break
+        }
+        const target = tasks[index] as Task
+        if (!EDITABLE_STATUSES.includes(target.status)) {
+          issues.push(makeIssue('task_locked', `任务状态不可编辑：${op.taskId}`, [op.taskId]))
+          break
+        }
+        if (target.featureId !== op.featureId) {
+          tasks[index] = { ...target, featureId: op.featureId }
+          markChanged(op.taskId)
+        }
+        break
+      }
+      case 'updateContract': {
+        const index = taskIndex.get(op.taskId)
+        if (index === undefined) {
+          issues.push(makeIssue('unknown_task', `任务不存在：${op.taskId}`, [op.taskId]))
+          break
+        }
+        const target = tasks[index] as Task
+        if (!EDITABLE_STATUSES.includes(target.status)) {
+          issues.push(makeIssue('task_locked', `任务状态不可编辑：${op.taskId}`, [op.taskId]))
+          break
+        }
+        const contract = { ...target.contract, ...op.contract }
+        let gate = target.gate
+        if (contract.risk === 'high' && gate === 'none') gate = 'pending'
+        else if (contract.risk === 'low' && gate === 'pending') gate = 'none'
+        updateTargets.add(op.taskId)
+        if (!deepEqual(target.contract, contract) || gate !== target.gate) {
+          tasks[index] = { ...target, contract, gate }
+          markChanged(op.taskId)
+        }
+        break
+      }
+    }
+  }
+
+  const taskById = new Map(tasks.map((task) => [task.taskId, task]))
+  const cancelledIds = new Set(tasks.filter((task) => task.status === 'cancelled').map((task) => task.taskId))
+
+  // 四、补丁后校验：草稿里先摘掉指向已取消任务的依赖，交给 cancelled_dependency 单独报。
+  const draftTasks: TaskDraft[] = tasks
+    .filter((task) => task.status !== 'cancelled')
+    .map((task) => ({
+      ...task,
+      dependsOn: task.dependsOn.filter((dependencyId) => !cancelledIds.has(dependencyId)),
+    }))
+  const draft: PlanDraft = {
+    goal: plan.goal,
+    features: features.map((feature) => ({
+      featureId: feature.featureId,
+      title: feature.title,
+      dependsOn: feature.dependsOn,
+      ownedScope: feature.ownedScope,
+      ...(feature.topicId === null ? {} : { topicId: feature.topicId }),
+    })),
+    tasks: draftTasks,
+  }
+  const relevantTaskIds = new Set<TaskId>([...newTaskIds, ...changedOriginalIds])
+  for (const issue of validatePlanDraft(draft, ctx)) {
+    if (issue.severity === 'warning' && !issue.taskIds.some((taskId) => relevantTaskIds.has(taskId))) continue
+    issues.push(issue)
+  }
+  for (const task of tasks) {
+    if (task.status === 'cancelled' || task.status === 'done') continue
+    if (task.dependsOn.some((dependencyId) => cancelledIds.has(dependencyId))) {
+      issues.push(makeIssue('cancelled_dependency', `任务 ${task.taskId} 依赖已取消的任务`, [task.taskId]))
+    }
+  }
+
+  const sortedIssues = [...issues].sort(compareIssues)
+  const hasError = sortedIssues.some((issue) => issue.severity === 'error')
+
+  // 五、结果（只有 warning 或没有问题时才算）。
+  const remainingTasks = tasks.filter((task) => task.status !== 'cancelled')
+  const remainingById = new Map(remainingTasks.map((task) => [task.taskId, task]))
+  const predecessors = taskPredecessors({ features, tasks: remainingTasks })
+  const transitions: PatchTransition[] = []
+  for (const original of input.tasks) {
+    if (newlyCancelled.has(original.taskId)) {
+      transitions.push({ taskId: original.taskId, from: original.status, to: 'cancelled', cause: 'patch_applied' })
+      continue
+    }
+    if (original.status === 'cancelled') continue
+    if (original.status === 'replanning') {
+      transitions.push({ taskId: original.taskId, from: 'replanning', to: 'pending', cause: 'patch_applied' })
+      continue
+    }
+    if (original.status !== 'ready') continue
+    const hasUnfinishedPredecessor = (predecessors.get(original.taskId) ?? []).some(
+      (predecessor) => remainingById.get(predecessor.taskId)?.status !== 'done',
+    )
+    if (hasUnfinishedPredecessor) {
+      transitions.push({ taskId: original.taskId, from: 'ready', to: 'pending', cause: 'patch_applied' })
+    }
+  }
+
+  const resultTasks: Task[] = []
+  for (const original of input.tasks) {
+    if (!changedOriginalIds.has(original.taskId)) continue
+    const current = taskById.get(original.taskId)
+    if (current === undefined || current.status === 'cancelled') continue
+    resultTasks.push({ ...current, status: original.status, planRev: toRev })
+  }
+  for (const taskId of newTaskIds) {
+    const current = taskById.get(taskId)
+    if (current !== undefined) resultTasks.push({ ...current, planRev: toRev })
+  }
+
+  const releases = input.assignments
+    .filter((assignment) => newlyCancelled.has(assignment.taskId) && assignment.state !== 'released')
+    .map((assignment) => ({ assignmentId: assignment.assignmentId, reason: 'cancelled' as const }))
+  const cancelledTaskIds = tasks.filter((task) => newlyCancelled.has(task.taskId)).map((task) => task.taskId)
+
+  const approvalReasons: PatchApprovalReason[] = []
+  if (plan.status !== 'draft') {
+    if (plan.autonomy === 'manual') approvalReasons.push('manual')
+    const highRisk = newTaskIds.some((taskId) => taskById.get(taskId)?.contract.risk === 'high')
+      || [...updateTargets].some((taskId) => taskById.get(taskId)?.contract.risk === 'high')
+    if (plan.autonomy !== 'auto' && highRisk) approvalReasons.push('high_risk')
+    const cancelsActive = [...newlyCancelled].some((taskId) => {
+      const before = originalTasks.get(taskId)
+      return before !== undefined && !EDITABLE_STATUSES.includes(before.status)
+    })
+    if (plan.autonomy !== 'auto' && cancelsActive) approvalReasons.push('cancels_active')
+    if (input.replans >= plan.budgets.maxReplans) approvalReasons.push('replan_budget')
+  }
+
+  const result: PatchResult = {
+    toRev,
+    features: newFeatures,
+    tasks: resultTasks,
+    transitions,
+    releases,
+    cancelledTaskIds,
+    approvalReasons,
+    needsApproval: approvalReasons.length > 0,
+  }
+  return { issues: sortedIssues, result: hasError ? null : result }
 }
