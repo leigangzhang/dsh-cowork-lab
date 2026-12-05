@@ -24,7 +24,7 @@
 - **Plan**：`rev` 单调递增，每次补丁或 policy 变化 +1。`status`：draft → approved → active ⇄ paused → done / cancelled。`autonomy`：manual / auto-low / auto。`policies` 自带 `policiesRev`，任务契约记录投递时的值，看门狗据此补发。`runParams` 只放本计划覆盖的项。
 - **Feature**：对主题多对一；`topicId` 在第一次路由后绑定（事件 `feature.topic_bound`）。`ownedScope` 是主题的写集合，合并许可据此检查。
 - **Task**：`contract` 是路由器每次投递都带的完整契约（objective、acceptance、inScope / outOfScope、inputs / outputs、estimate、risk、affinity、reviewPolicy、policiesRev）。`inScope` 为空表示只读任务，不占路径锁。`gate` 是人工门：高敏感任务（risk=high）必须 `passed` 才能调度。`readySince` 用于等待老化排序。
-- **Assignment**：一次派发一条；轮换时换 `sessionId`。`state`：reserved → dispatched → running → released。`lockedPaths` 是预留时占用的写集合；未释放的 assignment 同时占一个并发槽位。`tokensAtStart` / `tokensAtEnd` 用于按任务记 token（开工和完成各记一次会话用量再相减）。
+- **Assignment**：一次派发一条；轮换时换 `sessionId`。`state`：reserved → dispatched → running → released。`lockedPaths` 是预留时占用的写集合；未释放的 assignment 同时占一个并发槽位。`tokensAtStart` / `tokensAtEnd` 用于按任务记 token（P3：开始 = 派发时 `assignment.dispatched.sessionTokens`，没有读数则取第一条有读数的进展；结束 = 最近一次进展读数，释放后即完成时读数；用量 = 两者相减）。`releasedAt`（P3）是释放时间，甘特与运行观测用。
 - **Message**：消息总线信封；上行 6 种（progress、done、question、blocker、conflict、replan-request），下行 5 种（assign、answer、steer、cancel、status-query）。正文 ≤ 2000 字符，只附引用不转贴全文。
 - **Timer**：plan / watchdog / digest；`wakesMaster` 区分走宿主 schedule（需要 master 判断）还是插件内 interval（看门狗，不唤醒模型）。
 
@@ -59,6 +59,8 @@
 
 一个事实一个归宿：所有变化都是只追加的事件，快照是投影。信封：`seq`（项目内单调，由事件日志分配）、`at`、`projectId`、`type`、`actor`、`payload`。事件类型和载荷见 `EventPayloads`；新增事件类型属于协议变更。
 
+`host.suspended { from, to }`（P3）：宿主在这段时间没跑看门狗 tick（睡眠或卡住），由对账在唤醒宽限 tick 写入；overrun 和运行观测的耗时扣掉这段。
+
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
 ## 6. 面板接口与 SSE
@@ -79,6 +81,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 调度器（P0 规则）：候选 → 依赖 → 人工门 → 禁开时段 → 排序（关键路径、计划优先级、等待时长、taskId）→ Feature 串行 → 路径锁 → 槽位。P0 用字典序排序，加权打分推迟到并行阶段（P5）。
 - 看门狗（`watchdog.ts`，P2）：`evaluateLeases` 每个 tick 比较 assignment 与 session/list，只产生 finding（kind、key、action）：lost_session → reclaim；approval_pending → alert（会话挂在宿主审批上 ≥ 3 分钟；审批期间不注入、时限暂停）；stale_dispatch / silent_idle / stalled 走阶梯（status_query → 询问 10 分钟无回应 mark_suspect；每会话每小时最多 3 次注入、冷却 10 分钟，超限直接 mark_suspect）；overrun → alert；policies_behind → resend_policies。去重靠调用方传入的 openQueries、injections、handledKeys。orphan_reviewer 由对账处理。
 - 对账（`reconcile.ts`，P2）：`watchdogLedger` 从历史 `watchdog.signal` 事件还原去重输入；`createReconciler(deps).reconcile({ dryRun })` 在启动和每个 tick 调一次，每条 finding 写 `watchdog.signal`（带 key、action、sessionId、dryRun、inboxItemId）并执行处置：状态询问与补发 policies 走 steer 注入；mark_suspect → suspect + 收件箱「疑似停滞」；reclaim → 释放租约，只读任务回 ready，写任务 suspect + 收件箱「会话丢失」；审批挂起、超时 → 收件箱告警（带 `InboxItem.sessionId` 会话直达入口）。dry-run 只写信号；去重历史按 dry-run / 实跑分开计。`watchdogTickMode` 给出每个 tick 的模式：进程刚启动或间隔 > max(2 × tick, 120 秒) 时按 dry-run 跑（启动、唤醒宽限）。
+- 计划观测（`plan-observe.ts`，P3）：`activeMinutes` / `suspensionsFrom`（活跃时间）；`taskPredecessors`（任务依赖 + Feature 依赖接到上游末端任务）；`dagLayout`（最长前驱链分层，层内按 Feature、任务顺序）；`observePlan`（按任务的派发 / 完成时间、会话、活跃耗时、token，计划汇总计数）；`ganttLayout`（完成 / 进行中 / 取消按 assignment 实际时间，未开工按依赖估位，不模拟槽位）。`reconcile({ dryRun, resumedFrom })` 在唤醒时写 `host.suspended`；overrun 按活跃时间。
 - 收件箱操作（`inbox-resolve.ts`，P2）：`createInboxResolver(deps).resolve({ itemId, actionId, note })` = `POST /inbox/:itemId/resolve`；关闭条目并按 actionId 推进：approve（计划 → active）、answer（blocked → running，原话排队投给主题）、cancel、requeue（释放租约回 ready，cause / reason 'requeued'）、accept、revise。被拒抛 `InboxResolveError`。
 - 运行参数（`run-params.ts`，P2）：`effectiveRunParams(defaults, plan)` 浅合并并给出被覆盖的键；`validateRunParams` 字段级校验；`setRunParams` = `POST /plans/:planId/run-params`，写 `plan.run_params_changed`（整体替换计划覆盖，rev + 1）。
 - 消息总线（`bus.ts`，P2）：`classifyMessage` → record / inject / wake / inbox / deliver；blocker 只进收件箱不唤醒 master（与 P1 一致）；`takeWakeBatch` 去重（dedupeKey 留最新）、排序（优先级 → 时间）、60 秒窗口合批、每批 ≤ 5。

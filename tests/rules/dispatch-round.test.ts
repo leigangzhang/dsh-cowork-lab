@@ -94,6 +94,7 @@ test('派发轮：assignment.reserved 的字段', opts, () => {
     resets: 0,
     tokensAtStart: null,
     tokensAtEnd: null,
+    releasedAt: null,
   })
 })
 

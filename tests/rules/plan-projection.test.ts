@@ -282,7 +282,7 @@ const CASES: readonly Case[] = [
       const p = project([
         created(),
         ev(2, 'assignment.reserved', { assignment: reserved }),
-        ev(3, 'assignment.dispatched', { assignmentId: 'X1', topicId: 'topic-a', sessionId: 'S1', route: 'create' }),
+        ev(3, 'assignment.dispatched', { assignmentId: 'X1', topicId: 'topic-a', sessionId: 'S1', route: 'create', sessionTokens: null }),
         ev(4, 'assignment.progress', { assignmentId: 'X1', at: at(4), sessionTokens: 1000 }),
         ev(5, 'assignment.progress', { assignmentId: 'X1', at: at(5), sessionTokens: 5000 }),
       ])
@@ -328,7 +328,7 @@ const CASES: readonly Case[] = [
       throwsAt(3, [
         created(),
         ev(2, 'assignment.reserved', { assignment: assignment('X1', 'T2', { state: 'running' }) }),
-        ev(3, 'assignment.dispatched', { assignmentId: 'X1', topicId: 't', sessionId: 's', route: 'reuse' }),
+        ev(3, 'assignment.dispatched', { assignmentId: 'X1', topicId: 't', sessionId: 's', route: 'reuse', sessionTokens: null }),
       ]),
   },
   {

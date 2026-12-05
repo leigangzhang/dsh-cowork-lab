@@ -37,8 +37,9 @@
  *         （限频，不再注入）；否则最近一次注入在 INJECTION_COOLDOWN_MINUTES 分钟内（at > now − 冷却）→ 不产生；
  *         否则 → status_query。
  *     第 4 步有信号成立（无论是否产生 finding）时，本 assignment 不再做第 5、6 步。
- *  5. overrun → alert：state = running，startedAt 不为 null，elapsed(startedAt) ≥ startToDoneMinutes，
- *     未处理。key = `overrun:<assignmentId>`。
+ *  5. overrun → alert：state = running，startedAt 不为 null，活跃时间 activeMinutes(startedAt, now, input.suspensions)
+ *     ≥ startToDoneMinutes，未处理。key = `overrun:<assignmentId>`。P3：宿主睡眠（host.suspended）不计入，
+ *     用例在 tests/rules/active-time.test.ts；其余时限仍按墙钟（唤醒后第一个 tick 是 dry-run 宽限）。
  *  6. policies_behind → resend_policies：任务所在计划的 policiesRev > 任务契约的 policiesRev，未处理，
  *     且注入不受限（同第 4 步：60 分钟内 < INJECTIONS_PER_HOUR 次，且不在冷却内）。
  *     key = `policies_behind:<assignmentId>@<计划 policiesRev>`。计划找不到时跳过。
@@ -59,6 +60,7 @@ import type {
 } from '../protocol/index.ts'
 export type { WatchdogAction } from '../protocol/index.ts'
 import type { ObservedSession } from '../ports/index.ts'
+import type { Suspension } from './plan-observe.ts'
 
 /** 审批挂起多久后进收件箱（分钟）；与设计稿 R4 对齐为 3（T-0015）。 */
 export const APPROVAL_ALERT_AFTER_MINUTES = 3
@@ -89,6 +91,8 @@ export interface WatchdogInput {
   readonly injections: readonly WatchdogInjection[]
   /** 已处理的 finding key：告警条目未关闭，或已补发过的 policies 版本。 */
   readonly handledKeys: readonly string[]
+  /** 宿主睡眠区间（P3，来自 host.suspended 事件），overrun 按活跃时间算。 */
+  readonly suspensions: readonly Suspension[]
 }
 
 export interface WatchdogFinding {

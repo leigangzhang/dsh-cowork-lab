@@ -328,6 +328,7 @@ for (const c of CASES) {
       openQueries: c.openQueries ?? [],
       injections: c.injections ?? [],
       handledKeys: c.handledKeys ?? [],
+      suspensions: [],
     }
     const actual = evaluateLeases(input).map(({ kind, key, assignmentId, taskId, sessionId, action }) => ({
       kind,
@@ -351,6 +352,7 @@ test('看门狗：每条 finding 都有非空 evidence', ruleOptions('watchdog')
     openQueries: [],
     injections: [],
     handledKeys: [],
+    suspensions: [],
   })
   assert.equal(findings.length, 1)
   assert.ok(findings[0]!.evidence.trim().length > 0)

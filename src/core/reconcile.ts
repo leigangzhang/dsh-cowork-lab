@@ -15,7 +15,11 @@
  *
  * 二、createReconciler(deps).reconcile({ dryRun })：
  *  1. now = clock.now()；snapshot = store.snapshot()；sessions = sessions.listSessions()；events = events.read()。
- *  2. findings = evaluateLeases({ now, 快照里的 plans / tasks / assignments（按快照顺序）, sessions, ...watchdogLedger(…) })。
+ *  1a. P3：options.resumedFrom 非 null 且早于 now 时，先单独 append 一条 host.suspended { from: resumedFrom, to: now }
+ *     （actor 'watchdog'，at = now；dry-run 也写，这是事实不是处置）并推送，再读事件。宿主在 watchdogTickMode 返回
+ *     resumed 且上次 tick 时间非 null 时传 resumedFrom = 上次 tick 时间；缺省为 null。用例在 tests/rules/active-time.test.ts。
+ *  2. findings = evaluateLeases({ now, 快照里的 plans / tasks / assignments（按快照顺序）, sessions, ...watchdogLedger(…),
+ *     suspensions: suspensionsFrom(events) })。
  *  3. 按 findings 顺序逐条处理，每条的事件一次 append（actor = 'watchdog'，at = now，projectId = deps.projectId），
  *     写入后逐条经 publisher.publish(projectId, { type: 'event', event }) 推送。第一条事件总是
  *     watchdog.signal { kind, taskId, assignmentId, evidence, key, action, sessionId, dryRun, inboxItemId }。
@@ -156,7 +160,7 @@ export interface ReconcileReport {
 }
 
 export interface Reconciler {
-  reconcile(options: { readonly dryRun: boolean }): Promise<ReconcileReport>
+  reconcile(options: { readonly dryRun: boolean; readonly resumedFrom?: IsoTime | null }): Promise<ReconcileReport>
 }
 
 const INBOX_ACTIONS: Readonly<Record<'open_session' | 'requeue' | 'cancel', InboxAction>> = {
@@ -235,6 +239,8 @@ export function createReconciler(deps: ReconcileDeps): Reconciler {
         assignments,
         sessions,
         ...watchdogLedger({ events, assignments, inbox: [...snapshot.inbox.values()], dryRun }),
+        // T-0026：按文件头 1a、2 写 host.suspended 并取 suspensionsFrom(events)；DSH 补实现前先传空。
+        suspensions: [],
       })
 
       for (const finding of findings) {

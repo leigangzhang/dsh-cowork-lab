@@ -95,6 +95,8 @@ export interface EventPayloads {
     readonly topicId: TopicId
     readonly sessionId: SessionId
     readonly route: 'reuse' | 'create' | 'rotate'
+    /** 投递时会话的累计 token 用量（P3，记作 tokensAtStart）；拿不到为 null。 */
+    readonly sessionTokens: number | null
   }
   'assignment.progress': {
     readonly assignmentId: AssignmentId
@@ -130,6 +132,11 @@ export interface EventPayloads {
     /** 这次处置写入的收件箱条目；没有写或 dry-run 为 null（P2）。 */
     readonly inboxItemId: InboxItemId | null
   }
+  /**
+   * 宿主在 from 到 to 之间没有跑看门狗 tick（睡眠或卡住，P3）。这段不计入活跃时间：
+   * overrun 与运行观测的耗时都按活跃时间算。由对账在唤醒宽限 tick 写入。
+   */
+  'host.suspended': { readonly from: IsoTime; readonly to: IsoTime }
   'inbox.item_added': { readonly item: InboxItem }
   'inbox.item_resolved': { readonly itemId: string; readonly resolution: string }
 }
@@ -155,6 +162,7 @@ export const EVENT_TYPES = [
   'timer.fired',
   'timer.cleared',
   'watchdog.signal',
+  'host.suspended',
   'inbox.item_added',
   'inbox.item_resolved',
 ] as const satisfies readonly EventType[]
