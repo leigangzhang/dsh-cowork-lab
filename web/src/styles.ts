@@ -1,0 +1,103 @@
+/**
+ * 原型样式：共享控件表（CWK_CSS，含 --cwk-* 别名层）+ 宿主壳与面板的规则。
+ * 颜色只用 var(--cwk-*)；字重 ≤ 500；圆角只用 --cwk-radius-*（4/8/12/16/20/28）。
+ * Google 文档式：浅灰蓝底、白色圆角面板、下划线标签、少边框。
+ */
+import { CWK_CSS } from './shared/ui/styles.ts'
+import { COWORK_ALIASES, COWORK_DARK_OVERRIDES, type CoworkColorRole } from './shared/theme.ts'
+
+/**
+ * 宿主 token 模拟：真实宿主在 body 上发布 --dsw-alias-*，亮暗两套。这里用 theme.ts 的设计值模拟，
+ * 让 --cwk-* 走「宿主发布了别名」这条路径，与插件在宿主里的表现一致。
+ * （theme.ts 的暗色兜底块选择器只给第一个选择器加了 body 前缀，宿主不发布别名时
+ * .cwk-root 在亮色下也会拿到暗色兜底；已记入交接文档，等 dsh-cowork 修。）
+ */
+function hostTokens(pick: (role: CoworkColorRole) => string): string {
+  // 多个角色共用一个宿主别名（accent 与 model）时，宿主只发布一个值：取第一个角色的。
+  const seen = new Set<string>()
+  return (Object.keys(COWORK_ALIASES) as CoworkColorRole[])
+    .filter((role) => !seen.has(COWORK_ALIASES[role].token) && seen.add(COWORK_ALIASES[role].token) !== undefined)
+    .map((role) => `  --dsw-${COWORK_ALIASES[role].token}: ${pick(role)};`)
+    .join('\n')
+}
+const HOST_TOKENS_CSS = [
+  'body {',
+  hostTokens((role) => COWORK_ALIASES[role].fallback),
+  '}',
+  'body[data-ds-dark-theme] {',
+  hostTokens((role) => COWORK_DARK_OVERRIDES[role]),
+  '}',
+].join('\n')
+
+const LAB_CSS = `
+html, body { margin: 0; height: 100%; }
+body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "WenQuanYi Zen Hei", sans-serif; font-size: 13px; }
+#root { height: 100%; }
+
+.cwl-host {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 34%);
+  grid-template-rows: 44px minmax(0, 1fr);
+  gap: 8px;
+  padding: 0 8px 8px;
+  box-sizing: border-box;
+  background: var(--cwk-page);
+  color: var(--cwk-ink);
+}
+.cwl-host-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+.cwl-host-title { font-weight: 500; }
+.cwl-host-meta { color: var(--cwk-muted); font-size: 12px; }
+.cwl-host-main, .cwl-host-sidebar {
+  background: var(--cwk-surface);
+  border-radius: var(--cwk-radius-md);
+  min-height: 0;
+  overflow: hidden;
+}
+.cwl-host-main { display: flex; align-items: center; justify-content: center; }
+.cwl-host-placeholder { color: var(--cwk-soft); }
+.cwl-host-sidebar { display: flex; flex-direction: column; }
+.cwl-host-tabs, .cwl-panel-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 12px;
+  border-bottom: 0.5px solid var(--cwk-borderSoft);
+}
+.cwl-host-tab, .cwl-panel-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--cwk-muted);
+  font: inherit;
+  font-weight: 400;
+  padding: 10px 8px 8px;
+  cursor: pointer;
+}
+.cwl-host-tab[aria-selected="true"], .cwl-panel-tab[aria-selected="true"] {
+  color: var(--cwk-accent);
+  border-bottom-color: var(--cwk-accent);
+  font-weight: 500;
+}
+.cwl-host-tab:focus-visible, .cwl-panel-tab:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: -2px; border-radius: var(--cwk-radius-xs); }
+.cwl-host-tab-body { flex: 1; min-height: 0; display: flex; }
+
+.cwl-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.cwl-panel-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.cwl-empty {
+  padding: 24px 16px;
+  border-radius: var(--cwk-radius-sm);
+  background: var(--cwk-surfaceMuted);
+  color: var(--cwk-muted);
+  text-align: center;
+}
+.cwl-panel-status {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 0.5px solid var(--cwk-borderSoft);
+  color: var(--cwk-soft);
+  font-size: 11.5px;
+}
+`
+
+export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${CWK_CSS}\n${LAB_CSS}`

@@ -1,0 +1,159 @@
+/**
+ * 事件目录：一个事实一个归宿。计划、任务、指派、消息、定时器的每次变化都是一条
+ * 只追加的事件；Plan / Task / Assignment 等快照是事件的投影，可以从事件重建。
+ *
+ * 落盘：`.dsh-cowork/events.jsonl`（R2 事件日志落地后迁入），每行一个 {@link DomainEvent}。
+ * `seq` 在项目内单调递增，由事件日志端口分配，调用方不填。
+ */
+import type {
+  Assignment,
+  AssignmentId,
+  Feature,
+  FeatureId,
+  IsoTime,
+  Message,
+  MessageId,
+  Plan,
+  PlanId,
+  PlanStatus,
+  Policy,
+  ProjectId,
+  SessionId,
+  Task,
+  TaskId,
+  TaskStatus,
+  Timer,
+  TimerId,
+  TopicId,
+} from './model.ts'
+import type { PlanIssue, PlanPatch } from './patch.ts'
+import type { TaskTransitionCause } from './task-state.ts'
+import type { InboxItem } from './panel.ts'
+
+/** 看门狗对账产生的信号类型；只产生信号，不直接改业务状态。 */
+export const WATCHDOG_SIGNALS = [
+  'stale_dispatch',
+  'silent_idle',
+  'stalled',
+  'overrun',
+  'orphan_reviewer',
+  'lost_session',
+  'policies_behind',
+] as const
+export type WatchdogSignalKind = (typeof WATCHDOG_SIGNALS)[number]
+
+/** 事件类型 → 载荷。新增事件类型属于协议变更。 */
+export interface EventPayloads {
+  'plan.created': { readonly plan: Plan; readonly features: readonly Feature[]; readonly tasks: readonly Task[] }
+  'plan.validated': { readonly planId: PlanId; readonly rev: number; readonly issues: readonly PlanIssue[] }
+  'plan.status_changed': {
+    readonly planId: PlanId
+    readonly rev: number
+    readonly from: PlanStatus
+    readonly to: PlanStatus
+    readonly reason: string
+  }
+  'plan.patched': {
+    readonly planId: PlanId
+    readonly fromRev: number
+    readonly toRev: number
+    readonly patch: PlanPatch
+    /** 补丁后新增或变化的完整快照。 */
+    readonly features: readonly Feature[]
+    readonly tasks: readonly Task[]
+  }
+  'plan.policy_changed': {
+    readonly planId: PlanId
+    readonly rev: number
+    readonly policiesRev: number
+    readonly added: Policy | null
+    readonly removedPolicyId: string | null
+  }
+  'feature.topic_bound': { readonly featureId: FeatureId; readonly topicId: TopicId }
+  'task.status_changed': {
+    readonly taskId: TaskId
+    readonly from: TaskStatus
+    readonly to: TaskStatus
+    readonly cause: TaskTransitionCause
+    readonly note: string | null
+  }
+  'assignment.reserved': { readonly assignment: Assignment }
+  'assignment.dispatched': {
+    readonly assignmentId: AssignmentId
+    readonly topicId: TopicId
+    readonly sessionId: SessionId
+    readonly route: 'reuse' | 'create' | 'rotate'
+  }
+  'assignment.progress': {
+    readonly assignmentId: AssignmentId
+    readonly at: IsoTime
+    /** 会话累计 token 用量快照。 */
+    readonly sessionTokens: number | null
+  }
+  'assignment.released': {
+    readonly assignmentId: AssignmentId
+    readonly reason: 'done' | 'dispatch_failed' | 'cancelled' | 'session_lost' | 'rotated'
+  }
+  'message.posted': { readonly message: Message }
+  'message.delivered': {
+    readonly msgId: MessageId
+    readonly sessionId: SessionId
+    readonly mode: 'queue' | 'steer' | 'inject'
+  }
+  'message.retracted': { readonly msgId: MessageId; readonly sessionId: SessionId }
+  'timer.set': { readonly timer: Timer }
+  'timer.fired': { readonly timerId: TimerId; readonly at: IsoTime }
+  'timer.cleared': { readonly timerId: TimerId }
+  'watchdog.signal': {
+    readonly kind: WatchdogSignalKind
+    readonly taskId: TaskId | null
+    readonly assignmentId: AssignmentId | null
+    readonly evidence: string
+  }
+  'inbox.item_added': { readonly item: InboxItem }
+  'inbox.item_resolved': { readonly itemId: string; readonly resolution: string }
+}
+
+export type EventType = keyof EventPayloads
+export const EVENT_TYPES = [
+  'plan.created',
+  'plan.validated',
+  'plan.status_changed',
+  'plan.patched',
+  'plan.policy_changed',
+  'feature.topic_bound',
+  'task.status_changed',
+  'assignment.reserved',
+  'assignment.dispatched',
+  'assignment.progress',
+  'assignment.released',
+  'message.posted',
+  'message.delivered',
+  'message.retracted',
+  'timer.set',
+  'timer.fired',
+  'timer.cleared',
+  'watchdog.signal',
+  'inbox.item_added',
+  'inbox.item_resolved',
+] as const satisfies readonly EventType[]
+
+/** 谁触发了事件。 */
+export type EventActor = 'plugin' | 'master' | 'planner' | 'topic' | 'user' | 'watchdog'
+
+/** 一条持久化事件。 */
+export type DomainEvent = {
+  [K in EventType]: {
+    readonly seq: number
+    readonly at: IsoTime
+    readonly projectId: ProjectId
+    readonly type: K
+    readonly actor: EventActor
+    readonly payload: EventPayloads[K]
+  }
+}[EventType]
+
+/** 写入前的事件：seq 由事件日志分配。 */
+export type NewDomainEvent = {
+  [K in EventType]: Omit<Extract<DomainEvent, { type: K }>, 'seq'>
+}[EventType]

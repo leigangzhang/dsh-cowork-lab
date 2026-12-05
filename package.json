@@ -1,0 +1,30 @@
+{
+  "name": "dsh-cowork-lab",
+  "version": "0.0.0",
+  "private": true,
+  "description": "dsh-cowork Super-Agent 原型：协议、核心规则与界面原型。定稿后按模块迁回 dsh-cowork。",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test",
+    "dev": "node scripts/build.mjs --watch & node scripts/serve.mjs",
+    "serve": "node scripts/serve.mjs",
+    "e2e": "npm run build && playwright test",
+    "e2e:update": "npm run build && playwright test --update-snapshots"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "^24.13.3",
+    "@types/react": "18.3.32",
+    "@types/react-dom": "18.3.7",
+    "esbuild": "0.28.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "^5.9.0"
+  }
+}

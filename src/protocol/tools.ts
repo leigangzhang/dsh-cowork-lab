@@ -1,0 +1,189 @@
+/**
+ * 四个新工具的参数与结果。合计 4 个，满足 KI-49「新增 ≤ 5 个，用 action 参数合并」。
+ *
+ * | 工具                | 调用者           | 作用 |
+ * |---------------------|------------------|------|
+ * | cowork_plan         | master           | propose / import / policy / approve / pause / resume / cancel / status |
+ * | cowork_plan_submit  | planner 子代理   | 提交计划或补丁（插件校验后入库） |
+ * | cowork_task_report  | topic            | 统一上报：progress / done / blocked / question / conflict / replan-request |
+ * | cowork_message      | master           | 向主题发 answer / steer / cancel |
+ *
+ * 工具入口按调用者的 delegationDepth 加门禁：子代理（depth ≥ 1）只能调用
+ * cowork_plan_submit，堵住子代理经 cowork_project_init takeOver 抢走 master 的漏洞。
+ */
+import type {
+  ArtifactRef,
+  Autonomy,
+  InboxItemId,
+  MessageId,
+  MessagePriority,
+  Plan,
+  PlanId,
+  PlanStatus,
+  RepoPath,
+  TaskId,
+  TaskStatus,
+  TopicId,
+} from './model.ts'
+import type { PlanDraft, PlanIssue, PlanPatch } from './patch.ts'
+
+export const TOOL_NAMES = ['cowork_plan', 'cowork_plan_submit', 'cowork_task_report', 'cowork_message'] as const
+export type ToolName = (typeof TOOL_NAMES)[number]
+
+/** 调用者身份，由宿主适配器从工具调用上下文得出。 */
+export interface ToolCaller {
+  readonly role: 'master' | 'topic' | 'subagent'
+  readonly sessionId: string
+  /** 0 = 会话本身；≥ 1 = 子代理。 */
+  readonly delegationDepth: number
+  /** role=topic 时的主题 id。 */
+  readonly topicId: TopicId | null
+}
+
+/** 每个工具允许的调用者角色与最大 delegationDepth。 */
+export const TOOL_ACCESS: Readonly<Record<ToolName, { readonly roles: readonly ToolCaller['role'][]; readonly maxDepth: number }>> =
+  Object.freeze({
+    cowork_plan: { roles: ['master'], maxDepth: 0 },
+    cowork_plan_submit: { roles: ['subagent'], maxDepth: 1 },
+    cowork_task_report: { roles: ['topic'], maxDepth: 0 },
+    cowork_message: { roles: ['master'], maxDepth: 0 },
+  })
+
+// ---------------------------------------------------------------------------
+// cowork_plan（master）
+// ---------------------------------------------------------------------------
+
+export type CoworkPlanParams =
+  /** 启用规划器：master 随后派生 planner 子代理，子代理经 cowork_plan_submit 交回计划。 */
+  | { readonly action: 'propose'; readonly goal: string; readonly autonomy?: Autonomy }
+  /** 导入外部计划：直接给草稿，或给外部文件路径由插件解析。 */
+  | { readonly action: 'import'; readonly draft: PlanDraft; readonly sourceRef: string }
+  /** 长期规则：新增或撤销一条 policy，计划 rev 与 policiesRev 各 +1。 */
+  | {
+      readonly action: 'policy'
+      readonly planId: PlanId
+      readonly add?: { readonly text: string; readonly enforcedBy?: string }
+      readonly removePolicyId?: string
+    }
+  | { readonly action: 'approve'; readonly planId: PlanId; readonly rev: number }
+  | { readonly action: 'pause'; readonly planId: PlanId; readonly reason: string }
+  | { readonly action: 'resume'; readonly planId: PlanId }
+  | { readonly action: 'cancel'; readonly planId: PlanId; readonly reason: string }
+  | { readonly action: 'status'; readonly planId?: PlanId }
+
+/** cowork_plan 的结果：只回 id、版本和摘要，不回计划全文，保持 master 上下文小。 */
+export interface CoworkPlanResult {
+  readonly ok: boolean
+  readonly planId: PlanId | null
+  readonly rev: number | null
+  readonly status: PlanStatus | null
+  /** ≤ 600 字符的人读摘要。 */
+  readonly summary: string
+  readonly issues: readonly PlanIssue[]
+  /** propose 时：派生 planner 子代理用的种子提示（计划快照 id + 目标）。 */
+  readonly plannerBrief?: string
+  /** status 时：每个计划一行的状态快照。 */
+  readonly snapshot?: readonly PlanStatusLine[]
+}
+
+export interface PlanStatusLine {
+  readonly planId: PlanId
+  readonly goal: string
+  readonly status: Plan['status']
+  readonly rev: number
+  readonly counts: Readonly<Partial<Record<TaskStatus, number>>>
+  /** 需要决定的事项数（收件箱）。 */
+  readonly pendingDecisions: number
+}
+
+// ---------------------------------------------------------------------------
+// cowork_plan_submit（planner 子代理）
+// ---------------------------------------------------------------------------
+
+export type CoworkPlanSubmitParams =
+  | { readonly kind: 'plan'; readonly planId: PlanId; readonly draft: PlanDraft }
+  | { readonly kind: 'patch'; readonly patch: PlanPatch }
+
+export interface CoworkPlanSubmitResult {
+  readonly ok: boolean
+  readonly planId: PlanId
+  readonly rev: number | null
+  readonly issues: readonly PlanIssue[]
+  /** 子代理只把这句话返回给 master。 */
+  readonly summary: string
+}
+
+// ---------------------------------------------------------------------------
+// cowork_task_report（topic）
+// ---------------------------------------------------------------------------
+
+/** 上报类型；`blocked` 对应消息总线的 `blocker`。 */
+export const TASK_REPORT_KINDS = ['progress', 'done', 'blocked', 'question', 'conflict', 'replan-request'] as const
+export type TaskReportKind = (typeof TASK_REPORT_KINDS)[number]
+
+/** done 时的交接内容，写进 .dsh-cowork/handoffs/。 */
+export interface TaskHandoff {
+  readonly summary: string
+  /** 主题分支的 HEAD。 */
+  readonly head: string | null
+  readonly changedPaths: readonly RepoPath[]
+  /** 跑过的命令与退出码。 */
+  readonly commands: readonly { readonly command: string; readonly exitCode: number }[]
+  readonly openQuestions: readonly string[]
+  readonly outputs: readonly ArtifactRef[]
+}
+
+export interface CoworkTaskReportParams {
+  readonly kind: TaskReportKind
+  readonly taskId: TaskId
+  /** 主题看到的计划版本；过期上报照收，但标记给调度器。 */
+  readonly planRev: number
+  /** ≤ 2000 字符。 */
+  readonly body: string
+  readonly refs?: readonly ArtifactRef[]
+  /** kind=done 必填。 */
+  readonly handoff?: TaskHandoff
+  /** kind=conflict：与哪些任务或路径冲突。 */
+  readonly conflictWith?: { readonly taskIds: readonly TaskId[]; readonly paths: readonly RepoPath[] }
+  /** kind=progress：可选的完成度 0–1。 */
+  readonly progress?: number
+}
+
+export interface CoworkTaskReportResult {
+  readonly ok: boolean
+  readonly msgId: MessageId
+  /** 插件的处理：已记账、已唤醒 master、已写入收件箱。 */
+  readonly disposition: 'recorded' | 'woke_master' | 'inbox'
+  readonly inboxItemId: InboxItemId | null
+  /** 上报后任务的状态。 */
+  readonly taskStatus: TaskStatus
+}
+
+// ---------------------------------------------------------------------------
+// cowork_message（master）
+// ---------------------------------------------------------------------------
+
+export const COWORK_MESSAGE_KINDS = ['answer', 'steer', 'cancel'] as const
+export type CoworkMessageKind = (typeof COWORK_MESSAGE_KINDS)[number]
+
+export interface CoworkMessageParams {
+  readonly kind: CoworkMessageKind
+  /** 目标任务；插件据此找到当前 assignment 的会话。 */
+  readonly taskId: TaskId
+  readonly body: string
+  /** answer 时回答的消息。 */
+  readonly replyTo?: MessageId
+  /** 用户授权或决定的原话转发：保留「【用户原话转发】」标记，插件不改写正文。 */
+  readonly verbatimUserQuote?: boolean
+  readonly priority?: MessagePriority
+}
+
+export interface CoworkMessageResult {
+  readonly ok: boolean
+  readonly msgId: MessageId
+  /** queue = 排队到下一回合；steer = 投到运行中回合；retracted = 撤回了排队消息后取消。 */
+  readonly delivery: 'queue' | 'steer' | 'retracted' | 'failed'
+}
+
+/** 用户原话转发的固定标记。 */
+export const VERBATIM_USER_MARK = '【用户原话转发】'
