@@ -14,6 +14,8 @@ async function openLive(page: Page): Promise<void> {
   await page.goto('/?hb=0&demo=live')
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
   await expect(page.getByTestId('plan-views')).toBeVisible()
+  // P3 收尾起默认视图是 DAG，列表要先切过去。
+  await page.getByTestId('plan-view-tab-list').click()
 }
 
 test('计划视图：观测条数字来自投影，列表按 Feature 分组，T4 显示完成与 token', async ({ page }) => {
@@ -54,6 +56,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize(viewport)
       await page.goto(`/?hb=0&demo=live&theme=${theme}`)
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+      await page.getByTestId('plan-view-tab-list').click()
       await expect(page.getByTestId('plan-list')).toBeVisible()
       await expect(page.getByTestId('plan-views')).toHaveScreenshot(`plan-list-${theme}-${size}.png`)
     })

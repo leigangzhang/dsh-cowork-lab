@@ -2,7 +2,7 @@
  * 计划视图容器（T-0027）：收件箱下方、运行参数卡片上方。
  *
  * 标题行「计划」+ 计划目标，下面是运行观测条，再下面是从 PLAN_VIEWS 来的下划线标签。
- * 默认列表；甘特在 T-0028 之前是空状态；DAG 渲染 Claude 写的 PlanDag（props 不变）。
+ * 默认 DAG（P3 Claude 改）；甘特、列表分别是 PlanGantt、PlanList。
  */
 import { useState, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
@@ -18,7 +18,7 @@ export interface PlanViewsProps {
 }
 
 export function PlanViews({ data }: PlanViewsProps): ReactElement {
-  const [view, setView] = useState<PlanViewId>('list')
+  const [view, setView] = useState<PlanViewId>('dag')
 
   return (
     <Card as="article" className="cwl-card cwl-plan-card" testId="plan-views">
