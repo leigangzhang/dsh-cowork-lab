@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P1
-status: delivered
+status: accepted
 writeSet: [src/core/plan-tool.ts, tests/rules/plan-tool.pending]
 accept: [npm run check]
 dependsOn: []
@@ -48,3 +48,9 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- 首次经 dsh-any-agent MCP 派发（会话 099b06d7，deepseek-flash max，用时约 2 分 17 秒）。
+- 写集合合规：5e284c9 只改 `src/core/plan-tool.ts` 并删 `.pending`；没有转型。
+- 合并 Claude 的投递正文后复跑 `npm run check`：211 / 211，todo 0。
