@@ -30,10 +30,25 @@
  *
  * applyPatch：补丁的语义（split / merge / reorder …）属于 P5 重规划，P0 不实现，调用抛 NotImplementedError。
  */
-import type { PlanDraft, PlanId, PlanIssue, PlanPatch, Plan, ProjectId, RepoPath } from '../protocol/index.ts'
+import {
+  DEFAULT_BUDGETS,
+  PLAN_TRANSITIONS,
+  type DomainEvent,
+  type Feature,
+  type NewDomainEvent,
+  type Plan,
+  type PlanDraft,
+  type PlanId,
+  type PlanIssue,
+  type PlanPatch,
+  type ProjectId,
+  type RepoPath,
+  type Task,
+} from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError } from './errors.ts'
-import type { Projection } from './plan-projection.ts'
+import { NotImplementedError, PlanCommandError } from './errors.ts'
+import { EMPTY_PROJECTION, projectEvents, type Projection } from './plan-projection.ts'
+import { PLAN_ISSUE_ORDER, validatePlanDraft } from './plan-validate.ts'
 
 export interface PlanStoreOptions {
   /** 仓库里是否存在该路径（传给 validatePlanDraft）。 */
@@ -50,6 +65,165 @@ export interface PlanStore {
   applyPatch(patch: PlanPatch): Promise<{ readonly rev: number | null; readonly issues: readonly PlanIssue[] }>
 }
 
-export function createPlanStore(_projectId: ProjectId, _ports: Ports, _options: PlanStoreOptions): PlanStore {
-  throw new NotImplementedError('createPlanStore')
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+/** 与 validatePlanDraft 相同的输出顺序：先按问题类别，再按 taskIds 首元素（空列表在前）。 */
+function sortIssues(issues: readonly PlanIssue[]): PlanIssue[] {
+  const rank = new Map<PlanIssue['code'], number>(
+    PLAN_ISSUE_ORDER.map((code, index) => [code, index]),
+  )
+  const rankOf = (code: PlanIssue['code']): number => rank.get(code) ?? PLAN_ISSUE_ORDER.length
+  return [...issues].sort((left, right) => {
+    const byCode = rankOf(left.code) - rankOf(right.code)
+    if (byCode !== 0) return byCode
+    const leftFirst = left.taskIds[0] ?? ''
+    const rightFirst = right.taskIds[0] ?? ''
+    if (leftFirst !== rightFirst) return compareText(leftFirst, rightFirst)
+    const length = Math.min(left.taskIds.length, right.taskIds.length)
+    for (let index = 0; index < length; index++) {
+      const compared = compareText(left.taskIds[index] as string, right.taskIds[index] as string)
+      if (compared !== 0) return compared
+    }
+    return left.taskIds.length - right.taskIds.length
+  })
+}
+
+/** 项目内已有的 featureId / taskId 与草稿冲突时的 duplicate_id。 */
+function projectConflicts(draft: PlanDraft, snapshot: Projection): PlanIssue[] {
+  const conflicts: PlanIssue[] = []
+  for (const feature of draft.features) {
+    if (snapshot.features.has(feature.featureId)) {
+      conflicts.push({
+        severity: 'error',
+        code: 'duplicate_id',
+        message: `Feature id 已被项目中的计划使用：${feature.featureId}`,
+        taskIds: [],
+      })
+    }
+  }
+  for (const task of draft.tasks) {
+    if (snapshot.tasks.has(task.taskId)) {
+      conflicts.push({
+        severity: 'error',
+        code: 'duplicate_id',
+        message: `任务 id 已被项目中的计划使用：${task.taskId}`,
+        taskIds: [task.taskId],
+      })
+    }
+  }
+  return conflicts
+}
+
+export function createPlanStore(projectId: ProjectId, ports: Ports, options: PlanStoreOptions): PlanStore {
+  const readSnapshot = async (): Promise<Projection> => {
+    const events = await ports.events.read()
+    return projectEvents(EMPTY_PROJECTION, events)
+  }
+
+  const publish = (events: readonly DomainEvent[]): void => {
+    for (const event of events) {
+      ports.publisher.publish(projectId, { type: 'event', event })
+    }
+  }
+
+  return {
+    snapshot: readSnapshot,
+
+    async importPlan({ draft, sourceRef }) {
+      const snapshot = await readSnapshot()
+      const issues = sortIssues([
+        ...validatePlanDraft(draft, { pathExists: options.pathExists }),
+        ...projectConflicts(draft, snapshot),
+      ])
+      if (issues.some((issue) => issue.severity === 'error')) {
+        return { planId: null, issues }
+      }
+
+      const now = ports.clock.now()
+      const planId = options.newPlanId()
+      const plan: Plan = {
+        planId,
+        projectId,
+        rev: 1,
+        goal: draft.goal,
+        status: 'draft',
+        autonomy: draft.autonomy ?? 'manual',
+        budgets: { ...DEFAULT_BUDGETS, ...(draft.budgets ?? {}) },
+        policies: [],
+        policiesRev: 0,
+        source: { kind: 'import', ref: sourceRef },
+        runParams: draft.runParams ?? {},
+        priority: draft.priority ?? 0,
+        createdAt: now,
+        updatedAt: now,
+      }
+      const features: Feature[] = draft.features.map((feature) => ({
+        featureId: feature.featureId,
+        planId,
+        title: feature.title,
+        dependsOn: feature.dependsOn,
+        topicId: feature.topicId ?? null,
+        ownedScope: feature.ownedScope,
+        status: 'pending',
+      }))
+      const tasks: Task[] = draft.tasks.map((task) => ({
+        taskId: task.taskId,
+        planId,
+        featureId: task.featureId,
+        title: task.title,
+        contract: { ...task.contract, policiesRev: 0 },
+        dependsOn: task.dependsOn,
+        status: 'pending',
+        gate: task.contract.risk === 'high' ? 'pending' : 'none',
+        attempts: 0,
+        planRev: 1,
+        readySince: null,
+        workItemId: null,
+      }))
+
+      const created: NewDomainEvent = {
+        at: now,
+        projectId,
+        type: 'plan.created',
+        actor: 'plugin',
+        payload: { plan, features, tasks },
+      }
+      const validated: NewDomainEvent = {
+        at: now,
+        projectId,
+        type: 'plan.validated',
+        actor: 'plugin',
+        payload: { planId, rev: 1, issues },
+      }
+      const written = await ports.events.append([created, validated])
+      publish(written)
+      return { planId, issues }
+    },
+
+    async setPlanStatus(planId, to, reason) {
+      const snapshot = await readSnapshot()
+      const plan = snapshot.plans.get(planId)
+      if (plan === undefined) {
+        throw new PlanCommandError('unknown_plan', `计划不存在：${planId}`)
+      }
+      if (!PLAN_TRANSITIONS[plan.status].includes(to)) {
+        throw new PlanCommandError('illegal_status', `计划状态不能从 ${plan.status} 变成 ${to}`)
+      }
+      const event: NewDomainEvent = {
+        at: ports.clock.now(),
+        projectId,
+        type: 'plan.status_changed',
+        actor: 'plugin',
+        payload: { planId, rev: plan.rev, from: plan.status, to, reason },
+      }
+      const written = await ports.events.append([event])
+      publish(written)
+    },
+
+    applyPatch(_patch) {
+      throw new NotImplementedError('applyPatch')
+    },
+  }
 }
