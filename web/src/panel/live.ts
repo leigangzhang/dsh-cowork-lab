@@ -5,8 +5,8 @@
  * createInboxResolver，主题目录用 web/src/host/memory-topics.ts 的最小实现。
  *
  * 种子场景：
- * 1. 导入一份 2 Feature / 3 任务的计划并批准，runRound 派发（T1、T3 各占一个主题，T2 等 T1）；
- * 2. 主题 1 上报 blocked → 收件箱「受阻」；
+ * 1. 导入一份 3 Feature / 4 任务的计划并批准，runRound 派发（T1、T3、T4 各占一个主题，T2 等 T1）；
+ * 2. 主题 1 上报 blocked → 收件箱「受阻」；T4 的会话用量增长后上报 done（完成时间与 token 供观测视图用）；
  * 3. 时钟 +6 分钟对账 → 对没开工的 T3 发一条状态询问（不进收件箱）；
  * 4. 再 +10 分钟对账 → T3 疑似停滞，进收件箱「疑似停滞」。
  *
@@ -37,6 +37,7 @@ import {
   type DomainEvent,
   type FeatureDraft,
   type InboxItemId,
+  type IsoTime,
   type PanelSnapshot,
   type Plan,
   type PlanDraft,
@@ -56,6 +57,7 @@ const MASTER: ToolCaller = { role: 'master', sessionId: 'live-master', delegatio
 const START: string = '2026-12-05T09:00:00.000Z'
 const BLOCKED_TASK = 'T1'
 const STALE_TASK = 'T3'
+const BOARD_TASK = 'T4'
 const BLOCKED_BODY = '收件箱标题要不要带来源计划的名称？演示里带与不带都能过。'
 /** T-0023 的种子：一条长期规则（P2 只列出来，不接宿主配置）。 */
 const SEED_POLICY_TEXT = '不要改 docs/protocol.md'
@@ -79,11 +81,12 @@ function taskContract(input: {
   }
 }
 
-/** 2 个 Feature、3 个任务；T1 → T2 串行让 T1 的关键路径最长，先被派发。 */
+/** 3 个 Feature、4 个任务；T1 → T2 串行让 T1 的关键路径最长，先被派发；T4 完成，供观测与甘特展示。 */
 function seedDraft(): PlanDraft {
   const features: readonly FeatureDraft[] = [
     { featureId: 'F-inbox', title: '统一收件箱', dependsOn: [], ownedScope: ['web/src/panel/inbox.tsx'] },
     { featureId: 'F-live', title: '实时推送', dependsOn: [], ownedScope: ['web/src/host/host-sim.ts'] },
+    { featureId: 'F-board', title: '计划视图', dependsOn: [], ownedScope: ['web/src/panel/plan-list.tsx'] },
   ]
   const tasks: readonly TaskDraft[] = [
     {
@@ -119,6 +122,20 @@ function seedDraft(): PlanDraft {
         inScope: ['web/src/host/host-sim.ts'],
       }),
     },
+    {
+      taskId: BOARD_TASK,
+      featureId: 'F-board',
+      title: '列表视图',
+      dependsOn: [],
+      contract: {
+        ...taskContract({
+          objective: '按 Feature 分组的任务列表与运行观测条',
+          acceptance: ['亮 / 暗 × 宽 / 窄'],
+          inScope: ['web/src/panel/plan-list.tsx'],
+        }),
+        reviewPolicy: 'none',
+      },
+    },
   ]
   return {
     goal: 'P2 演示：统一收件箱与实时推送',
@@ -139,6 +156,8 @@ export interface LiveCore {
   start(): Promise<number>
   /** 当前事件日志的头；种子失败时也能开流。 */
   headSeq(): Promise<number>
+  /** 视图的「现在」：核心时钟（ManualClock），不是浏览器时间，保证截图稳定。 */
+  now(): IsoTime
   snapshot(): Promise<PanelSnapshot>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
   setRunParams(planId: string, patch: Partial<RunParams>): Promise<SetRunParamsResult>
@@ -213,7 +232,8 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
     const round = await orchestrator.runRound()
     const blocked = round.dispatched.find((dispatch) => dispatch.taskId === BLOCKED_TASK)
     const stale = round.dispatched.find((dispatch) => dispatch.taskId === STALE_TASK)
-    if (blocked === undefined || stale === undefined) {
+    const board = round.dispatched.find((dispatch) => dispatch.taskId === BOARD_TASK)
+    if (blocked === undefined || stale === undefined || board === undefined) {
       throw new Error(`live 种子派发不完整：${round.dispatched.map((dispatch) => dispatch.taskId).join(',') || '无'}`)
     }
 
@@ -222,8 +242,40 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
       { kind: 'blocked', taskId: BLOCKED_TASK, planRev: imported.rev ?? 1, body: BLOCKED_BODY },
     )
 
+    // T4：会话用量增长，几分钟后完成（reviewPolicy none：reported → done 并释放）——给观测视图时间和 token。
+    const setSessionTokens = (sessionId: string, tokens: number): void => {
+      const session = ports.sessions.sessions.get(sessionId)
+      if (session === undefined) throw new Error(`live 种子会话不存在：${sessionId}`)
+      ports.sessions.sessions.set(sessionId, { ...session, totalTokens: tokens })
+    }
+    ports.clock.advance(3 * 60)
+    setSessionTokens(board.sessionId, 12_000)
+    await orchestrator.taskReport(
+      { topicId: board.topicId, sessionId: board.sessionId },
+      { kind: 'progress', taskId: BOARD_TASK, planRev: imported.rev ?? 1, body: '列表视图骨架完成' },
+    )
+    ports.clock.advance(2 * 60)
+    setSessionTokens(board.sessionId, 18_000)
+    await orchestrator.taskReport(
+      { topicId: board.topicId, sessionId: board.sessionId },
+      {
+        kind: 'done',
+        taskId: BOARD_TASK,
+        planRev: imported.rev ?? 1,
+        body: '列表视图完成',
+        handoff: {
+          summary: '列表视图与运行观测条',
+          head: 'lab-board-head',
+          changedPaths: ['web/src/panel/plan-list.tsx'],
+          commands: [{ command: 'npm run check', exitCode: 0 }],
+          openQuestions: [],
+          outputs: [],
+        },
+      },
+    )
+
     // T3 的会话一直不在跑：6 分钟时 stale_dispatch 询问，16 分钟时升级为疑似停滞。
-    ports.clock.advance(6 * 60)
+    ports.clock.advance(1 * 60)
     await reconciler.reconcile({ dryRun: false })
     ports.clock.advance(10 * 60)
     await reconciler.reconcile({ dryRun: false })
@@ -261,6 +313,10 @@ export function createLiveCore(stream: SimulatedEventStream): LiveCore {
 
     headSeq() {
       return ports.events.head()
+    },
+
+    now() {
+      return ports.clock.now()
     },
 
     async snapshot() {

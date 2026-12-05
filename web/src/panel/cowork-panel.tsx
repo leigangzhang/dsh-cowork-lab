@@ -11,6 +11,8 @@ import type { HostContext, SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
+import { planViewData } from './plan-view-data.ts'
+import { PlanViews } from './plan-views.tsx'
 import { ProjectMemory } from './project-memory.tsx'
 import { RunParamsCard } from './run-params.tsx'
 import { TopicList } from './topic-list.tsx'
@@ -63,6 +65,9 @@ export function CoworkPanel({
   const state = useStream(stream)
   const liveState = useLivePanel(stream, live)
   const livePlan = liveState.loaded ? pickPlan(liveState.projection) : null
+  const livePlanView = live !== null && livePlan !== null
+    ? planViewData(liveState.projection, livePlan.planId, live.now())
+    : null
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
   // live 的计划页与项目记忆有真实投影时不再显示通用空状态；演示数据保持现行基线。
   const emptyHidden = (tab.id === 'plan' && live !== null)
@@ -102,6 +107,7 @@ export function CoworkPanel({
                 })
               }}
             />
+            {livePlanView === null ? null : <PlanViews data={livePlanView} />}
             <RunParamsCard plan={livePlan} onSave={(patch) => live.setRunParams(livePlan.planId, patch)} />
           </>
         ) : null}
