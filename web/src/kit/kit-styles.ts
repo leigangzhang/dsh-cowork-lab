@@ -144,4 +144,63 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-memory-text { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--cwk-ink); overflow-wrap: anywhere; }
 .cwl-memory-meta { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .cwl-memory-time { color: var(--cwk-soft); font-size: 11.5px; }
+
+/* 计划视图（T-0027）：标题 + 运行观测条 + 下划线标签；列表按 Feature 分组。 */
+.cwl-plan-card { container-type: inline-size; padding: 14px 16px; margin-bottom: 12px; }
+.cwl-plan-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.cwl-plan-title { font-size: 12.5px; font-weight: 500; color: var(--cwk-muted); }
+.cwl-plan-goal {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--cwk-ink); font-size: 12.5px;
+}
+.cwl-observe {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px;
+  margin: 0 0 10px; padding: 8px 10px; border-radius: var(--cwk-radius-sm);
+  background: var(--cwk-surfaceMuted);
+}
+.cwl-observe-item { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.cwl-observe-label { color: var(--cwk-muted); font-size: 11.5px; }
+.cwl-observe-value { margin: 0; color: var(--cwk-ink); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.cwl-plan-tabs {
+  display: flex; gap: 4px; margin-bottom: 8px;
+  border-bottom: 0.5px solid var(--cwk-borderSoft);
+}
+.cwl-plan-tab {
+  height: auto; padding: 6px 8px 5px; border: 0; border-bottom: 2px solid transparent;
+  border-radius: 0; background: transparent; color: var(--cwk-muted);
+  font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.cwl-plan-tab:hover:not(:disabled) { background: transparent; color: var(--cwk-ink); }
+.cwl-plan-tab[aria-selected="true"] { color: var(--cwk-accent); border-bottom-color: var(--cwk-accent); font-weight: 500; }
+.cwl-plan-tab:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: -2px; border-radius: var(--cwk-radius-xs); }
+.cwl-plan-view { min-width: 0; }
+.cwl-plan-empty { margin: 8px 0; color: var(--cwk-muted); font-size: 12.5px; line-height: 1.6; }
+
+.cwl-plan-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.cwl-plan-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 56px 56px 34px 34px 38px 40px;
+  align-items: center; gap: 4px; min-width: 0;
+  padding: 4px 8px; border-radius: var(--cwk-radius-sm);
+  font-size: 11.5px; color: var(--cwk-ink);
+}
+.cwl-plan-list-head { padding-top: 0; padding-bottom: 2px; color: var(--cwk-soft); font-size: 11px; }
+.cwl-plan-group { min-width: 0; }
+.cwl-plan-group-h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 2px; padding: 0 8px; }
+.cwl-plan-group-title { font-size: 12px; font-weight: 500; color: var(--cwk-muted); }
+.cwl-plan-group-count { color: var(--cwk-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.cwl-plan-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.cwl-plan-rows .cwl-plan-row:hover { background: var(--cwk-surfaceMuted); }
+.cwl-plan-num { color: var(--cwk-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.cwl-plan-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-plan-status { display: flex; min-width: 0; }
+.cwl-plan-status .cwl-chip { height: 18px; padding: 0 5px; font-size: 10.5px; white-space: nowrap; max-width: 100%; }
+.cwl-plan-col { color: var(--cwk-muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-plan-col-token { text-align: right; }
+
+/* 面板宽度不足时只留任务号、标题、状态、活跃耗时；靠容器查询，不看视口。 */
+@container (max-width: 360px) {
+  .cwl-plan-row { grid-template-columns: 32px minmax(0, 1fr) 58px 44px; gap: 4px; }
+  .cwl-plan-col-session, .cwl-plan-col-start, .cwl-plan-col-finish, .cwl-plan-col-token { display: none; }
+}
 `
