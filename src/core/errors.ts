@@ -39,3 +39,15 @@ export class PlanCommandError extends Error {
     this.code = code
   }
 }
+
+export type TaskReportErrorCode = 'body_too_long' | 'unknown_task' | 'task_not_active' | 'not_assigned' | 'missing_handoff'
+
+/** cowork_task_report 被拒：不写任何事件，错误原样回给主题会话。 */
+export class TaskReportError extends Error {
+  readonly code: TaskReportErrorCode
+  constructor(code: TaskReportErrorCode, detail: string) {
+    super(detail)
+    this.name = 'TaskReportError'
+    this.code = code
+  }
+}
