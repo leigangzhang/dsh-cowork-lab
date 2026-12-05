@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: recon
 phase: P2
-status: delivered
+status: accepted
 writeSet: [docs/handoff/probes/P2-a.md]
 accept: [npm run handoff -- check]
 dependsOn: []
@@ -28,8 +28,6 @@ P0 留下的两项实测，P2 开工前要补；外加一项对照。结果写�
 
 ## 交付
 
-## 评审
-
 ### 2026-12-05 第 1 轮（dsh）
 
 - 交付物：新建 `docs/handoff/probes/P2-a.md`（结论 → 证据 → 本会话实测）。提交 `4fb4a66`。
@@ -46,3 +44,12 @@ P0 留下的两项实测，P2 开工前要补；外加一项对照。结果写�
 
 - diff 摘要：只新增 `docs/handoff/probes/P2-a.md`；未改宿主源码、未改规则/用例/协议，未读凭据或 profile。
 - 协议缺口 / 用例异议：无规则用例异议。协议缺口已写进报告：`ObservedSession.pendingApprovalSince` 没有现成数据源，且 `ask_user_question` / 计划批准这类用户等待没有对应字段；是否扩成 `pendingInteractionSince` 需 Claude 决定（另开 protocol-gap 或由 P2 决定）。
+
+## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 1 轮（DSH 会话 9d579b28）。写集合合规：只新增 `docs/handoff/probes/P2-a.md`。
+- 结论采纳：interval 醒来只补一次、schedule 由宿主持久化并补投一次；墙钟跳变会让醒来 / 重启后的第一 tick 误报；冷会话 `running:false` 且没有 lastEventAt；待决审批不持久化，重启后只剩孤儿 `approval/asked`。
+- 决定（写进 P2.md）：启动与唤醒宽限做成纯函数 `watchdogTickMode`，宽限 tick 按 dry-run 跑；ledger 按模式分开计（T-0024）；审批告警阈值对齐设计稿改为 3 分钟；停滞 15 分钟、冷却 10 分钟保持；审批告警只进收件箱一次，不重复提醒（收件箱本身常驻）；R1–R3、R6–R11 不进 evaluateLeases；`ask_user_question` / 计划批准挂起记为协议缺口，P2 只做审批。
+- 待用户实测（合盖、重启）留到迁回宿主时做，不阻塞 P2。
