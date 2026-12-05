@@ -30,26 +30,104 @@
  *     { kind: 'delete', text: quote, suggestionId }，replacement 非空时再给 { kind: 'insert', text: replacement, suggestionId }。
  *     相邻的 text 段合并，空的 text 段不输出。text 为空串且没有建议时 segments 为 []。
  */
-import type { Suggestion, TextAnchor } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { ANCHOR_CONTEXT_CHARS, type Suggestion, type TextAnchor } from '../protocol/index.ts'
+
+function countNewlinesBefore(text: string, end: number): number {
+  let count = 0
+  for (let index = 0; index < end; index++) {
+    if (text[index] === '\n') count++
+  }
+  return count
+}
+
+function commonSuffixLength(left: string, right: string): number {
+  const limit = Math.min(left.length, right.length)
+  let length = 0
+  while (length < limit && left[left.length - 1 - length] === right[right.length - 1 - length]) {
+    length++
+  }
+  return length
+}
+
+function commonPrefixLength(left: string, right: string): number {
+  const limit = Math.min(left.length, right.length)
+  let length = 0
+  while (length < limit && left[length] === right[length]) length++
+  return length
+}
 
 export function anchorFromRange(text: string, start: number, end: number, revision: number): TextAnchor {
-  void text
-  void start
-  void end
-  void revision
-  throw new NotImplementedError('anchorFromRange')
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > text.length || start >= end) {
+    throw new RangeError(`锚点区间非法：[${start}, ${end})，文本长度 ${text.length}`)
+  }
+  return {
+    quote: text.slice(start, end),
+    prefix: text.slice(Math.max(0, start - ANCHOR_CONTEXT_CHARS), start),
+    suffix: text.slice(end, Math.min(text.length, end + ANCHOR_CONTEXT_CHARS)),
+    startLine: 1 + countNewlinesBefore(text, start),
+    endLine: 1 + countNewlinesBefore(text, end - 1),
+    revision,
+  }
 }
 
 export type RelocateResult =
   | { readonly status: 'exact' | 'moved'; readonly anchor: TextAnchor; readonly start: number; readonly end: number }
   | { readonly status: 'stale'; readonly anchor: TextAnchor; readonly start: null; readonly end: null }
 
+interface Candidate {
+  readonly index: number
+  readonly startLine: number
+  readonly score: number
+}
+
 export function relocateAnchor(text: string, revision: number, anchor: TextAnchor): RelocateResult {
-  void text
-  void revision
-  void anchor
-  throw new NotImplementedError('relocateAnchor')
+  // 协议要求 quote 非空；空原文没有任何可定位的含义。
+  if (anchor.quote === '') return { status: 'stale', anchor, start: null, end: null }
+
+  const candidates: Candidate[] = []
+  let startLine = 1
+  let counted = 0
+  let searchFrom = 0
+  for (;;) {
+    const index = text.indexOf(anchor.quote, searchFrom)
+    if (index < 0) break
+    for (; counted < index; counted++) {
+      if (text[counted] === '\n') startLine++
+    }
+    const before = text.slice(Math.max(0, index - anchor.prefix.length), index)
+    const after = text.slice(index + anchor.quote.length, index + anchor.quote.length + anchor.suffix.length)
+    candidates.push({
+      index,
+      startLine,
+      score: commonSuffixLength(anchor.prefix, before) + commonPrefixLength(anchor.suffix, after),
+    })
+    searchFrom = index + 1
+  }
+  if (candidates.length === 0) return { status: 'stale', anchor, start: null, end: null }
+
+  let best = candidates[0]
+  for (let position = 1; position < candidates.length; position++) {
+    const candidate = candidates[position]
+    if (candidate.score > best.score) {
+      best = candidate
+    } else if (
+      candidate.score === best.score
+      && Math.abs(candidate.startLine - anchor.startLine) < Math.abs(best.startLine - anchor.startLine)
+    ) {
+      // 完全同分时保留更靠前的候选（扫描顺序已按 index 升序）。
+      best = candidate
+    }
+  }
+
+  const start = best.index
+  const end = start + anchor.quote.length
+  const relocated = anchorFromRange(text, start, end, revision)
+  const status = relocated.prefix === anchor.prefix
+    && relocated.suffix === anchor.suffix
+    && relocated.startLine === anchor.startLine
+    ? 'exact'
+    : 'moved'
+  return { status, anchor: relocated, start, end }
 }
 
 export type ApplySuggestionResult =
@@ -61,10 +139,14 @@ export function applySuggestion(
   revision: number,
   suggestion: Pick<Suggestion, 'anchor' | 'replacement'>,
 ): ApplySuggestionResult {
-  void text
-  void revision
-  void suggestion
-  throw new NotImplementedError('applySuggestion')
+  const relocated = relocateAnchor(text, revision, suggestion.anchor)
+  if (relocated.status === 'stale') return { ok: false, reason: 'stale' }
+  return {
+    ok: true,
+    text: text.slice(0, relocated.start) + suggestion.replacement + text.slice(relocated.end),
+    start: relocated.start,
+    end: relocated.start + suggestion.replacement.length,
+  }
 }
 
 export type SuggestionSegment =
@@ -77,9 +159,69 @@ export interface SuggestionLayout {
   readonly stale: readonly string[]
 }
 
+interface PlacedSuggestion {
+  readonly suggestion: Suggestion
+  readonly start: number
+  readonly end: number
+  readonly inputIndex: number
+}
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 export function suggestionSegments(text: string, revision: number, suggestions: readonly Suggestion[]): SuggestionLayout {
-  void text
-  void revision
-  void suggestions
-  throw new NotImplementedError('suggestionSegments')
+  const stale: string[] = []
+  const open: PlacedSuggestion[] = []
+  suggestions.forEach((suggestion, inputIndex) => {
+    if (suggestion.status !== 'open') return
+    const relocated = relocateAnchor(text, revision, suggestion.anchor)
+    if (relocated.status === 'stale') {
+      stale.push(suggestion.suggestionId)
+      return
+    }
+    open.push({ suggestion, start: relocated.start, end: relocated.end, inputIndex })
+  })
+  open.sort((left, right) => (
+    left.start - right.start
+    || compareText(left.suggestion.createdAt, right.suggestion.createdAt)
+    || left.inputIndex - right.inputIndex
+  ))
+
+  const placed: PlacedSuggestion[] = []
+  const conflicts: string[] = []
+  let placedEnd = 0
+  for (const candidate of open) {
+    if (candidate.start < placedEnd) {
+      conflicts.push(candidate.suggestion.suggestionId)
+      continue
+    }
+    placed.push(candidate)
+    placedEnd = Math.max(placedEnd, candidate.end)
+  }
+
+  const segments: SuggestionSegment[] = []
+  const pushText = (value: string): void => {
+    if (value === '') return
+    const last = segments[segments.length - 1]
+    if (last !== undefined && last.kind === 'text') {
+      segments[segments.length - 1] = { kind: 'text', text: last.text + value }
+      return
+    }
+    segments.push({ kind: 'text', text: value })
+  }
+
+  let cursor = 0
+  for (const candidate of placed) {
+    pushText(text.slice(cursor, candidate.start))
+    const suggestionId = candidate.suggestion.suggestionId
+    segments.push({ kind: 'delete', text: text.slice(candidate.start, candidate.end), suggestionId })
+    if (candidate.suggestion.replacement !== '') {
+      segments.push({ kind: 'insert', text: candidate.suggestion.replacement, suggestionId })
+    }
+    cursor = candidate.end
+  }
+  pushText(text.slice(cursor))
+
+  return { segments, conflicts, stale }
 }
