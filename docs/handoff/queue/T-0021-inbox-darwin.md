@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P2
-status: delivered
+status: accepted
 writeSet: [e2e/__screenshots__/inbox.spec.ts/, e2e/__screenshots__/inbox-unified.spec.ts/]
 accept: [npm run e2e]
 dependsOn: []
@@ -38,3 +38,8 @@ created: 2026-12-05
 - 协议缺口 / 用例异议：无。
 
 ## 评审
+
+### 2026-12-05 第 1 轮（claude）：accepted
+
+- MCP 第 4 轮。只新增 / 更新 14 张 `-darwin.png`；看了 `inbox-unified-expanded-light-narrow-darwin.png`，留言框与按钮位置与 linux 一致。
+- 云端复跑：check 367 / 367 通过、0 todo；e2e 46 / 46。
