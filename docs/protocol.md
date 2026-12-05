@@ -1,0 +1,80 @@
+# 协议 v0.1.0
+
+代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
+
+来源：架构文稿「架构」「组件详细设计」两页（Plan › Feature › Task、五个组件、工具清单、状态机）。
+
+## 1. 文件
+
+| 文件 | 内容 |
+|---|---|
+| `model.ts` | Plan、Feature、Task（含 TaskContract）、Assignment、Message、Timer、Policy、RunParams、TopicProfile / TopicRuntime |
+| `task-state.ts` | 任务状态转换表、活跃与终态、转换原因 |
+| `patch.ts` | PlanDraft（导入或规划器产出）、PlanPatch 与 7 种补丁操作、PlanIssue（校验结果） |
+| `tools.ts` | 四个新工具的参数与结果、调用者门禁 |
+| `events.ts` | 事件目录（20 种）、DomainEvent 信封、看门狗信号 |
+| `panel.ts` | 收件箱条目、面板快照、HTTP 路由、SSE 事件、`PROTOCOL_VERSION` |
+| `defaults.ts` | 运行参数与预算的默认值 |
+
+前后端只从 `src/protocol/index.ts` 导入。协议只有类型和常量，不依赖 Node 或 DOM。
+
+## 2. 数据模型
+
+- **Plan**：`rev` 单调递增，每次补丁或 policy 变化 +1。`status`：draft → approved → active ⇄ paused → done / cancelled。`autonomy`：manual / auto-low / auto。`policies` 自带 `policiesRev`，任务契约记录投递时的值，看门狗据此补发。`runParams` 只放本计划覆盖的项。
+- **Feature**：对主题多对一；`topicId` 在第一次路由后绑定（事件 `feature.topic_bound`）。`ownedScope` 是主题的写集合，合并许可据此检查。
+- **Task**：`contract` 是路由器每次投递都带的完整契约（objective、acceptance、inScope / outOfScope、inputs / outputs、estimate、risk、affinity、reviewPolicy、policiesRev）。`inScope` 为空表示只读任务，不占路径锁。`gate` 是人工门：高敏感任务（risk=high）必须 `passed` 才能调度。`readySince` 用于等待老化排序。
+- **Assignment**：一次派发一条；轮换时换 `sessionId`。`state`：reserved → dispatched → running → released。`lockedPaths` 是预留时占用的写集合；未释放的 assignment 同时占一个并发槽位。`tokensAtStart` / `tokensAtEnd` 用于按任务记 token（开工和完成各记一次会话用量再相减）。
+- **Message**：消息总线信封；上行 6 种（progress、done、question、blocker、conflict、replan-request），下行 5 种（assign、answer、steer、cancel、status-query）。正文 ≤ 2000 字符，只附引用不转贴全文。
+- **Timer**：plan / watchdog / digest；`wakesMaster` 区分走宿主 schedule（需要 master 判断）还是插件内 interval（看门狗，不唤醒模型）。
+
+## 3. 任务状态机
+
+主路径 9 个：pending → ready → reserved → dispatched → running → reported → in_review → merge_ready → done。评审 needs_revision：in_review → running。
+
+异常 4 个：blocked、suspect、replanning、cancelled，可以从活跃状态进入，处置完回到 ready。
+
+在文稿之外补了三条（写在 `task-state.ts` 文件头）：
+
+1. blocked、suspect 可以直接回 running（同一会话回了话、继续干），不必重新调度；
+2. reported 可以直接 done（只读任务或 reviewPolicy=none 的验收）；
+3. ready → pending（依赖被重新打开）。
+
+## 4. 四个工具
+
+| 工具 | 调用者 | 门禁 |
+|---|---|---|
+| `cowork_plan` | master | role=master，delegationDepth=0 |
+| `cowork_plan_submit` | planner 子代理 | role=subagent，delegationDepth ≤ 1 |
+| `cowork_task_report` | topic | role=topic，delegationDepth=0 |
+| `cowork_message` | master | role=master，delegationDepth=0 |
+
+门禁表在 `TOOL_ACCESS`。子代理只能调 `cowork_plan_submit`，这条同时用来堵「子代理经 cowork_project_init takeOver 抢走 master」的漏洞：迁回时现有 cowork 工具入口也按同一个 `ToolCaller.delegationDepth` 加门禁。
+
+- `cowork_plan` 用 `action` 合并 8 个动作；结果只回 id、版本、≤ 600 字的摘要，不回计划全文。
+- `cowork_task_report` 统一上报；`kind=done` 必带 `handoff`（摘要、HEAD、改动路径、命令与退出码、未决问题、产物引用），写进 `.dsh-cowork/handoffs/`。上报类型 `blocked` 对应消息总线的 `blocker`。
+- `cowork_message` 的 `verbatimUserQuote` 用于用户授权或决定的原话转发，正文前加「【用户原话转发】」，插件不改写。
+
+## 5. 事件
+
+一个事实一个归宿：所有变化都是只追加的事件，快照是投影。信封：`seq`（项目内单调，由事件日志分配）、`at`、`projectId`、`type`、`actor`、`payload`。事件类型和载荷见 `EventPayloads`；新增事件类型属于协议变更。
+
+P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
+
+## 6. 面板接口与 SSE
+
+- HTTP 路由（`PanelRoutes`）：`GET /snapshot`、`GET /plans/:planId`、`GET /activity`、`POST /inbox/:itemId/resolve`、`POST /plans/:planId/run-params`、`GET /events`（SSE）。每个请求带宿主给的 `sessionId`。
+- SSE 事件名 `cowork.plan.events`；载荷 `PanelStreamEvent`：`hello`（带协议版本和 seq）→ `event`（领域事件原样推送）/ `resync`（要求重拉快照）/ `heartbeat`（15 秒）。
+- 断线重连：先 `GET /snapshot`，再从快照的 `seq` 之后续传。
+
+原型里由 `web/src/host/host-sim.ts` 模拟（目前只有 hello 和心跳）；迁回时由宿主适配器实现同一组路由。
+
+## 7. 核心模块与端口
+
+- 端口（`src/ports/`）：Clock、EventLog、SessionHost、Ticker、KvStore、PanelPublisher。核心代码只依赖端口；测试用注入时钟，不用 sleep。
+- 核心（`src/core/`）：scheduler、router、watchdog、bus 是纯函数，plan-store 是事件之上的投影与命令。规则写在各文件头，表格用例在 `tests/rules/`。
+- 调度器（P0 规则）：候选 → 依赖 → 人工门 → 禁开时段 → 排序（关键路径、计划优先级、等待时长、taskId）→ Feature 串行 → 路径锁 → 槽位。P0 用字典序排序，加权打分推迟到并行阶段（P5）。
+- 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
+
+## 8. 版本
+
+`PROTOCOL_VERSION` 在 `panel.ts`。P0 期间协议可以不兼容地变，版本号只在冻结（定稿）时升到 1.0.0；之后改动按语义化版本。

@@ -1,0 +1,25 @@
+/** 原型入口：装好宿主模拟，注册 Cowork 右侧栏标签，挂载宿主壳。 */
+import { createRoot } from 'react-dom/client'
+import { CoworkPanel } from './panel/cowork-panel.tsx'
+import { HostShell } from './host/shell.tsx'
+import { SimulatedEventStream, readHostContext, sidebarRightTabs } from './host/host-sim.ts'
+import { LAB_STYLESHEET } from './styles.ts'
+
+const host = readHostContext(window.location.search)
+if (host.theme === 'dark') document.body.setAttribute('data-ds-dark-theme', '')
+
+const style = document.createElement('style')
+style.textContent = LAB_STYLESHEET
+document.head.appendChild(style)
+
+const stream = new SimulatedEventStream(host.heartbeatMs)
+sidebarRightTabs.register({
+  id: 'cowork',
+  title: 'Cowork',
+  render: (context) => <CoworkPanel context={context} stream={stream} />,
+})
+
+const container = document.getElementById('root')
+if (container === null) throw new Error('缺少 #root')
+createRoot(container).render(<HostShell context={host} />)
+stream.open()

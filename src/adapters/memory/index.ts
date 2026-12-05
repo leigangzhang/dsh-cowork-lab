@@ -1,0 +1,178 @@
+/**
+ * 内存适配器：原型与单测用。全部状态在进程内，可以丢弃，不迁回 dsh-cowork。
+ * 时钟手动推进；ticker 由测试或宿主模拟显式触发。
+ */
+import type { DomainEvent, IsoTime, NewDomainEvent, PanelStreamEvent, ProjectId, SessionId, TopicId } from '../../protocol/index.ts'
+import type { Clock, EventLog, KvStore, ObservedSession, PanelPublisher, Ports, SessionHost, Ticker } from '../../ports/index.ts'
+
+export class ManualClock implements Clock {
+  #now: number
+  constructor(start: IsoTime = '2026-12-05T00:00:00.000Z') {
+    this.#now = Date.parse(start)
+  }
+  now(): IsoTime {
+    return new Date(this.#now).toISOString()
+  }
+  advance(seconds: number): void {
+    this.#now += seconds * 1000
+  }
+  set(at: IsoTime): void {
+    this.#now = Date.parse(at)
+  }
+}
+
+export class MemoryEventLog implements EventLog {
+  readonly #events: DomainEvent[] = []
+  readonly #listeners = new Set<(event: DomainEvent) => void>()
+
+  async append(events: readonly NewDomainEvent[]): Promise<readonly DomainEvent[]> {
+    const written = events.map((event, index) => ({ ...event, seq: this.#events.length + index + 1 }) as DomainEvent)
+    this.#events.push(...written)
+    for (const event of written) for (const listener of this.#listeners) listener(event)
+    return written
+  }
+  async read(after = 0): Promise<readonly DomainEvent[]> {
+    return this.#events.filter((event) => event.seq > after)
+  }
+  async head(): Promise<number> {
+    return this.#events.length
+  }
+  subscribe(listener: (event: DomainEvent) => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+}
+
+export class MemoryKvStore implements KvStore {
+  readonly #map = new Map<string, unknown>()
+  async get<T>(key: string): Promise<T | undefined> {
+    return this.#map.get(key) as T | undefined
+  }
+  async set<T>(key: string, value: T): Promise<void> {
+    this.#map.set(key, value)
+  }
+  async delete(key: string): Promise<void> {
+    this.#map.delete(key)
+  }
+}
+
+export class MemoryPublisher implements PanelPublisher {
+  readonly published: { projectId: ProjectId; event: PanelStreamEvent }[] = []
+  readonly #listeners = new Set<(projectId: ProjectId, event: PanelStreamEvent) => void>()
+  publish(projectId: ProjectId, event: PanelStreamEvent): void {
+    this.published.push({ projectId, event })
+    for (const listener of this.#listeners) listener(projectId, event)
+  }
+  subscribe(listener: (projectId: ProjectId, event: PanelStreamEvent) => void): () => void {
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+}
+
+/** 手动 ticker：`tick()` 一次调用所有已注册回调。 */
+export class ManualTicker implements Ticker {
+  readonly #callbacks = new Set<() => void | Promise<void>>()
+  readonly scheduled = new Map<string, { at: IsoTime; prompt: string }>()
+  #nextId = 1
+  every(_seconds: number, callback: () => void | Promise<void>): () => void {
+    this.#callbacks.add(callback)
+    return () => this.#callbacks.delete(callback)
+  }
+  async tick(): Promise<void> {
+    for (const callback of this.#callbacks) await callback()
+  }
+  async scheduleMasterWake(at: IsoTime, prompt: string): Promise<string> {
+    const id = `sched-${this.#nextId++}`
+    this.scheduled.set(id, { at, prompt })
+    return id
+  }
+  async cancelMasterWake(scheduleId: string): Promise<void> {
+    this.scheduled.delete(scheduleId)
+  }
+}
+
+interface MemorySession extends ObservedSession {
+  readonly topicId: TopicId | null
+  readonly inbox: { hostMessageId: string; text: string; mode: 'queue' | 'steer' }[]
+}
+
+/** 会话模拟：只记录投递，不跑模型。测试直接改 `sessions` 模拟运行、空闲与上下文增长。 */
+export class MemorySessionHost implements SessionHost {
+  readonly sessions = new Map<SessionId, MemorySession>()
+  readonly masterInjected: string[] = []
+  readonly masterWakes: string[] = []
+  #nextId = 1
+
+  async listSessions(): Promise<readonly ObservedSession[]> {
+    return [...this.sessions.values()]
+  }
+  async createTopicSession(input: { topicId: TopicId; title: string; seed: string }): Promise<SessionId> {
+    const sessionId = `mem-session-${this.#nextId++}`
+    this.sessions.set(sessionId, {
+      sessionId,
+      topicId: input.topicId,
+      running: false,
+      archived: false,
+      lastEventAt: null,
+      contextTokens: 0,
+      contextWindow: 1_000_000,
+      totalTokens: 0,
+      queuedMessageIds: [],
+      inbox: [{ hostMessageId: `m-${this.#nextId++}`, text: input.seed, mode: 'queue' }],
+    })
+    return sessionId
+  }
+  async prompt(input: { sessionId: SessionId; text: string; mode: 'queue' | 'steer' }): Promise<string> {
+    const session = this.#require(input.sessionId)
+    const hostMessageId = `m-${this.#nextId++}`
+    session.inbox.push({ hostMessageId, text: input.text, mode: input.mode })
+    if (input.mode === 'queue') {
+      this.sessions.set(input.sessionId, { ...session, queuedMessageIds: [...session.queuedMessageIds, hostMessageId] })
+    }
+    return hostMessageId
+  }
+  async retract(input: { sessionId: SessionId; hostMessageId: string }): Promise<boolean> {
+    const session = this.#require(input.sessionId)
+    if (!session.queuedMessageIds.includes(input.hostMessageId)) return false
+    this.sessions.set(input.sessionId, {
+      ...session,
+      queuedMessageIds: session.queuedMessageIds.filter((id) => id !== input.hostMessageId),
+    })
+    return true
+  }
+  async injectIntoMaster(text: string): Promise<void> {
+    this.masterInjected.push(text)
+  }
+  async wakeMaster(text: string): Promise<void> {
+    this.masterWakes.push(text)
+  }
+  async archiveSession(sessionId: SessionId): Promise<void> {
+    const session = this.#require(sessionId)
+    this.sessions.set(sessionId, { ...session, archived: true, running: false })
+  }
+  #require(sessionId: SessionId): MemorySession {
+    const session = this.sessions.get(sessionId)
+    if (session === undefined) throw new Error(`未知会话：${sessionId}`)
+    return session
+  }
+}
+
+export interface MemoryPorts extends Ports {
+  readonly clock: ManualClock
+  readonly events: MemoryEventLog
+  readonly sessions: MemorySessionHost
+  readonly ticker: ManualTicker
+  readonly kv: MemoryKvStore
+  readonly publisher: MemoryPublisher
+}
+
+export function createMemoryPorts(start?: IsoTime): MemoryPorts {
+  return {
+    clock: new ManualClock(start),
+    events: new MemoryEventLog(),
+    sessions: new MemorySessionHost(),
+    ticker: new ManualTicker(),
+    kv: new MemoryKvStore(),
+    publisher: new MemoryPublisher(),
+  }
+}
