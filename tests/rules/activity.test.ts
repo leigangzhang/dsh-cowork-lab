@@ -149,3 +149,21 @@ test('activityEntries：标题截到 40 个码点、换行换成空格；任务�
   assert.equal(got[1]!.detail, '主会话 · 0 个任务')
   assert.deepEqual(got[0], entry({ seq: 2, at: at(2), category: 'topic', label: '主题', text: 'T7 受阻', detail: '主题', taskId: 'T7' }))
 })
+
+test('activityEntries：plan.proposed（P7）记成「计划 · 规划」，没有入口', opts, () => {
+  const entries = activityEntries(
+    [ev(1, 'plan.proposed', { planId: 'P9', goal: '导出\n功能', autonomy: 'manual', approval: 'auto' }, 'master')],
+    { plans: EMPTY_PROJECTION, workItems: EMPTY_WORK_ITEMS },
+  )
+  assert.deepEqual(entries, [{
+    seq: 1,
+    at: at(1),
+    category: 'plan',
+    label: '计划 · 规划',
+    text: '规划中：导出 功能',
+    detail: '主会话 · 批准：按风险与预算自动',
+    planId: 'P9',
+    taskId: null,
+    target: null,
+  }])
+})

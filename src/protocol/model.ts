@@ -42,6 +42,13 @@ export type PlanStatus = (typeof PLAN_STATUSES)[number]
 export const AUTONOMY_LEVELS = ['manual', 'auto-low', 'auto'] as const
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number]
 
+/**
+ * 规划器出的整份计划要不要用户批准（P7，协议 1.2.0）：always 总要批准；
+ * auto 按风险与预算自动——没有 high 风险任务且计划有 token 预算时直接开始，否则进收件箱等批准。
+ */
+export const PLAN_APPROVAL_MODES = ['always', 'auto'] as const
+export type PlanApprovalMode = (typeof PLAN_APPROVAL_MODES)[number]
+
 /** 每层的有界自治预算；超出就停止自动处置，交给用户。 */
 export interface PlanBudgets {
   /** 每个计划的重规划次数上限，默认 5。 */

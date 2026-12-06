@@ -20,6 +20,7 @@ import type {
   MessageId,
   MessagePriority,
   Plan,
+  PlanApprovalMode,
   PlanId,
   PlanStatus,
   RepoPath,
@@ -59,8 +60,11 @@ export const TOOL_ACCESS: Readonly<Record<ToolName, { readonly roles: readonly T
 // ---------------------------------------------------------------------------
 
 export type CoworkPlanParams =
-  /** 启用规划器：master 随后派生 planner 子代理，子代理经 cowork_plan_submit 交回计划。 */
-  | { readonly action: 'propose'; readonly goal: string; readonly autonomy?: Autonomy }
+  /**
+   * 启用规划器：预留计划 id（plan.proposed），master 随后派生 planner 子代理，子代理经
+   * cowork_plan_submit(kind=plan, planId=预留的 id) 交回整份计划。approval（P7，1.2.0）缺省 always。
+   */
+  | { readonly action: 'propose'; readonly goal: string; readonly autonomy?: Autonomy; readonly approval?: PlanApprovalMode }
   /** 导入外部计划：直接给草稿，或给外部文件路径由插件解析。 */
   | { readonly action: 'import'; readonly draft: PlanDraft; readonly sourceRef: string }
   /** 长期规则：新增或撤销一条 policy，计划 rev 与 policiesRev 各 +1。 */
@@ -111,6 +115,7 @@ export interface PlanStatusLine {
 // ---------------------------------------------------------------------------
 
 export type CoworkPlanSubmitParams =
+  /** planId 是 cowork_plan propose 预留的 id（P7 起支持）。 */
   | { readonly kind: 'plan'; readonly planId: PlanId; readonly draft: PlanDraft }
   | { readonly kind: 'patch'; readonly patch: PlanPatch }
 

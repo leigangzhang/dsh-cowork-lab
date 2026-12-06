@@ -8,6 +8,7 @@
 import type {
   Assignment,
   AssignmentId,
+  Autonomy,
   Feature,
   FeatureId,
   InboxItemId,
@@ -15,6 +16,7 @@ import type {
   Message,
   MessageId,
   Plan,
+  PlanApprovalMode,
   PlanId,
   PlanStatus,
   Policy,
@@ -56,6 +58,16 @@ export type WatchdogAction = (typeof WATCHDOG_ACTIONS)[number]
 
 /** 事件类型 → 载荷。新增事件类型属于协议变更。工作项、批注、建议的事件（P4）见 work-item.ts。 */
 export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayloads {
+  /**
+   * P7（1.2.0）：cowork_plan propose 预留计划 id、记下目标与批准模式；planner 子代理随后用这个 id 提交整份计划。
+   * 不建计划对象，计划由之后的 plan.created 建立。
+   */
+  'plan.proposed': {
+    readonly planId: PlanId
+    readonly goal: string
+    readonly autonomy: Autonomy
+    readonly approval: PlanApprovalMode
+  }
   'plan.created': { readonly plan: Plan; readonly features: readonly Feature[]; readonly tasks: readonly Task[] }
   'plan.validated': { readonly planId: PlanId; readonly rev: number; readonly issues: readonly PlanIssue[] }
   'plan.status_changed': {
@@ -156,6 +168,7 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
 
 export type EventType = keyof EventPayloads
 export const EVENT_TYPES = [
+  'plan.proposed',
   'plan.created',
   'plan.validated',
   'plan.status_changed',

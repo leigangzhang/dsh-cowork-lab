@@ -14,6 +14,7 @@
  *
  * | 事件 | category | label | text | 补充 | planId / taskId | target |
  * |---|---|---|---|---|---|---|
+ * | plan.proposed（P7） | plan | 计划 · 规划 | `规划中：截(goal)` | `批准：<always 总要批准 / auto 按风险与预算自动>` | planId / null | null |
  * | plan.created | plan | 计划 | `新计划：截(plan.goal)` | `<tasks 数> 个任务` | plan.planId / null | plan |
  * | plan.status_changed | plan | 计划 | `计划<状态名(from)> → <状态名(to)>` | reason | planId / null | plan |
  * | plan.patched | plan | 计划 · 补丁 | `r<fromRev> → r<toRev>：截(patch.reason)` | '' | planId / null | plan |
@@ -82,6 +83,19 @@ export function activityEntries(
     const base = { seq: event.seq, at: event.at }
 
     switch (event.type) {
+      case 'plan.proposed': {
+        entries.push({
+          ...base,
+          category: 'plan',
+          label: '计划 · 规划',
+          text: `规划中：${truncate(event.payload.goal)}`,
+          detail: detail(event.actor, `批准：${event.payload.approval === 'always' ? '总要批准' : '按风险与预算自动'}`),
+          planId: event.payload.planId,
+          taskId: null,
+          target: null,
+        })
+        break
+      }
       case 'plan.created': {
         entries.push({
           ...base,

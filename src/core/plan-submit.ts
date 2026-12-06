@@ -52,7 +52,9 @@
  * 六、handlePlanSubmit(caller, params, commands)：cowork_plan_submit 的处理。
  *    - 门禁同 plan-tool：caller.role 不在 TOOL_ACCESS.cowork_plan_submit.roles 或 delegationDepth 超过 maxDepth →
  *      { ok: false, planId: params 里的 planId, rev: null, issues: [], summary: '无权调用 cowork_plan_submit' }。
- *    - kind = 'plan'：P5 第一批不支持 → ok false，summary `P5 还不支持提交整份计划，请用 cowork_plan import`。
+ *    - kind = 'plan'：没传 proposals → ok false，summary `P5 还不支持提交整份计划，请用 cowork_plan import`；
+ *      传了（P7，plan-propose.ts）→ outcome = proposals.submitPlan(planId, draft)，ok / summary 取 submitSummary，
+ *      rev：started / awaiting_approval 为 1，其他 null；issues：rejected / started / awaiting_approval 取 outcome.issues，其他 []。
  *    - kind = 'patch'：commands.submitPatch(patch, 'planner')；计划不存在（PlanCommandError unknown_plan）→
  *      ok false，summary `计划不存在：<planId>`。
  *      rejected → ok false，summary `补丁未通过：<error 数> 个错误`，后接每个 error 一行 `\n- <message>`；
@@ -84,6 +86,7 @@ import {
 import type { Ports } from '../ports/index.ts'
 import { PlanCommandError } from './errors.ts'
 import { planPatch, type PatchInput, type PatchResult } from './plan-patch.ts'
+import { submitSummary, type PlanProposals } from './plan-propose.ts'
 import { EMPTY_PROJECTION, projectEvents, type Projection } from './plan-projection.ts'
 import { PLAN_SUMMARY_MAX_CHARS } from './plan-tool.ts'
 
@@ -397,6 +400,7 @@ export async function handlePlanSubmit(
   caller: ToolCaller,
   params: CoworkPlanSubmitParams,
   commands: PatchCommands,
+  proposals?: PlanProposals,
 ): Promise<CoworkPlanSubmitResult> {
   const planId = params.kind === 'plan' ? params.planId : params.patch.planId
   const access = TOOL_ACCESS.cowork_plan_submit
@@ -405,7 +409,14 @@ export async function handlePlanSubmit(
   }
 
   if (params.kind === 'plan') {
-    return planSubmitResult(false, params.planId, null, [], 'P5 还不支持提交整份计划，请用 cowork_plan import')
+    if (proposals === undefined) {
+      return planSubmitResult(false, params.planId, null, [], 'P5 还不支持提交整份计划，请用 cowork_plan import')
+    }
+    const outcome = await proposals.submitPlan(params.planId, params.draft)
+    const { ok, summary } = submitSummary(params.planId, outcome)
+    const rev = outcome.status === 'started' || outcome.status === 'awaiting_approval' ? outcome.rev : null
+    const issues = 'issues' in outcome ? outcome.issues : []
+    return planSubmitResult(ok, params.planId, rev, issues, summary)
   }
 
   let result

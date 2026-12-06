@@ -11,11 +11,11 @@
  *    与快照里已有的重复时，每个重复的 Feature 加一条 duplicate_id（taskIds: []），每个重复的任务加一条（taskIds: [该任务]）。
  *    合并后按 PLAN_ISSUE_ORDER 排序，同类按 taskIds 首元素升序（空列表在前）。
  *    有任何 error → 返回 { planId: null, issues }，不写事件、不消耗 id。
- * 2. 否则 planId = options.newPlanId()，追加两条事件：
+ * 2. 否则 planId = input.planId ?? options.newPlanId()（P7：给了 planId 时 source.kind 为 'planner'），追加两条事件：
  *    - plan.created：
  *      plan = { planId, projectId, rev: 1, goal, status: 'draft', autonomy: draft.autonomy ?? 'manual',
  *               budgets: { ...DEFAULT_BUDGETS, ...draft.budgets }, policies: [], policiesRev: 0,
- *               source: { kind: 'import', ref: sourceRef }, runParams: draft.runParams ?? {},
+ *               source: { kind: 给了 planId ? 'planner' : 'import', ref: sourceRef }, runParams: draft.runParams ?? {},
  *               priority: draft.priority ?? 0, createdAt: now, updatedAt: now }
  *      features：按草稿顺序，{ featureId, planId, title, dependsOn, topicId: draft.topicId ?? null, ownedScope, status: 'pending' }
  *      tasks：按草稿顺序，{ taskId, planId, featureId, title, contract: { ...draft.contract, policiesRev: 0 }, dependsOn,
@@ -59,7 +59,14 @@ export interface PlanStoreOptions {
 
 export interface PlanStore {
   snapshot(): Promise<Projection>
-  importPlan(input: { readonly draft: PlanDraft; readonly sourceRef: string }): Promise<{ readonly planId: PlanId | null; readonly issues: readonly PlanIssue[] }>
+  /**
+   * planId（P7）：规划器提交的整份计划用 propose 预留的 id，不再取 newPlanId；source.kind 随之为 'planner'。
+   */
+  importPlan(input: {
+    readonly draft: PlanDraft
+    readonly sourceRef: string
+    readonly planId?: PlanId
+  }): Promise<{ readonly planId: PlanId | null; readonly issues: readonly PlanIssue[] }>
   setPlanStatus(planId: PlanId, to: Plan['status'], reason: string): Promise<void>
   /** P5 实现。 */
   applyPatch(patch: PlanPatch): Promise<{ readonly rev: number | null; readonly issues: readonly PlanIssue[] }>
@@ -131,7 +138,7 @@ export function createPlanStore(projectId: ProjectId, ports: Ports, options: Pla
   return {
     snapshot: readSnapshot,
 
-    async importPlan({ draft, sourceRef }) {
+    async importPlan({ draft, sourceRef, planId: reserved }) {
       const snapshot = await readSnapshot()
       const issues = sortIssues([
         ...validatePlanDraft(draft, { pathExists: options.pathExists }),
@@ -142,7 +149,7 @@ export function createPlanStore(projectId: ProjectId, ports: Ports, options: Pla
       }
 
       const now = ports.clock.now()
-      const planId = options.newPlanId()
+      const planId = reserved ?? options.newPlanId()
       const plan: Plan = {
         planId,
         projectId,
@@ -153,7 +160,7 @@ export function createPlanStore(projectId: ProjectId, ports: Ports, options: Pla
         budgets: { ...DEFAULT_BUDGETS, ...(draft.budgets ?? {}) },
         policies: [],
         policiesRev: 0,
-        source: { kind: 'import', ref: sourceRef },
+        source: { kind: reserved === undefined ? 'import' : 'planner', ref: sourceRef },
         runParams: draft.runParams ?? {},
         priority: draft.priority ?? 0,
         createdAt: now,
