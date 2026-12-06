@@ -106,6 +106,7 @@ export function CoworkPanel({
       className="cwk-root cwl-panel"
       data-testid="cowork-panel"
       data-projection-seq={liveState.loaded ? liveState.projection.seq : undefined}
+      data-now={live !== null && liveState.loaded ? live.now() : undefined}
       aria-label="Cowork"
     >
       <div className="cwl-panel-tabs" role="tablist" aria-label="Cowork 视图">

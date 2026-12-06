@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * 构建原型前端：web/src/main.tsx → web/dist/app.js，复制 web/index.html。
+ * 构建原型前端：web/src/main.tsx → web/dist/app.js（ESM，按动态 import 拆包：Excalidraw、mermaid-to-excalidraw
+ * 在 web/dist/chunks/ 里，打开画布或「转为画布」时才加载，P7），复制 web/index.html。
  * `--watch` 持续构建。esbuild 版本与 dsh-cowork 一致。
  */
 import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
@@ -26,9 +27,12 @@ if (existsSync(EXCALIDRAW_FONTS)) {
 
 const options = {
   entryPoints: [join(ROOT, 'web', 'src', 'main.tsx')],
-  outfile: join(OUT, 'app.js'),
+  outdir: OUT,
+  entryNames: 'app',
+  chunkNames: 'chunks/[name]-[hash]',
+  splitting: true,
   bundle: true,
-  format: 'iife',
+  format: 'esm',
   platform: 'browser',
   target: 'es2022',
   jsx: 'automatic',
@@ -41,6 +45,9 @@ const options = {
   loader: { '.css': 'text' },
   logLevel: 'warning',
 }
+
+// 拆包后旧 chunk 不会被覆盖，先清掉。
+rmSync(join(OUT, 'chunks'), { recursive: true, force: true })
 
 if (process.argv.includes('--watch')) {
   const context = await esbuild.context(options)
