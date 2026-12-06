@@ -1,5 +1,6 @@
 /**
- * 四个新工具的参数与结果。合计 4 个，满足 KI-49「新增 ≤ 5 个，用 action 参数合并」。
+ * 新工具的参数与结果。P0 定了四个；P5 加第五个 cowork_work_item（2026-12-06 用户定：主题对工作项的操作单独成工具，
+ * 不借 cowork_task_report；lab 里不受 dsh-cowork KI-49「新增 ≤ 5 个」的限制，迁回时再调整那条规则）。同类动作仍用 action 合并。
  *
  * | 工具                | 调用者           | 作用 |
  * |---------------------|------------------|------|
@@ -7,6 +8,7 @@
  * | cowork_plan_submit  | planner 子代理   | 提交计划或补丁（插件校验后入库） |
  * | cowork_task_report  | topic            | 统一上报：progress / done / blocked / question / conflict / replan-request |
  * | cowork_message      | master           | 向主题发 answer / steer / cancel |
+ * | cowork_work_item    | topic            | 对工作项：suggest（建议模式提交修改）/ reply（回复批注），P5 |
  *
  * 工具入口按调用者的 delegationDepth 加门禁：子代理（depth ≥ 1）只能调用
  * cowork_plan_submit，堵住子代理经 cowork_project_init takeOver 抢走 master 的漏洞。
@@ -24,10 +26,12 @@ import type {
   TaskId,
   TaskStatus,
   TopicId,
+  WorkItemId,
 } from './model.ts'
 import type { PlanDraft, PlanIssue, PlanPatch } from './patch.ts'
+import type { TextAnchor } from './work-item.ts'
 
-export const TOOL_NAMES = ['cowork_plan', 'cowork_plan_submit', 'cowork_task_report', 'cowork_message'] as const
+export const TOOL_NAMES = ['cowork_plan', 'cowork_plan_submit', 'cowork_task_report', 'cowork_message', 'cowork_work_item'] as const
 export type ToolName = (typeof TOOL_NAMES)[number]
 
 /** 调用者身份，由宿主适配器从工具调用上下文得出。 */
@@ -47,6 +51,7 @@ export const TOOL_ACCESS: Readonly<Record<ToolName, { readonly roles: readonly T
     cowork_plan_submit: { roles: ['subagent'], maxDepth: 1 },
     cowork_task_report: { roles: ['topic'], maxDepth: 0 },
     cowork_message: { roles: ['master'], maxDepth: 0 },
+    cowork_work_item: { roles: ['topic'], maxDepth: 0 },
   })
 
 // ---------------------------------------------------------------------------
@@ -192,3 +197,52 @@ export interface CoworkMessageResult {
 
 /** 用户原话转发的固定标记。 */
 export const VERBATIM_USER_MARK = '【用户原话转发】'
+
+// ---------------------------------------------------------------------------
+// cowork_work_item（topic，P5）
+// ---------------------------------------------------------------------------
+
+/** 一次 suggest 最多带的建议数。 */
+export const WORK_ITEM_SUGGEST_MAX = 20
+
+/** 一条建议：锚点（主题读到的文档版本里的原文 + 上下文 + 行号）+ 替换文本。 */
+export interface SuggestionDraft {
+  readonly anchor: TextAnchor
+  /** 替换后的文本；删除即空串。 */
+  readonly replacement: string
+  /** 一句话理由；可以为空串。 */
+  readonly rationale: string
+  /** 回应的批注；主动提出为 null。 */
+  readonly threadId: string | null
+}
+
+export type CoworkWorkItemParams =
+  | { readonly action: 'suggest'; readonly workItemId: WorkItemId; readonly suggestions: readonly SuggestionDraft[] }
+  | { readonly action: 'reply'; readonly threadId: string; readonly body: string }
+
+/** 单条被拒的原因；与核心 WorkItemError 的代码同名，另加 not_permitted、too_many。 */
+export const WORK_ITEM_TOOL_ERRORS = [
+  'not_permitted',
+  'too_many',
+  'unknown_item',
+  'unknown_thread',
+  'empty_body',
+  'stale_revision',
+  'anchor_not_found',
+  'no_change',
+] as const
+export type WorkItemToolError = (typeof WORK_ITEM_TOOL_ERRORS)[number]
+
+export interface CoworkWorkItemResult {
+  /** 全部成功为 true；有任一条被拒为 false（其余照收）。 */
+  readonly ok: boolean
+  /** suggest：每条建议一项，按参数顺序；reply：一项。 */
+  readonly results: readonly {
+    readonly index: number
+    /** suggest 成功时的 suggestionId，reply 成功时的 commentId；被拒为 null。 */
+    readonly id: string | null
+    readonly error: WorkItemToolError | null
+  }[]
+  /** ≤ 600 字符。 */
+  readonly summary: string
+}

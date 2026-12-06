@@ -30,7 +30,7 @@
  *  - resolveThread({ threadId, resolved })：unknown_thread。事件 annotation.resolved（actor 'user'）。
  *  - askTopic({ threadId })：unknown_thread；sessionId = await deps.resolveSession(工作项)，null → no_session。
  *    先 sessions.prompt({ sessionId, mode: 'queue', text })，text =
- *    `【批注】<title> 第 <anchor.startLine> 行「<quote 换行换成空格后取前 40 个码点>」：<最后一条评论 body>\n请用建议模式修改：只提建议，不要直接改文件。`
+ *    `【批注】<title> 第 <anchor.startLine> 行「<quote 换行换成空格后取前 40 个码点>」：<最后一条评论 body>\n请用 cowork_work_item 的 suggest 提交建议：只提建议，不要直接改文件。`
  *    prompt 抛错原样抛出、不写事件；成功后事件 annotation.asked（actor 'user'）。返回 { sessionId }。
  *  - propose({ workItemId, anchor, replacement, author, threadId, rationale })：unknown_item；threadId 非 null 且不存在 →
  *    unknown_thread；stale_revision；anchor_not_found；replacement 等于重定位后的 quote → no_change。
@@ -306,7 +306,7 @@ export interface WorkItemCommands {
   }): Promise<{ readonly revision: number }>
 }
 
-const ASK_TOPIC_SUFFIX = '\n请用建议模式修改：只提建议，不要直接改文件。'
+const ASK_TOPIC_SUFFIX = '\n请用 cowork_work_item 的 suggest 提交建议：只提建议，不要直接改文件。'
 const ASK_TOPIC_QUOTE_CHARS = 40
 
 export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemCommands {
