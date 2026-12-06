@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: delivered
+status: accepted
 writeSet: [web/src/panel/artifact-studio.tsx, web/src/panel/artifact-studio-styles.ts, web/src/panel/cowork-panel.tsx, web/src/panel/live.ts, web/src/styles.ts, e2e/studio.spec.ts, e2e/__screenshots__/studio.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0039, T-0040]
@@ -89,3 +89,7 @@ created: 2026-12-06
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。独立复跑 check 591 / 591、e2e 178 全过；看了默认态（亮宽）截图：按计划分组的卡片网格、三种缩略图、筛选与计数都在。工作室放在 Cowork 面板的「工作项」标签里是按本工单写的；按主文档决定挪到左侧主区由下一阶段处理。画布缩略图函数复制了一份，迁回前合并成一份。

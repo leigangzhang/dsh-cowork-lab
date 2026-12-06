@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: delivered
+status: accepted
 writeSet: [web/src/panel/canvas-view.tsx, web/src/panel/canvas-view-styles.ts, e2e/canvas.spec.ts, e2e/__screenshots__/canvas.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0041]
@@ -85,3 +85,7 @@ T-0040 评审的两处遗留：
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。e2e 178 全过；暗色查看态截图里画布已是暗底。已知限制记入 P6.md：命中测试不处理旋转元素；暗色靠 Excalidraw 的反相滤镜，彩色元素会一起反相。
