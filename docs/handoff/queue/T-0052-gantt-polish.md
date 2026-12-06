@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: claimed
+status: delivered
 writeSet: [web/src/panel/plan-gantt.tsx, web/src/panel/plan-gantt-styles.ts, e2e/plan-gantt.spec.ts, e2e/__screenshots__/plan-gantt.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -71,6 +71,26 @@ created: 2026-12-06
 **回滚**
 
 `git revert 80823a1`（代码与 8 张 darwin 基线一起回退）。
+
+### 2026-12-06 第 2 轮（DSH）
+
+**改动**
+
+- 状态文字（「受阻」/「已取消」）不再按实心条结束定位，改按**整条**结束定位：active 条取 `expectedEnd`（含虚线余量），其它取 `bar.end`。
+- 右边放不下时：先放条的左侧（右对齐）；左侧也放不下时放条下方。放下方时该行的 label / track 高度 30 → 40，文字在条下方，不压下一行。
+- 「右边是否放得下」按当前**可视**时间轴宽度量（`ResizeObserver` 量 `scrollWidth` / `clientWidth` / 标签列宽）：窄屏 520px 最小宽度下默认可视约 52%，T1 的文字落到条下方；点「适应」后可视 100%，回到条后。
+- e2e 断言：默认宽屏 `after`、窄屏默认 `below`、点「适应」后 `after`、天刻度 `below`。
+
+**证据（darwin）**
+
+- `npm run check`：`# tests 663` / `# pass 663` / `# fail 0` / `# todo 0`。
+- `npm run e2e`：`283 passed (38.1s)`。
+- 基线：`plan-gantt.spec.ts` 的 8 张 darwin 全部重生成，逐张看过。默认宽图「受阻」在 17:30 虚线余量之后；窄屏默认与天刻度在条下方；没有和任何条重叠。
+- 提交：`c53306f`。
+
+**回滚**
+
+`git revert c53306f`（代码与 8 张 darwin 基线一起回退）。
 
 ## 评审
 
