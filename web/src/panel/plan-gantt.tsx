@@ -12,7 +12,7 @@
  * - 底部图例：实际运行 / 已完成 / 预计 / 取消。
  * - 窄面板：任务列收窄到任务号，时间轴横向滚动，标签列吸在左边。
  */
-import { Fragment, useState, type CSSProperties, type ReactElement } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { DEFAULT_RUN_PARAMS, type TaskId } from '../../../src/protocol/index.ts'
 import {
   effectiveRunParams,
@@ -122,12 +122,26 @@ function borderStyle(start: number, end: number, fromMs: number, span: number): 
   return { left: `${left}%`, width: `${width}%` }
 }
 
-/** 条后状态文字：靠近右边时改成右对齐，避免「受阻」被图表边缘裁掉。 */
-function noteStyle(endPercent: number): CSSProperties {
-  return {
-    left: `${Math.min(98, endPercent)}%`,
-    transform: endPercent > 80 ? 'translateX(-100%)' : undefined,
-  }
+/** 条后状态文字：放在整条（含 dashed 余量到 expectedEnd）之后；右边放不下放左侧，再放不下放条下方。 */
+type NotePlacement = 'after' | 'before' | 'below'
+
+interface NotePlacementInfo {
+  readonly placement: NotePlacement
+  readonly start: number
+  readonly end: number
+}
+
+function placeNote(startPercent: number, endPercent: number, visibleRightPercent: number): NotePlacement {
+  // 留出文字宽度（约 12% 的时间轴）；窄屏默认能看到的时间轴更短，按实际可视宽度算。
+  if (endPercent <= visibleRightPercent - 12) return 'after'
+  if (startPercent >= 14) return 'before'
+  return 'below'
+}
+
+function noteStyle(placement: NotePlacement, startPercent: number, endPercent: number): CSSProperties {
+  if (placement === 'after') return { left: `${Math.min(98, endPercent)}%` }
+  if (placement === 'before') return { left: `${startPercent}%`, transform: 'translateX(-100%)' }
+  return { left: `${Math.min(98, startPercent)}%` }
 }
 
 export interface PlanGanttProps {
@@ -138,6 +152,8 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
   const utcOffset = effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params.utcOffsetMinutes
   const [scale, setScale] = useState<GanttScale>('hour')
   const [fit, setFit] = useState(false)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const [visibleRightPercent, setVisibleRightPercent] = useState(100)
   const layout = ganttLayout({
     now: data.now,
     features: data.features,
@@ -163,6 +179,33 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
     }
   }
   const eta = formatEta(layout.from, layout.to, utcOffset)
+
+  // 窄屏时间轴比可视区宽（520px 最小宽度）：量一下当前视口能看到时间轴的百分之多少，
+  // 状态文字按这个可视右边界决定放右 / 左 / 下，避免像默认窄屏那样被裁在边上。
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    if (scroll === null) return undefined
+    const measure = (): void => {
+      const labels = scroll.querySelector('.cwl-gantt-labels')?.getBoundingClientRect().width ?? 0
+      const timeWidth = Math.max(1, scroll.scrollWidth - labels)
+      const visibleWidth = Math.max(1, scroll.clientWidth - labels)
+      const next = Math.min(100, (visibleWidth / timeWidth) * 100)
+      setVisibleRightPercent((previous) => (Math.abs(previous - next) < 0.5 ? previous : next))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(scroll)
+    return () => observer.disconnect()
+  }, [activeScale, fit])
+
+  const notePlacements = new Map<TaskId, NotePlacementInfo>()
+  for (const row of layout.rows) {
+    if (row.bar === null) continue
+    if (row.status !== 'blocked' && row.bar.kind !== 'cancelled') continue
+    const start = percentOf(Date.parse(row.bar.start), fromMs, span)
+    const end = percentOf(Date.parse(row.expectedEnd ?? row.bar.end), fromMs, span)
+    notePlacements.set(row.taskId, { placement: placeNote(start, end, visibleRightPercent), start, end })
+  }
 
   return (
     <div
@@ -209,19 +252,27 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
           </Button>
         </div>
       </div>
-      <div className="cwl-gantt-scroll" data-testid="gantt-scroll">
+      <div className="cwl-gantt-scroll" data-testid="gantt-scroll" ref={scrollRef}>
         <div className="cwl-gantt-inner" data-testid="gantt-inner">
           <div className="cwl-gantt-labels">
             <div className="cwl-gantt-axis-spacer" />
             {groups.map((group) => (
               <Fragment key={group.featureId}>
                 <div className="cwl-gantt-group" title={group.title}>{group.title}</div>
-                {group.rows.map((row) => (
-                  <div className="cwl-gantt-label" data-testid={`gantt-label-${row.taskId}`} key={row.taskId}>
-                    <span className="cwl-gantt-id">{row.taskId}</span>
-                    <span className="cwl-gantt-name" title={row.title}>{row.title}</span>
-                  </div>
-                ))}
+                {group.rows.map((row) => {
+                  const note = notePlacements.get(row.taskId)
+                  return (
+                    <div
+                      className="cwl-gantt-label"
+                      data-testid={`gantt-label-${row.taskId}`}
+                      data-note-below={note?.placement === 'below' ? 'true' : undefined}
+                      key={row.taskId}
+                    >
+                      <span className="cwl-gantt-id">{row.taskId}</span>
+                      <span className="cwl-gantt-name" title={row.title}>{row.title}</span>
+                    </div>
+                  )
+                })}
               </Fragment>
             ))}
           </div>
@@ -259,12 +310,14 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
                       + `${formatClock(row.bar.start, utcOffset)}–${formatClock(row.bar.end, utcOffset)}`
                       + ` · 活跃 ${formatMinutes(active)}`
                       + ` · 前驱 ${predecessorsText} · 后继 ${successorsText}`
-                  const barEndPercent = row.bar === null
-                    ? 0
-                    : percentOf(Date.parse(row.bar.end), fromMs, span)
-                  const alignNote = barEndPercent > 80 ? 'end' : undefined
+                  const note = notePlacements.get(row.taskId)
                   return (
-                    <div className="cwl-gantt-track" data-testid={`gantt-row-${row.taskId}`} key={row.taskId}>
+                    <div
+                      className="cwl-gantt-track"
+                      data-testid={`gantt-row-${row.taskId}`}
+                      data-note-below={note?.placement === 'below' ? 'true' : undefined}
+                      key={row.taskId}
+                    >
                       {row.bar === null ? null : (
                         <span
                           className="cwl-gantt-slot"
@@ -300,22 +353,22 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
                           aria-hidden="true"
                         />
                       ) : null}
-                      {row.status === 'blocked' && row.bar !== null ? (
+                      {row.status === 'blocked' && row.bar !== null && note !== undefined ? (
                         <span
                           className="cwl-gantt-note cwl-gantt-note-danger"
                           data-testid={`gantt-note-${row.taskId}`}
-                          data-align={alignNote}
-                          style={noteStyle(barEndPercent)}
+                          data-placement={note.placement}
+                          style={noteStyle(note.placement, note.start, note.end)}
                         >
                           受阻
                         </span>
                       ) : null}
-                      {row.bar?.kind === 'cancelled' ? (
+                      {row.bar?.kind === 'cancelled' && note !== undefined ? (
                         <span
                           className="cwl-gantt-note"
                           data-testid={`gantt-note-${row.taskId}`}
-                          data-align={alignNote}
-                          style={noteStyle(barEndPercent)}
+                          data-placement={note.placement}
+                          style={noteStyle(note.placement, note.start, note.end)}
                         >
                           已取消
                         </span>
