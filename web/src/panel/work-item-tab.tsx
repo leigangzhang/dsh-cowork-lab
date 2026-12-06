@@ -12,6 +12,7 @@ import type { WorkItemView } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { AnnotatedDocument } from './annotation-layer.tsx'
+import { CanvasView } from './canvas-view.tsx'
 import { DiagramView } from './diagram-view.tsx'
 import { EditableDocument } from './editable-document.tsx'
 import { SuggestionView } from './suggestion-view.tsx'
@@ -35,14 +36,24 @@ export interface WorkItemTabProps {
 export function WorkItemTab({ view, actions = null, utcOffsetMinutes = 0, initialMode = 'read' }: WorkItemTabProps): ReactElement {
   const [mode, setMode] = useState<WorkItemMode>(initialMode)
   const pendingSuggestions = view.suggestions.filter((suggestion) => suggestion.status === 'open').length
+    + view.elementSuggestions.filter((suggestion) => suggestion.status === 'open').length
   const openThreads = view.threads.filter((thread) => !thread.resolved).length
   const diagram = view.item.kind === 'diagram'
+  const canvas = view.item.kind === 'canvas'
   return (
-    <section className="cwl-work-item" data-testid="work-item-tab" data-mode={diagram ? 'diagram' : mode}>
+    <section
+      className="cwl-work-item"
+      data-testid="work-item-tab"
+      data-mode={diagram ? 'diagram' : canvas ? 'canvas' : mode}
+    >
       <WorkItemHead view={view} openThreads={openThreads} pendingSuggestions={pendingSuggestions} />
       {diagram ? (
         <div className="cwl-work-item-body cwl-work-item-body-diagram" data-testid="work-item-body">
           <DiagramView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+        </div>
+      ) : canvas ? (
+        <div className="cwl-work-item-body cwl-work-item-body-canvas" data-testid="work-item-body">
+          <CanvasView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
         </div>
       ) : (
         <>

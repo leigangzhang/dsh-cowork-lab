@@ -61,11 +61,17 @@ export const DIAGRAM_CSS = `
   border-bottom: 0.5px solid var(--cwk-borderSoft);
   color: var(--cwk-soft); font-size: 11px;
 }
-.cwl-diagram-preview { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+.cwl-diagram-preview { flex: 1; min-height: 0; overflow: hidden; padding: 10px; display: flex; }
 .cwl-diagram-preview[data-stale="true"] .cwl-diagram-svg { opacity: 0.5; }
-.cwl-diagram-canvas { position: relative; }
+.cwl-diagram-canvas {
+  position: relative;
+  flex: 1; min-width: 0; min-height: 0;
+  display: flex; align-items: center; justify-content: center;
+}
 .cwl-diagram-svg {
   position: relative;
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
   min-height: 0;
   --pele-bg: var(--cwk-surface);
   --pele-fg: var(--cwk-ink);
@@ -78,7 +84,12 @@ export const DIAGRAM_CSS = `
   --pele-font: inherit;
   --pele-radius: var(--cwk-radius-sm);
 }
-.cwl-diagram-svg svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.cwl-diagram-svg svg {
+  display: block;
+  width: auto; height: auto;
+  max-width: 100%; max-height: 100%;
+  margin: 0 auto;
+}
 .cwl-diagram-svg [data-highlighted="true"] rect,
 .cwl-diagram-svg [data-highlighted="true"] polygon,
 .cwl-diagram-svg [data-highlighted="true"] circle,
