@@ -167,6 +167,39 @@ test('画布：编辑拖动元素后 800ms 防抖保存，版本 +1', async ({ p
   await expect(page.getByTestId('canvas-save-error')).toHaveCount(0)
 })
 
+test('画布：查看态点元素加批注，不进入编辑也不改版本', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openCanvas(page)
+  await waitForCanvas(page)
+  await expect(page.getByTestId('canvas-view')).toHaveAttribute('data-mode', 'view')
+  const viewport = viewportOf(await page.getByTestId('canvas-view').getAttribute('data-viewport'))
+  const stage = await page.getByTestId('canvas-stage').boundingBox()
+  if (stage === null) throw new Error('找不到画布舞台')
+  // box-a 左下角 (55, 150)，避开文字元素。
+  await page.mouse.click(
+    stage.x + (55 + viewport.scrollX) * viewport.zoom + viewport.offsetLeft,
+    stage.y + (150 + viewport.scrollY) * viewport.zoom + viewport.offsetTop,
+  )
+  await expect(page.getByTestId('canvas-detail')).toContainText('box-a')
+  await expect(page.getByTestId('canvas-picked')).toBeVisible()
+  await page.getByTestId('canvas-annotate').click()
+  await page.getByTestId('canvas-annotation-input').fill('查看态批注')
+  await page.getByTestId('canvas-annotation-save').click()
+  await expect(page.getByTestId('canvas-dot-box-a')).toBeVisible()
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('2 条批注')
+  await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
+  await page.getByTestId('canvas-dot-box-a').click()
+  await expect(page.getByTestId('canvas-threads')).toContainText('查看态批注')
+})
+
+test('画布：暗色主题跟随壳，Excalidraw 使用暗色画布', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openCanvas(page, '&theme=dark')
+  await waitForCanvas(page)
+  await expect(page.getByTestId('canvas-view')).toHaveAttribute('data-theme', 'dark')
+  await expect(page.getByTestId('canvas-stage').locator('.excalidraw')).toHaveClass(/theme--dark/)
+})
+
 test('画布：悬停按元素建议时在画布上框出涉及元素', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openCanvas(page)

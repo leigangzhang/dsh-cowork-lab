@@ -73,6 +73,7 @@ export const CANVAS_CSS = `
   border-radius: var(--cwk-radius-xs);
   background: color-mix(in srgb, var(--cwk-accent) 7%, transparent);
 }
+.cwl-canvas-picked { border-style: dashed; }
 
 .cwl-canvas-detail {
   position: absolute; left: 10px; top: 10px; z-index: 6;
