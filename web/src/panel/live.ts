@@ -28,6 +28,8 @@ import {
   createInterjections,
   createDecisions,
   projectDecisions,
+  runParamChanges,
+  type RunParamChange,
   projectRunParamsDefaults,
   createSessionInspector,
   localDate,
@@ -482,6 +484,8 @@ export interface LiveCore {
   activity(): Promise<readonly ActivityEntry[]>
   /** 决策记录（P7 第 8 项），按 updatedAt 倒序；项目记忆标签用。 */
   decisions(): Promise<readonly DecisionRecord[]>
+  /** P7（1.6.0）：运行参数变更记录（新的在前），项目记忆里列出。 */
+  runParamChanges(): Promise<readonly RunParamChange[]>
   /** 撤回一条插话（P7，POST /interjections/:id/revoke 的原型）；不能撤回时返回原因文本，成功为 null。 */
   revokeInterjection(interjectionId: string): Promise<string | null>
 }
@@ -522,6 +526,8 @@ export function createLiveCore(
   const decisionsDemo = demoFlag('decisions')
   // P7：?inspect=1 时种子末尾给一个在跑的主题会话记两次工具调用（sleep 轮询、自行合并），跑一次会话巡检。
   const inspectDemo = demoFlag('inspect')
+  // P7：?runparams=1 时种子末尾按运行参数设计稿写项目默认、本计划覆盖主题会话模型，并加一条锁定子代理模型的规则 r2。
+  const runParamsDemo = demoFlag('runparams')
   const ports = createMemoryPorts(START)
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
@@ -1144,6 +1150,38 @@ export function createLiveCore(
       await createSessionInspector({ projectId: PROJECT_ID, ports, store, newInboxItemId }).inspect()
     }
 
+    // P7 运行参数演示（?runparams=1）：设计稿 docs/design/p7/run-params.png 的值。
+    if (runParamsDemo) {
+      ports.clock.advance(60)
+      await runParams.setProjectDefaults({
+        blackoutWindows: [{ from: '09:00', to: '12:00' }],
+        subagentModel: 'deepseek-flash',
+        router: { model: 'deepseek-flash', effort: 'low' },
+        autonomy: 'auto-low',
+        lowRiskSelfMerge: true,
+        budgets: { ...DEFAULT_RUN_PARAMS.budgets, tokens: 1_200_000, wallClockMinutes: 360 },
+      })
+      ports.clock.advance(60)
+      await runParams.setRunParams(PLAN_ID, { models: { ...DEFAULT_RUN_PARAMS.models, topic: 'deepseek-pro' } })
+      const current = (await store.snapshot()).plans.get(PLAN_ID)
+      if (current === undefined) throw new Error(`live 运行参数演示的计划不存在：${PLAN_ID}`)
+      const at = ports.clock.now()
+      const locked = await ports.events.append([{
+        at,
+        projectId: PROJECT_ID,
+        type: 'plan.policy_changed',
+        actor: 'master',
+        payload: {
+          planId: PLAN_ID,
+          rev: current.rev + 1,
+          policiesRev: current.policiesRev + 1,
+          added: { policyId: 'r2', text: '子代理（reviewer 除外）一律用 deepseek-flash', enforcedBy: 'subagentModel', createdAt: at },
+          removedPolicyId: null,
+        },
+      }])
+      for (const event of locked) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+    }
+
     // P7 决策记录演示（?decisions=1）。
     if (decisionsDemo) {
       // 正文里的日期换成核心时钟的本地日期，与记录的 date 一致。
@@ -1308,6 +1346,10 @@ export function createLiveCore(
       const events = await ports.events.read()
       const plans = await store.snapshot()
       return activityEntries(events, { plans, workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) })
+    },
+
+    async runParamChanges() {
+      return runParamChanges(await ports.events.read())
     },
 
     async decisions() {
