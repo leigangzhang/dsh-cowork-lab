@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: delivered
+status: accepted
 writeSet: [src/core/studio.ts, src/core/activity.ts, src/core/work-item.ts, tests/rules/studio.pending, tests/rules/activity.pending, tests/rules/work-item-confirm.pending, tests/core/]
 accept: [npm run check]
 dependsOn: []
@@ -60,3 +60,7 @@ created: 2026-12-06
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。复跑 check 616 / 616、todo 0；diff 只在 writeSet 内（三个核心文件、删三个 .pending），协议和用例没动。
