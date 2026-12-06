@@ -25,6 +25,8 @@ import {
   anchorFromRange,
   createInboxResolver,
   createMergeFlow,
+  createInterjections,
+  InterjectionError,
   createOrchestrator,
   createPatchCommands,
   createPlanStore,
@@ -470,6 +472,8 @@ export interface LiveCore {
   studioSnapshot(): Promise<LiveStudioSnapshot>
   /** 活动流（T-0046，GET /activity 的原型）：全部事件 → activityEntries，新的在前。 */
   activity(): Promise<readonly ActivityEntry[]>
+  /** 撤回一条插话（P7，POST /interjections/:id/revoke 的原型）；不能撤回时返回原因文本，成功为 null。 */
+  revokeInterjection(interjectionId: string): Promise<string | null>
 }
 
 /** 面板首屏快照 → 本地投影。 */
@@ -500,6 +504,8 @@ export function createLiveCore(
   const diagramError = options.diagramError ?? demoFlag('diagramError')
   // P7：?merge=1 时评审通过后停在 merge_ready，由模拟的合并锁与 git 合并（T1 走完整条合并流程）。
   const mergeDemo = demoFlag('merge')
+  // P7：?interject=1 时种子末尾插两句话（一条规则、一条新需求），活动流里可以撤回。
+  const interjectDemo = demoFlag('interject')
   const ports = createMemoryPorts(START)
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
@@ -529,6 +535,15 @@ export function createLiveCore(
     deferMerge: mergeDemo,
   })
   const mergeFlow = createMergeFlow({ projectId: PROJECT_ID, ports, store, mergeHost: new MemoryMergeHost(), newInboxItemId })
+  let interjectionSeq = 0
+  let interjectionPolicySeq = 0
+  const interjections = createInterjections({
+    projectId: PROJECT_ID,
+    ports,
+    store,
+    newInterjectionId: () => `J${++interjectionSeq}`,
+    newPolicyId: () => `PJ${++interjectionPolicySeq}`,
+  })
   const reconciler = createReconciler({ projectId: PROJECT_ID, ports, store, newInboxItemId })
   const resolver: InboxResolver = createInboxResolver({ projectId: PROJECT_ID, ports, store })
   const patches: PatchCommands = createPatchCommands({
@@ -1078,6 +1093,16 @@ export function createLiveCore(
       if (merged.status !== 'merged') throw new Error(`live 合并演示未合并：${merged.status}`)
     }
 
+    // P7 插话演示（?interject=1）：用户插一条规则、一条新需求，都直接执行。
+    if (interjectDemo) {
+      ports.clock.advance(60)
+      const policy = await interjections.interject({ planId: PLAN_ID, kind: 'policy', text: '提交信息一律用中文' })
+      if (!policy.ok) throw new Error(`live 插话演示（规则）失败：${policy.summary}`)
+      ports.clock.advance(60)
+      const request = await interjections.interject({ planId: PLAN_ID, kind: 'request', text: '收件箱再加一个按来源筛选' })
+      if (!request.ok) throw new Error(`live 插话演示（新需求）失败：${request.summary}`)
+    }
+
     // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。
     if (options.demoPatch === true) {
       const current = (await store.snapshot()).plans.get(PLAN_ID)
@@ -1209,6 +1234,18 @@ export function createLiveCore(
       const events = await ports.events.read()
       const plans = await store.snapshot()
       return activityEntries(events, { plans, workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) })
+    },
+
+    async revokeInterjection(interjectionId) {
+      try {
+        await interjections.revoke(interjectionId)
+        return null
+      } catch (error) {
+        if (!(error instanceof InterjectionError)) throw error
+        if (error.code === 'already_revoked') return '这条插话已经撤回过了'
+        if (error.code === 'not_revocable') return '已经生效，不能再撤回'
+        return '找不到这条插话'
+      }
     },
   }
 }

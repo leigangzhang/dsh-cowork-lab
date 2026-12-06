@@ -48,12 +48,12 @@ const LOW: PlanDraft = { goal: '导出功能', features: [fd('A')], tasks: [td('
 
 test('propose：空目标不写事件；成功写 plan.proposed 并给 plannerBrief', opts, async () => {
   const { ports, store, proposals } = setup()
-  const empty = await handleCoworkPlan(store, MASTER, { action: 'propose', goal: '  ' }, proposals)
+  const empty = await handleCoworkPlan(store, MASTER, { action: 'propose', goal: '  ' }, { proposals })
   assert.deepEqual(empty, { ok: false, planId: null, rev: null, status: null, summary: '目标不能为空', issues: [] })
   assert.equal(await ports.events.head(), 0)
 
   await store.importPlan({ draft: { goal: '旧计划', features: [fd('Z')], tasks: [td('T9', 'Z')] }, sourceRef: 'x' })
-  const r = await handleCoworkPlan(store, MASTER, { action: 'propose', goal: ' 导出功能 ', approval: 'auto' }, proposals)
+  const r = await handleCoworkPlan(store, MASTER, { action: 'propose', goal: ' 导出功能 ', approval: 'auto' }, { proposals })
   assert.equal(r.ok, true)
   assert.equal(r.planId, 'plan-2')
   assert.equal(r.summary, '已准备规划：plan-2（按风险与预算自动）。派生 planner 子代理并把 plannerBrief 交给它。')

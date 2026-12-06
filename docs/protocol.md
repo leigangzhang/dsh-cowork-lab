@@ -1,4 +1,4 @@
-# 协议 v1.2.0
+# 协议 v1.3.0
 
 代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
 
@@ -70,6 +70,8 @@
 
 图表与画布（P6）：`WorkItem.kind` 加 `diagram`（Mermaid 源码，Pele 渲染）和 `canvas`（Excalidraw 场景 JSON，规范化输出）。批注多一个元素锚点 `element`（`ElementAnchor { elementId, label, revision }`）：图表上点元素批注时同时有文字锚点（节点定义行）和元素锚点；画布批注只有元素锚点（`anchor` 为 null）。画布的模型修改走按元素建议 `suggestion.elements_proposed { suggestion: ElementSuggestion }`（一组 `ElementChange { elementId, baseVersion, element }`，整体接受或拒绝，接受与拒绝共用 `suggestion.resolved`）；用户保存走 `revise-canvas`，版本落后时按元素三方合并，两边都改的元素取用户这边并列进 conflicts。`WorkItemView` 多 `elementSuggestions`。
 
+插话（P7，1.3.0）：用户中途插话由 master 分成三类（`InterjectionKind`：decision / policy / request），经 `cowork_plan { action: 'interject' }` 交给插件直接执行，不先问。事件 `interjection.classified { interjection }`（`Interjection.effect`：forwarded 转发给任务的主题会话 / policy_added 记为规则，同一次 append 先写 `plan.policy_changed` / replan_requested 交规划器）与 `interjection.revoked { interjectionId }`。活动流条目带 `revoke` 时可撤回：转发的任务未结束、规则总可以、新需求在之后没有 `plan.patched` 前。规则见 `src/core/interjection.ts`。
+
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
 ## 6. 面板接口与 SSE
@@ -78,6 +80,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - P4 工作项路由：`GET /work-items/:workItemId`（右侧栏标签打开时读一次 `WorkItemView`）、`POST /work-items/:workItemId/annotations`、`POST /annotations/:threadId/replies | resolve | ask`、`POST /suggestions/:suggestionId/resolve`、`POST /work-items/:workItemId/revise`（带 baseRevision，过期拒绝）。
 - P6 路由：`POST /work-items/:workItemId/element-annotations`（图表、画布上点元素批注）、`POST /work-items/:workItemId/revise-canvas`（画布保存，回 `{ revision, mergedFrom, conflicts }`）。
 - P7 路由（1.1.0）：`POST /work-items/:workItemId/convert-to-canvas`（图表「转为画布」：面板把 Mermaid 换算成 Excalidraw 场景 JSON 后提交，核心建新的 canvas 工作项，回 `{ workItemId }`）。
+- P7 路由（1.3.0）：`POST /interjections/:interjectionId/revoke`（活动流「撤回」；不能撤回时回 `unknown` / `already_revoked` / `not_revocable`）。
 - SSE 事件名 `cowork.plan.events`；载荷 `PanelStreamEvent`：`hello`（带协议版本和 seq）→ `event`（领域事件原样推送）/ `resync`（要求重拉快照）/ `heartbeat`（15 秒）。
 - 断线重连：先 `GET /snapshot`，再从快照的 `seq` 之后续传。
 
@@ -129,5 +132,6 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 | 1.0.0 | 2026-12-06 | 冻结 |
 | 1.1.0 | 2026-12-06 | 新增路由 `POST /work-items/:workItemId/convert-to-canvas`（转为画布） |
 | 1.2.0 | 2026-12-06 | 规划器出整份计划：事件 `plan.proposed`；`cowork_plan propose` 加 `approval`（`PlanApprovalMode` always / auto）；`cowork_plan_submit kind = plan` 的 planId 取 propose 预留的 id。规则见 `src/core/plan-propose.ts` |
+| 1.3.0 | 2026-12-06 | 插话三类分流：`INTERJECTION_KINDS`、`Interjection`、事件 `interjection.classified / revoked`、`cowork_plan interject`、`ActivityEntry.revoke`、路由 `POST /interjections/:interjectionId/revoke`。规则见 `src/core/interjection.ts` |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。

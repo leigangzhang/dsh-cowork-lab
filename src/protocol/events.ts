@@ -12,6 +12,7 @@ import type {
   Feature,
   FeatureId,
   InboxItemId,
+  Interjection,
   IsoTime,
   Message,
   MessageId,
@@ -133,6 +134,10 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
     readonly assignmentId: AssignmentId
     readonly reason: 'done' | 'dispatch_failed' | 'cancelled' | 'session_lost' | 'rotated' | 'requeued'
   }
+  /** P7（1.3.0）：插话已分类并执行。 */
+  'interjection.classified': { readonly interjection: Interjection }
+  /** P7（1.3.0）：用户在活动流里撤回一条插话；撤回时插件已反做（撤规则、给会话发撤回、不再采纳补丁）。 */
+  'interjection.revoked': { readonly interjectionId: string }
   'message.posted': { readonly message: Message }
   'message.delivered': {
     readonly msgId: MessageId
@@ -183,6 +188,8 @@ export const EVENT_TYPES = [
   'assignment.dispatched',
   'assignment.progress',
   'assignment.released',
+  'interjection.classified',
+  'interjection.revoked',
   'message.posted',
   'message.delivered',
   'message.retracted',

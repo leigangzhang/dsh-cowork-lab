@@ -296,6 +296,8 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       // 这些事件不在 Projection 里，只推进 seq。
       case 'plan.validated':
       case 'plan.proposed':
+      case 'interjection.classified':
+      case 'interjection.revoked':
       case 'message.posted':
       case 'message.delivered':
       case 'message.retracted':

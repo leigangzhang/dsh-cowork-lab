@@ -17,6 +17,7 @@ import type {
   ArtifactRef,
   Autonomy,
   InboxItemId,
+  InterjectionKind,
   MessageId,
   MessagePriority,
   Plan,
@@ -79,6 +80,17 @@ export type CoworkPlanParams =
    * 子代理经 cowork_plan_submit(kind=patch) 交回补丁。本动作不改计划。
    */
   | { readonly action: 'replan'; readonly planId: PlanId; readonly reason: string; readonly taskIds?: readonly TaskId[] }
+  /**
+   * P7（1.3.0）：用户中途插话。master 分好类后调用，插件直接执行：decision 原话转发给 taskId 的主题会话（taskId 必填）；
+   * policy 新增计划规则；request 回 plannerBrief，master 随后派生 planner 子代理出补丁。
+   */
+  | {
+      readonly action: 'interject'
+      readonly planId: PlanId
+      readonly kind: InterjectionKind
+      readonly text: string
+      readonly taskId?: TaskId
+    }
   | { readonly action: 'approve'; readonly planId: PlanId; readonly rev: number }
   | { readonly action: 'pause'; readonly planId: PlanId; readonly reason: string }
   | { readonly action: 'resume'; readonly planId: PlanId }
