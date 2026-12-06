@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: delivered
+status: accepted
 writeSet: [package.json, package-lock.json, web/src/panel/diagram-view.tsx, web/src/panel/diagram-view-styles.ts, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-actions.ts, web/src/panel/live.ts, web/src/styles.ts, e2e/diagram.spec.ts, e2e/__screenshots__/diagram.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0038]
@@ -97,3 +97,7 @@ created: 2026-12-06
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。独立复跑 check 591 / 591、e2e 142 全过；改动都在 writeSet；看了分栏（亮宽）与错误态（暗宽）截图，三种视图、错误不清空预览符合工单。两个小问题并进 T-0040：演示图表路径用了 `.md`（应为 `.mmd`）；单栏预览时 SVG 放得过大，应与分栏一样按容器宽度适配（只缩不放）。

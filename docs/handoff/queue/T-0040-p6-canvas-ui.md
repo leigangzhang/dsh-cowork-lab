@@ -6,7 +6,7 @@ to: dsh
 kind: task
 phase: P6
 status: open
-writeSet: [package.json, package-lock.json, scripts/build.mjs, web/src/panel/canvas-view.tsx, web/src/panel/canvas-view-styles.ts, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-actions.ts, web/src/panel/live.ts, web/src/styles.ts, web/index.html, e2e/canvas.spec.ts, e2e/__screenshots__/canvas.spec.ts]
+writeSet: [web/src/panel/diagram-view.tsx, web/src/panel/diagram-view-styles.ts, e2e/diagram.spec.ts, e2e/__screenshots__/diagram.spec.ts, package.json, package-lock.json, scripts/build.mjs, web/src/panel/canvas-view.tsx, web/src/panel/canvas-view-styles.ts, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-actions.ts, web/src/panel/live.ts, web/src/styles.ts, web/index.html, e2e/canvas.spec.ts, e2e/__screenshots__/canvas.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0039]
 created: 2026-12-06
@@ -22,7 +22,8 @@ created: 2026-12-06
 4. **按元素建议**：右侧（窄屏在下方）列出 `elementSuggestions` 中 open 的：作者、理由、「改 N 处」；悬停一条时在画布上用 Excalidraw 的选中 / 高亮标出涉及的元素；「接受」「拒绝」调 `resolveSuggestion`。stale 的显示为「已失效」并不可操作。
 5. **元素批注**：选中一个元素 → 「批注」→ `addElementAnnotation`；批注圆点画在元素包围盒右上角（覆盖层，随画布平移缩放更新）；stale 的批注列在「元素已删除」分组里。「让主题修改」沿用已有 askTopic。
 6. **演示数据**：`?demo=live` 加一份 canvas 工作项（6–10 个元素，含文字），预置一条 open 的按元素建议和一条元素批注。
-7. **e2e**：`e2e/canvas.spec.ts` 覆盖：缩略图先出现、再换成画布；查看 / 编辑切换；接受建议后版本 + 1、元素改变；拒绝；加元素批注。截图基线：查看态（含建议列表）/ 编辑态 / 缩略图态 × 亮 / 暗 × 宽 / 窄（darwin）。Excalidraw 的随机种子、光标闪烁等不稳定因素要在测试里固定或遮罩。
+7. **T-0039 遗留（顺手修）**：演示图表工作项路径改成 `.mmd`；图表单栏预览的 SVG 按容器宽度适配（只缩不放），与分栏一致。为此 writeSet 加了 `web/src/panel/diagram-view.tsx`、`diagram-view-styles.ts` 和图表基线目录；图表基线按有意改动更新并在交付里列出。
+8. **e2e**：`e2e/canvas.spec.ts` 覆盖：缩略图先出现、再换成画布；查看 / 编辑切换；接受建议后版本 + 1、元素改变；拒绝；加元素批注。截图基线：查看态（含建议列表）/ 编辑态 / 缩略图态 × 亮 / 暗 × 宽 / 窄（darwin）。Excalidraw 的随机种子、光标闪烁等不稳定因素要在测试里固定或遮罩。
 
 ## 约束
 
