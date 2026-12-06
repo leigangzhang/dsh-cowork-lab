@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: open
+status: claimed
 writeSet: [web/src/panel/artifact-studio.tsx, web/src/panel/artifact-studio-styles.ts, e2e/studio.spec.ts, e2e/__screenshots__/studio.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
