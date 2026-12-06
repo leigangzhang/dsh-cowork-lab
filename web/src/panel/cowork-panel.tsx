@@ -9,6 +9,7 @@ import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
 import type { HostContext, SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
+import { ArtifactStudio } from './artifact-studio.tsx'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
 import { planViewData } from './plan-view-data.ts'
@@ -20,7 +21,7 @@ import { TopicList } from './topic-list.tsx'
 export const PANEL_TABS = [
   { id: 'plan', label: '计划', empty: '还没有计划。在主会话里描述目标，或导入一份外部计划。' },
   { id: 'topics', label: '主题', empty: '还没有主题。' },
-  { id: 'work-items', label: '工作项', empty: '还没有工作项。' },
+  { id: 'work-items', label: '工作项', empty: '还没有工作项。主题产出文档、图表或画布后，会出现在这里。' },
   { id: 'memory', label: '项目记忆', empty: '项目记忆为空。' },
   { id: 'activity', label: '活动', empty: '还没有活动。' },
 ] as const
@@ -69,8 +70,11 @@ export function CoworkPanel({
     ? planViewData(liveState.projection, livePlan.planId, live.now())
     : null
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
-  // live 的计划页与项目记忆有真实投影时不再显示通用空状态；演示数据保持现行基线。
+  const studioEmpty = typeof window !== 'undefined'
+    && new URLSearchParams(window.location.search).get('studio') === 'empty'
+  // live 的计划页、工作项与项目记忆有真实投影时不再显示通用空状态；演示数据保持现行基线。
   const emptyHidden = (tab.id === 'plan' && live !== null)
+    || (tab.id === 'work-items' && live !== null)
     || (tab.id === 'topics' && demo !== null)
     || (tab.id === 'memory' && live !== null)
   return (
@@ -121,6 +125,15 @@ export function CoworkPanel({
           </>
         ) : null}
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
+        {tab.id === 'work-items' && live !== null ? (
+          <ArtifactStudio
+            live={live}
+            seq={liveState.projection.seq}
+            plans={[...liveState.projection.plans.values()]}
+            tasks={[...liveState.projection.tasks.values()]}
+            forceEmpty={studioEmpty}
+          />
+        ) : null}
         {tab.id === 'memory' && live !== null && liveState.loaded ? (
           <ProjectMemory plans={[...liveState.projection.plans.values()]} emptyText={tab.empty} />
         ) : null}
