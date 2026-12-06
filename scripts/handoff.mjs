@@ -97,7 +97,7 @@ function create(opts) {
   for (const key of ['from', 'to', 'kind', 'title', 'slug']) {
     if (typeof opts[key] !== 'string') throw new Error(`缺少 --${key}`)
   }
-  if (!PARTIES.includes(opts.from) || !PARTIES.includes(opts.to) || opts.from === opts.to) throw new Error('--from / --to 必须是 claude 与 dsh 之一，且不同')
+  if (!PARTIES.includes(opts.from) || !PARTIES.includes(opts.to) || (opts.from === opts.to && opts.from !== 'claude')) throw new Error('--from / --to 必须是 claude 与 dsh 之一；只有 claude 可以派给自己（P7 起）')
   if (!KINDS.includes(opts.kind)) throw new Error(`--kind 必须是 ${KINDS.join(' / ')}`)
   mkdirSync(QUEUE, { recursive: true })
   const max = tickets().reduce((n, { file }) => Math.max(n, Number(file.slice(2, 6))), 0)
@@ -145,7 +145,7 @@ function check() {
     if (!file.startsWith(`${meta.id}-`)) problems.push(`${file}：文件名与 id ${meta.id} 不一致`)
     if (ids.has(meta.id)) problems.push(`${file}：重复的 id ${meta.id}`)
     ids.add(meta.id)
-    if (!PARTIES.includes(meta.from) || !PARTIES.includes(meta.to) || meta.from === meta.to) problems.push(`${file}：from / to 不合法`)
+    if (!PARTIES.includes(meta.from) || !PARTIES.includes(meta.to) || (meta.from === meta.to && meta.from !== 'claude')) problems.push(`${file}：from / to 不合法`)
     if (!KINDS.includes(meta.kind)) problems.push(`${file}：kind 不合法：${meta.kind}`)
     if (!STATUSES.includes(meta.status)) problems.push(`${file}：status 不合法：${meta.status}`)
     for (const key of ['writeSet', 'accept', 'dependsOn']) if (meta[key] !== undefined && !Array.isArray(meta[key])) problems.push(`${file}：${key} 必须是 [ … ] 列表`)
