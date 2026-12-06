@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: claimed
+status: delivered
 writeSet: [web/src/host/shell.tsx, web/src/host/host-sim.ts, web/src/main.tsx, web/src/panel/artifact-studio.tsx, web/src/panel/artifact-studio-styles.ts, web/src/panel/cowork-panel.tsx, web/src/panel/live.ts, web/src/styles.ts, e2e/studio.spec.ts, e2e/shell.spec.ts, e2e/__screenshots__/studio.spec.ts, e2e/__screenshots__/shell.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0043]
@@ -34,5 +34,78 @@ created: 2026-12-06
 - 更新的旧基线在交付里逐个列出。
 
 ## 交付
+
+### 2026-12-06（第 1 轮，DSH）
+
+**npm run check**（`ecf0399`，typecheck 核心 + 前端后跑全部测试）
+
+```
+1..618
+# tests 618
+# suites 0
+# pass 616
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 2
+```
+
+todo 2 来自上游 T-0047 的 `tests/rules/studio-update.pending`，不在本工单 writeSet 内；本工单没有新增 todo。
+
+**npm run e2e**（`ecf0399`）
+
+```
+189 passed (24.1s)
+```
+
+`studio.spec.ts` 10 条行为 + 16 张截图，`shell.spec.ts` 5 条行为 + 4 张截图；全量 189 条全部通过。
+
+**提交**
+
+- `ecf0399` feat(panel): add Chat / Cowork main area and move Artifact studio left
+
+**更新的旧基线（darwin，16 张）**
+
+- `e2e/__screenshots__/shell.spec.ts/shell-light-wide-darwin.png`
+- `e2e/__screenshots__/shell.spec.ts/shell-dark-wide-darwin.png`
+- `e2e/__screenshots__/shell.spec.ts/shell-light-narrow-darwin.png`
+- `e2e/__screenshots__/shell.spec.ts/shell-dark-narrow-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-default-light-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-default-dark-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-default-light-narrow-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-default-dark-narrow-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-filtered-light-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-filtered-dark-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-filtered-light-narrow-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-filtered-dark-narrow-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-empty-light-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-empty-dark-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-empty-light-narrow-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-empty-dark-narrow-darwin.png`
+
+**新增基线（darwin，4 张，列表视图）**
+
+- `e2e/__screenshots__/studio.spec.ts/studio-list-light-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-list-dark-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-list-light-narrow-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-list-dark-narrow-darwin.png`
+
+代表截图：
+
+- `e2e/__screenshots__/studio.spec.ts/studio-default-light-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-list-dark-wide-darwin.png`
+- `e2e/__screenshots__/studio.spec.ts/studio-empty-light-narrow-darwin.png`
+
+**diff 摘要**
+
+- `web/src/host/shell.tsx`、`web/src/host/host-sim.ts`、`web/src/main.tsx`：左侧主区标题行「主会话 <项目名>」+ 下划线 Chat / Cowork 标签；`?main=cowork` 初始打开 Cowork；新增右侧 Cowork 面板的切换请求（报告卡 → 计划 / 收件箱条目，并自动展开对应行）。`?main=` 缺省且带其他 demo 的 URL 仍走旧的主会话占位，否则 canvas / diagram / inbox / work-item-tab 等 writeSet 外的全页截图会全部变化；工作室截图与演示统一走 `?demo=live&main=cowork`。
+- `web/src/panel/artifact-studio.tsx`、`artifact-studio-styles.ts`：重写为工作室卡片网格 / 列表——标题与关联计数、网格 / 列表切换、添加资料表单、类别与来源两组筛选、按类别着色的缩略区（工作项复用三种缩略图，报告三节点连线，输出文件名，上传扩展名，链接「↗ 链接」）、`类别 · subtype` + HH:MM + 标题 + subtitle + 操作链接、内联删除确认、资料预览、拖放上传、底部提示；`StudioError` 四个码映射中文提示。
+- `web/src/panel/live.ts`：接 `projectStudioAssets` / `studioEntries` / `createStudioCommands`，新增 `studioSnapshot()` 与 `studioCommands`；工作室演示种子补输出（导出示例页）、上传（竞品导出流程.png）、链接（RFC 4180）各一条，并提交一份重规划提案；只在 `main=cowork` 时种，避免其他演示多出收件箱条目。
+- `web/src/panel/cowork-panel.tsx`：从「工作项」标签移除旧工作室（该标签交给 T-0045），消费面板切换请求。
+- `web/src/styles.ts`：左侧主区标题、标签、正文与 Chat 占位样式。
+- `e2e/studio.spec.ts` 重写（类别计数、两组筛选、网格 / 列表、添加链接、非法链接、删除、拖放、工作项开标签、报告切收件箱、空状态、4 态截图）；`e2e/shell.spec.ts` 加主区 Chat 默认 / 切 Cowork / `?main=cowork` 并更新基线。
+- 未改 `src/protocol/`、`src/core/`、规则用例；所有改动都在 writeSet 内。
+
+**协议缺口 / 用例异议**：无。设计稿里资料的「编辑」按工单未做。
 
 ## 评审
