@@ -87,6 +87,7 @@ test('甘特：受阻条加 danger 标记并写「受阻」；待审核标记没
   await openGantt(page)
   await expect(page.getByTestId('gantt-bar-T1')).toHaveAttribute('data-blocked', 'true')
   await expect(page.getByTestId('gantt-note-T1')).toHaveText('受阻')
+  await expect(page.getByTestId('gantt-note-T1')).toHaveAttribute('data-placement', 'after')
   await expect(page.getByTestId('plan-gantt')).not.toContainText('待审核')
 })
 
@@ -95,11 +96,13 @@ test('甘特：适应把时间轴缩到面板宽度、不横向滚动', async ({
   await openGantt(page)
   const scroll = page.getByTestId('gantt-scroll')
   expect(await scroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true)
+  await expect(page.getByTestId('gantt-note-T1')).toHaveAttribute('data-placement', 'below')
 
   await page.getByTestId('gantt-fit').click()
   await expect(page.getByTestId('gantt-fit')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByTestId('plan-gantt')).toHaveAttribute('data-fit', 'true')
   expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await expect(page.getByTestId('gantt-note-T1')).toHaveAttribute('data-placement', 'after')
 
   await page.getByTestId('gantt-fit').click()
   expect(await scroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true)
@@ -109,6 +112,7 @@ test('甘特：跨度超过一天时天刻度可用，刻度按天', async ({ pa
   await openGanttDay(page, 'light')
   await expect(page.getByTestId('gantt-eta')).toContainText('12/6')
   await expect(page.getByTestId('gantt-axis')).toContainText('12/6')
+  await expect(page.getByTestId('gantt-note-T1')).toHaveAttribute('data-placement', 'below')
 })
 
 for (const theme of ['light', 'dark'] as const) {

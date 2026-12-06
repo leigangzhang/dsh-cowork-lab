@@ -58,11 +58,11 @@ export const PLAN_GANTT_CSS = `
 
 .cwl-gantt-bar[data-blocked="true"] { box-shadow: inset 0 0 0 1.5px var(--cwk-danger); }
 .cwl-gantt .cwl-gantt-note { padding-left: 6px; }
-.cwl-gantt-note[data-align="end"] {
-  padding: 0 4px;
-  border-radius: var(--cwk-radius-xs);
-  background: var(--cwk-surface);
-}
+.cwl-gantt-note[data-placement="before"] { padding-left: 0; padding-right: 6px; }
+.cwl-gantt-note[data-placement="below"] { top: 23px; padding-left: 4px; }
+/* 状态文字放到条下方时这一行加高，避免压到下一行的条。 */
+.cwl-gantt-label[data-note-below="true"],
+.cwl-gantt-track[data-note-below="true"] { height: 40px; }
 .cwl-gantt-note-danger { color: var(--cwk-danger); text-decoration: none; }
 `
 
