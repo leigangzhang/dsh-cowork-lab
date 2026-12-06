@@ -11,6 +11,8 @@ import { CANVAS_CSS } from './panel/canvas-view-styles.ts'
 import { ARTIFACT_STUDIO_CSS } from './panel/artifact-studio-styles.ts'
 import { ANNOTATION_CSS } from './panel/annotation-styles.ts'
 import { BLOCK_EDITOR_CSS } from './panel/block-editor-styles.ts'
+import { WORK_ITEM_LIST_CSS } from './panel/work-item-list-styles.ts'
+import { ACTIVITY_STREAM_CSS } from './panel/activity-stream-styles.ts'
 import { COWORK_ALIASES, COWORK_DARK_OVERRIDES, type CoworkColorRole } from './shared/theme.ts'
 
 /**
@@ -151,4 +153,4 @@ const GALLERY_CSS = `
 }
 `
 
-export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${DAG_CSS}\n${DIAGRAM_CSS}\n${CANVAS_CSS}\n${ARTIFACT_STUDIO_CSS}\n${ANNOTATION_CSS}\n${BLOCK_EDITOR_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`
+export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${DAG_CSS}\n${DIAGRAM_CSS}\n${CANVAS_CSS}\n${ARTIFACT_STUDIO_CSS}\n${ANNOTATION_CSS}\n${BLOCK_EDITOR_CSS}\n${WORK_ITEM_LIST_CSS}\n${ACTIVITY_STREAM_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`

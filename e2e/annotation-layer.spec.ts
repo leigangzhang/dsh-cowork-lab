@@ -105,7 +105,7 @@ test('批注卡：展开后回复、让主题修改、解决', async ({ page }) 
 
   await page.getByTestId('annotation-resolve-TH1').click()
   await expect(card).toHaveCount(0)
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('0 条批注')
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 0')
   await page.getByTestId('annotation-resolved-toggle').click()
   await expect(page.getByTestId('annotation-resolved')).toContainText('这句话有点长')
 })
@@ -125,7 +125,7 @@ test('选中工具条：选中文字加批注、提建议', async ({ page }) => 
   const added = page.getByTestId('annotation-card-TH2')
   await expect(added).toHaveAttribute('data-active', 'true')
   await expect(added).toContainText('token 是本任务用量吗？')
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('2 条批注')
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 2')
 
   // 跨行内代码的选区：源码里是「`ts`」之外的普通段落，这里选表格一格。
   await selectText(page, '扣除宿主睡眠')
@@ -134,7 +134,7 @@ test('选中工具条：选中文字加批注、提建议', async ({ page }) => 
   await page.getByTestId('annotation-draft-input').fill('扣除宿主睡眠与卡住')
   await page.getByTestId('annotation-draft-save').click()
   await expect(page.getByTestId('suggestion-card-SG3')).toContainText('扣除宿主睡眠与卡住')
-  await expect(page.getByTestId('work-item-suggestion-count')).toHaveText('3 条待处理建议')
+  await expect(page.getByTestId('work-item-tab')).toHaveAttribute('data-suggestions', '3')
 
   // Escape 取消正在写的批注。
   await selectText(page, '窄面板')
@@ -155,7 +155,7 @@ test('接受建议：文档版本 + 1，原文被替换的批注收进「找不�
   await expect(page.getByTestId('annotation-stale')).toContainText('原文已改动')
   // 另一条建议随改动重定位，仍可处理。
   await expect(page.getByTestId('suggestion-card-SG2')).toBeVisible()
-  await expect(page.getByTestId('work-item-suggestion-count')).toHaveText('1 条待处理建议')
+  await expect(page.getByTestId('work-item-tab')).toHaveAttribute('data-suggestions', '1')
 })
 
 test('修订视图：建议叠在源码上，拒绝后消失', async ({ page }) => {
@@ -209,7 +209,7 @@ test('编辑态：点块就地编辑，保存后版本 + 1，批注随改动重�
 
   await page.getByTestId('work-item-mode-read').click()
   await expect(page.getByTestId('annotation-moved-TH1')).toHaveText('位置已更新')
-  await expect(page.getByTestId('work-item-suggestion-count')).toHaveText('2 条待处理建议')
+  await expect(page.getByTestId('work-item-tab')).toHaveAttribute('data-suggestions', '2')
 })
 
 for (const theme of ['light', 'dark'] as const) {

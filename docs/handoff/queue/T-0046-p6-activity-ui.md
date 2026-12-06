@@ -5,7 +5,7 @@ from: claude
 to: claude
 kind: task
 phase: P6
-status: open
+status: accepted
 writeSet: [web/src/panel/activity-stream.tsx, web/src/panel/activity-stream-styles.ts, web/src/panel/cowork-panel.tsx, web/src/panel/live.ts, web/src/host/host-sim.ts, web/src/styles.ts, e2e/activity.spec.ts, e2e/__screenshots__/activity.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0044, T-0045]
@@ -30,4 +30,18 @@ created: 2026-12-06
 
 ## 交付
 
+### 2026-12-06（Claude，云端）
+
+Claude（云端）自写自验。
+
+- 新 `web/src/panel/activity-stream.tsx`、`activity-stream-styles.ts`；`live.ts` 加 `activity()`（GET /activity 的原型，核心 `activityEntries`）。头部「活动流 · 实时」与「Artifact 工作室」（经 host-sim 新加的 `mainAreaNavigation` 把左侧主区切到 Cowork）；类别 Chip；按天分组 + `N 条`；类别色点、HH:MM、label、text、detail + 目标链接（收件箱 / 计划 / 查看 / 工作室）；默认 7 条，「更早 N 条 ›」展开；底部说明。
+- **偏差**：live 种子里没有合并事件（`cause = merged` 只在评审通过时产生，种子任务走 reviewPolicy none），所以现在四类有数据、「合并」筛选显示空提示。P7 第 6 项（模拟合并锁，done → merge_ready → done）会把合并事件放进种子，届时补断言与基线。
+- e2e：新 `activity.spec.ts`（3 条行为 + 12 张基线）。
+
+check 618/618、todo 0；e2e 228 全过（linux）。darwin 基线待本机更新。
+
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过（P7 起全部由 Claude 写，自写自验）。

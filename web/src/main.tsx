@@ -29,8 +29,6 @@ const params = new URLSearchParams(window.location.search)
 const demoParam = params.get('demo')
 const demo = demoParam === 'p1' ? P1_DEMO : demoParam === 'p2' ? P2_DEMO : null
 const mainParam = params.get('main')
-// T-0044：无 demo 或显式 ?main= 才启用新的左侧主区；其他演示保留旧的占位，截图基线不变。
-const showMainArea = mainParam !== null || demoParam === null
 const live = demoParam === 'live'
   ? createLiveCore(stream, {
     demoPatch: params.get('patch') === '1',
@@ -48,6 +46,7 @@ if (live !== null) {
 sidebarRightTabs.register({
   id: 'cowork',
   title: 'Cowork',
+  icon: 'cowork',
   render: (context) => <CoworkPanel context={context} stream={stream} demo={demo} live={live} />,
 })
 
@@ -60,7 +59,7 @@ if (view === 'gallery') {
   createRoot(container).render(<BlockEditorDemo />)
 } else {
   createRoot(container).render(
-    <HostShell context={host} live={live} stream={stream} showMainArea={showMainArea} />,
+    <HostShell context={host} live={live} stream={stream} />,
   )
   if (live === null) {
     stream.open()

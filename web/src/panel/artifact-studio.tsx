@@ -5,7 +5,7 @@
  *   收到任意项目事件后按 seq 重读。
  * - 类别筛选（全部 / 报告 / 决策记录 / 工作项 / 输出 / 输入，带计数）与来源筛选（全部 / 已关联会话 / 未绑定）。
  * - 网格 / 列表两种视图；卡片缩略区按类别着色，工作项沿用 T-0041 的三种缩略图。
- * - 操作：工作项与报告「查看」，资料「打开 / 预览」「删除」（内联确认），「+ 添加资料」表单，
+ * - 操作：工作项与报告「查看」，资料「打开 / 预览」「编辑」（T-0048，卡片上就地展开）「删除」（内联确认），「+ 添加资料」表单，
  *   拖文件进来登记为未绑定输入资料（原型不存文件内容）。
  * - 工作项标签复用 host-sim 的 openWorkItem；报告切到右侧 Cowork 面板的计划 / 收件箱。
  */
@@ -80,6 +80,7 @@ function studioErrorMessage(error: unknown): string {
       case 'invalid_link': return '链接资料必须以 http:// 或 https:// 开头。'
       case 'duplicate': return '这个地址已经登记过了。'
       case 'unknown_asset': return '资料不存在，可能已被删除。'
+      case 'no_change': return '没有改动。'
     }
   }
   return '操作失败，请重试。'
@@ -327,6 +328,12 @@ export function ArtifactStudio({
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [deleteId, setDeleteId] = useState<string | null>(null)
+  // T-0048：资料卡就地编辑。
+  const [editId, setEditId] = useState<string | null>(null)
+  const [editRole, setEditRole] = useState<'input' | 'output'>('input')
+  const [editTitle, setEditTitle] = useState('')
+  const [editLocation, setEditLocation] = useState('')
+  const [editError, setEditError] = useState<string | null>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -438,6 +445,33 @@ export function ArtifactStudio({
       setDeleteId(null)
       if (previewId === assetId) setPreviewId(null)
     })
+  }
+
+  const startEdit = (asset: StudioAsset): void => {
+    setEditId(asset.assetId)
+    setEditRole(asset.role)
+    setEditTitle(asset.title)
+    setEditLocation(asset.location)
+    setEditError(null)
+    setDeleteId(null)
+  }
+
+  const saveEdit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    if (live === null || editId === null || busy) return
+    setEditError(null)
+    setBusy(true)
+    try {
+      await live.studioCommands.updateAsset({ assetId: editId, role: editRole, title: editTitle, location: editLocation })
+      setEditId(null)
+      // 改了角色：当前停在旧类别时跟着切过去，卡片不会凭空消失。
+      if (category === 'input' || category === 'output') setCategory(editRole)
+      reload()
+    } catch (error) {
+      setEditError(studioErrorMessage(error))
+    } finally {
+      setBusy(false)
+    }
   }
 
   const openEntry = (entry: StudioEntry): void => {
@@ -682,6 +716,60 @@ export function ArtifactStudio({
                       {formatClock(entry.at, utcOffsetMinutes)}
                     </time>
                   </div>
+                  {asset !== undefined && editId === asset.assetId ? (
+                    <form
+                      className="cwl-studio-form cwl-studio-edit"
+                      data-testid={`studio-edit-${entry.entryId}`}
+                      onSubmit={saveEdit}
+                    >
+                      <div className="cwl-studio-segments" role="group" aria-label="资料角色">
+                        {(['input', 'output'] as const).map((role) => (
+                          <Button
+                            key={role}
+                            variant="ghost"
+                            className="cwl-studio-segment"
+                            testId={`studio-edit-role-${role}`}
+                            ariaPressed={editRole === role}
+                            onClick={() => setEditRole(role)}
+                          >
+                            {role === 'input' ? '输入' : '输出'}
+                          </Button>
+                        ))}
+                      </div>
+                      <label className="cwl-studio-field">
+                        <span>标题</span>
+                        <Input
+                          label="资料标题"
+                          value={editTitle}
+                          onValue={setEditTitle}
+                          className="cwl-input"
+                          testId="studio-edit-title"
+                        />
+                      </label>
+                      <label className="cwl-studio-field">
+                        <span>地址</span>
+                        <Input
+                          label="资料地址"
+                          value={editLocation}
+                          onValue={setEditLocation}
+                          className="cwl-input"
+                          testId="studio-edit-location"
+                        />
+                      </label>
+                      {editError === null ? null : (
+                        <p className="cwl-studio-error" role="alert" data-testid="studio-edit-error">{editError}</p>
+                      )}
+                      <div className="cwl-studio-form-actions">
+                        <Button variant="primary" className="cwl-btn" type="submit" testId="studio-edit-save" disabled={busy}>
+                          保存
+                        </Button>
+                        <Button variant="ghost" className="cwl-btn" testId="studio-edit-cancel" onClick={() => setEditId(null)}>
+                          取消
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
                   <h3 className="cwl-studio-card-title" title={entry.title}>{entry.title}</h3>
                   <p className="cwl-studio-card-subtitle">{entry.subtitle}</p>
                   <div className="cwl-studio-actions">
@@ -704,6 +792,14 @@ export function ArtifactStudio({
                           onClick={() => openEntry(entry)}
                         >
                           {asset.source === 'link' ? '打开' : '预览'}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          className="cwl-studio-action"
+                          testId={`studio-edit-open-${entry.entryId}`}
+                          onClick={() => startEdit(asset)}
+                        >
+                          编辑
                         </Button>
                         {isDeleting ? (
                           <>
@@ -738,6 +834,8 @@ export function ArtifactStudio({
                       </>
                     ) : null}
                   </div>
+                    </>
+                  )}
                 </div>
               </article>
             )

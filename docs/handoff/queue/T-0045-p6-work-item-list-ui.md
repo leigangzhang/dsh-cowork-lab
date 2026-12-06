@@ -5,7 +5,7 @@ from: claude
 to: claude
 kind: task
 phase: P6
-status: open
+status: accepted
 writeSet: [web/src/panel/work-item-list.tsx, web/src/panel/work-item-list-styles.ts, web/src/panel/cowork-panel.tsx, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-actions.ts, web/src/host/work-item-tab-view.tsx, web/src/host/host-sim.ts, web/src/host/shell.tsx, web/src/main.tsx, web/src/panel/live.ts, web/src/styles.ts, e2e/work-item-list.spec.ts, e2e/work-item-tab.spec.ts, e2e/__screenshots__/work-item-list.spec.ts, e2e/__screenshots__/work-item-tab.spec.ts, e2e/__screenshots__/shell.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0044]
@@ -32,4 +32,20 @@ created: 2026-12-06
 
 ## 交付
 
+### 2026-12-06（Claude，云端）
+
+Claude（云端）自写自验。
+
+- 新 `web/src/panel/work-item-list.tsx`、`work-item-list-styles.ts`：阶段 Chip（全部 / 待确认 / 需反馈 / 进行中，带计数）、搜索、按阶段分组、已完成虚线框展开、种类徽标（MD / 图 / 画）、副标题、相对时间、已打开标签的行高亮、底部实时说明。`useWorkItemSummaries` 供列表与宿主壳共用。
+- 宿主标签：`SidebarTabSpec` 加可选 `icon`、`badge`；Cowork 标签带蓝色小方块与「待确认 + 需反馈」计数，工作项标签带种类小图标（壳按工作项查种类）。Cowork 面板在右侧栏切走再切回时记住上次的内部标签（之前会回到「计划」）。
+- 工作项标签头：`<path> · 工作项 · <任务标题> <taskId>`；模式分段 阅读 / 编辑 / 源码 / 修订（**修订保留为第四段**：把建议叠进阅读态要重写批注层锚点布局，成本高）；「批注 N」开关批注栏；主按钮「确认」接 `confirm`，当前版本已确认显示「已确认」并禁用；底部 `实时 · r<revision>`。新增「源码」只读行号视图。
+- e2e：新 `work-item-list.spec.ts`（5 条行为 + 12 张基线）；`work-item-tab`、`annotation-layer`、`canvas`、`diagram` 的计数断言改为新标签头（`批注 N`、`data-suggestions`）。
+- 种子里没有「需反馈」的工作项，计数为 0；没为此改种子。
+
+check 618/618、todo 0；e2e 228 全过（linux）。darwin 基线待本机更新。
+
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过（P7 起全部由 Claude 写，自写自验）。

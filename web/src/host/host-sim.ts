@@ -30,6 +30,10 @@ export interface HostContext {
 export interface SidebarTabSpec {
   readonly id: string
   readonly title: string
+  /** 标签前的小图标（T-0045）：Cowork 固定标签用 'cowork'；工作项标签用种类，缺省时宿主壳按工作项查。 */
+  readonly icon?: 'cowork' | 'markdown' | 'diagram' | 'canvas'
+  /** 计数徽标；0 或缺省不显示。 */
+  readonly badge?: number
   readonly render: (context: HostContext) => ReactElement
 }
 
@@ -165,6 +169,29 @@ export const coworkPanelNavigation = {
   },
   getSnapshot(): CoworkPanelRequest {
     return coworkPanelRequest
+  },
+}
+
+/** 左侧主区的切换请求（T-0046）：活动流的「Artifact 工作室」链接、资料条目的「工作室」。 */
+export interface MainAreaRequest {
+  readonly tab: 'chat' | 'cowork'
+  readonly nonce: number
+}
+
+let mainAreaRequest: MainAreaRequest = { tab: 'chat', nonce: 0 }
+const mainAreaListeners = new Set<() => void>()
+
+export const mainAreaNavigation = {
+  open(tab: 'chat' | 'cowork'): void {
+    mainAreaRequest = { tab, nonce: mainAreaRequest.nonce + 1 }
+    for (const listener of mainAreaListeners) listener()
+  },
+  subscribe(listener: () => void): () => void {
+    mainAreaListeners.add(listener)
+    return () => mainAreaListeners.delete(listener)
+  },
+  getSnapshot(): MainAreaRequest {
+    return mainAreaRequest
   },
 }
 

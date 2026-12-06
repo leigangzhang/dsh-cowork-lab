@@ -30,12 +30,12 @@ test('工作项标签：从计划列表打开，正文、行号块与计数来�
   await openWorkItem(page)
 
   await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveText('列表视图')
-  await expect(page.getByTestId('work-item-title')).toHaveText('列表视图')
+  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toContainText('列表视图')
+  await expect(page.getByTestId('work-item-crumb')).toContainText('· 工作项 · ')
   await expect(page.getByTestId('work-item-path')).toHaveText('docs/p2-board.md')
   await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('1 条批注')
-  await expect(page.getByTestId('work-item-suggestion-count')).toHaveText('2 条待处理建议')
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 1')
+  await expect(page.getByTestId('work-item-tab')).toHaveAttribute('data-suggestions', '2')
 
   const body = page.getByTestId('work-item-body')
   await expect(body.locator('[data-source-line-start]').first()).toBeVisible()

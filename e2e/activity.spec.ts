@@ -1,0 +1,92 @@
+/**
+ * P6 补充：右侧 Cowork 面板「活动」标签（T-0046）。数据在 ?demo=live：计划、主题、资料、规则四类
+ * （合并类在 P7 第 6 项模拟合并锁后进种子）。默认显示最近 7 条，其余收进「更早 N 条」。
+ * 截图基线：默认 / 筛选后 / 展开 × 亮 / 暗 × 宽 / 窄。
+ */
+import { expect, test, type Page } from '@playwright/test'
+
+const VIEWPORTS = {
+  wide: { width: 1440, height: 900 },
+  narrow: { width: 1024, height: 720 },
+} as const
+
+async function openActivity(page: Page, theme: 'light' | 'dark' = 'light'): Promise<void> {
+  await page.goto(`/?hb=0&demo=live&theme=${theme}`)
+  await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+  await expect(page.getByTestId('plan-views')).toBeVisible()
+  await page.getByTestId('panel-tab-activity').click()
+  await expect(page.getByTestId('activity-stream')).toHaveAttribute('data-loaded', 'true')
+}
+
+const rows = (page: Page) => page.getByTestId('activity-stream').locator('.cwl-act-row')
+
+test('活动流：按天分组，默认 7 条，展开更早', async ({ page }) => {
+  await openActivity(page)
+  await expect(page.locator('.cwl-act-day').first()).toContainText('今天')
+  await expect(rows(page)).toHaveCount(7)
+  const more = page.getByTestId('activity-more')
+  await expect(more).toHaveText(/更早 \d+ 条/)
+  const total = 7 + Number((await more.innerText()).match(/\d+/)?.[0])
+  await expect(page.locator('.cwl-act-day-count').first()).toHaveText(`${total} 条`)
+  await more.click()
+  await expect(rows(page)).toHaveCount(total)
+  await expect(page.getByTestId('activity-more')).toHaveCount(0)
+  for (const category of ['plan', 'topic', 'asset', 'rule']) {
+    await expect(page.locator(`.cwl-act-row[data-category="${category}"]`).first()).toBeVisible()
+  }
+})
+
+test('活动流：类别筛选', async ({ page }) => {
+  await openActivity(page)
+  await page.getByTestId('activity-filter-rule').click()
+  await expect(rows(page)).toHaveCount(1)
+  await expect(rows(page).first()).toContainText('新规则 r1：不要改 docs/protocol.md')
+  await page.getByTestId('activity-filter-topic').click()
+  await expect(page.locator('.cwl-act-row:not([data-category="topic"])')).toHaveCount(0)
+  await page.getByTestId('activity-filter-merge').click()
+  await expect(page.getByTestId('activity-none')).toBeVisible()
+})
+
+test('活动流：链接跳转到工作项、计划与左侧工作室', async ({ page }) => {
+  await openActivity(page)
+  const workItemRow = page.locator('.cwl-act-row', { hasText: '列表视图 有新建议' }).first()
+  await workItemRow.getByRole('button', { name: '查看' }).click()
+  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveAttribute('aria-selected', 'true')
+
+  await page.getByTestId('sidebar-tab-cowork').click()
+  await expect(page.getByTestId('activity-stream')).toBeVisible()
+  await page.getByTestId('activity-filter-rule').click()
+  await rows(page).first().getByRole('button', { name: '计划' }).click()
+  await expect(page.getByTestId('plan-views')).toBeVisible()
+
+  await page.getByTestId('panel-tab-activity').click()
+  await page.getByTestId('activity-open-studio').click()
+  await expect(page.getByTestId('artifact-studio')).toBeVisible()
+})
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const [size, viewport] of Object.entries(VIEWPORTS)) {
+    test(`截图基线：默认 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await openActivity(page, theme)
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`activity-default-${theme}-${size}.png`, { fullPage: true })
+    })
+
+    test(`截图基线：筛选后 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await openActivity(page, theme)
+      await page.getByTestId('activity-filter-topic').click()
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`activity-filtered-${theme}-${size}.png`, { fullPage: true })
+    })
+
+    test(`截图基线：展开 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await openActivity(page, theme)
+      await page.getByTestId('activity-more').click()
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`activity-expanded-${theme}-${size}.png`, { fullPage: true })
+    })
+  }
+}

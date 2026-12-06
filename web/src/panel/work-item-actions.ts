@@ -20,6 +20,8 @@ export interface WorkItemActions {
     baseRevision: number,
     text: string,
   ): Promise<{ readonly revision: number; readonly mergedFrom: number | null; readonly conflicts: readonly string[] }>
+  /** P6 补充（T-0045）：确认当前版本（POST /work-items/:id/confirm）。 */
+  confirm(revision: number): Promise<void>
 }
 
 /** 面板里的操作都以用户身份发出。 */
@@ -36,6 +38,7 @@ export function workItemActions(commands: WorkItemCommands, workItemId: WorkItem
     resolveSuggestion: (suggestionId, accept) => commands.resolveSuggestion({ suggestionId, accept }),
     revise: (baseRevision, text) => commands.revise({ workItemId, baseRevision, text, source: 'user' }),
     reviseCanvas: (baseRevision, text) => commands.reviseCanvas({ workItemId, baseRevision, text }),
+    confirm: (revision) => commands.confirm({ workItemId, revision }),
   }
 }
 
