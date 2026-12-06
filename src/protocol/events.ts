@@ -53,12 +53,22 @@ export const WATCHDOG_SIGNALS = [
   'orphan_reviewer',
   'lost_session',
   'policies_behind',
+  /** P7（1.5.0）：会话行为模式（R1–R3、R6–R10），由 session-inspect.ts 从工具调用记录检测；rule 给出哪一条。 */
+  'session_pattern',
 ] as const
 export type WatchdogSignalKind = (typeof WATCHDOG_SIGNALS)[number]
 
 /** 看门狗信号的处置（P2）：状态询问、标为 suspect、回收租约、补发 policies、收件箱告警。 */
-export const WATCHDOG_ACTIONS = ['status_query', 'mark_suspect', 'reclaim', 'resend_policies', 'alert'] as const
+export const WATCHDOG_ACTIONS = ['status_query', 'mark_suspect', 'reclaim', 'resend_policies', 'alert', 'hint'] as const
 export type WatchdogAction = (typeof WATCHDOG_ACTIONS)[number]
+
+/**
+ * 会话巡检规则（P7，1.5.0；编号沿用 session-watchdog-design.md）：
+ * R1 轮询等待、R2 盲目重试、R3 环境阻塞反复、R6 写已废止的过程文件、R7 仓库开关 / 越权合并、R8 上下文过大、
+ * R9 git 身份异常、R10 密钥外泄风险。R4（审批）、R5（停滞）在 evaluateLeases 里；R11（偏离意图，模型判断）不做。
+ */
+export const SESSION_RULES = ['R1', 'R2', 'R3', 'R6', 'R7', 'R8', 'R9', 'R10'] as const
+export type SessionRule = (typeof SESSION_RULES)[number]
 
 /** 事件类型 → 载荷。新增事件类型属于协议变更。工作项、批注、建议的事件（P4）见 work-item.ts。 */
 export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayloads {
@@ -108,6 +118,8 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
     readonly added: Policy | null
     readonly removedPolicyId: string | null
   }
+  /** P7（1.5.0）：项目级运行参数默认（覆盖 DEFAULT_RUN_PARAMS 的那部分）整体替换。计划覆盖在它之上再合并。 */
+  'project.run_params_changed': { readonly runParams: Partial<RunParams> }
   /** 本计划覆盖的运行参数整体替换（P2）；rev + 1。 */
   'plan.run_params_changed': { readonly planId: PlanId; readonly rev: number; readonly runParams: Partial<RunParams> }
   'feature.topic_bound': { readonly featureId: FeatureId; readonly topicId: TopicId }
@@ -172,6 +184,8 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
     readonly dryRun: boolean
     /** 这次处置写入的收件箱条目；没有写或 dry-run 为 null（P2）。 */
     readonly inboxItemId: InboxItemId | null
+    /** kind = session_pattern 时命中的规则（P7，1.5.0）；其他信号不带。 */
+    readonly rule?: SessionRule
   }
   /**
    * 宿主在 from 到 to 之间没有跑看门狗 tick（睡眠或卡住，P3）。这段不计入活跃时间：
@@ -193,6 +207,7 @@ export const EVENT_TYPES = [
   'plan.patch_resolved',
   'plan.policy_changed',
   'plan.run_params_changed',
+  'project.run_params_changed',
   'feature.topic_bound',
   'task.status_changed',
   'assignment.reserved',

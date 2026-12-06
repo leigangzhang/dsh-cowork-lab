@@ -26,6 +26,7 @@
  * | assignment.released | state = released；P3：releasedAt = at；已 released 则抛错 |
  * | inbox.item_added | 插入 item |
  * | inbox.item_resolved | resolvedAt = at；已 resolved 则抛错 |
+ * | project.run_params_changed | P7（1.5.0）：projectRunParams = 载荷 runParams（整体替换） |
  * | host.suspended | P7（1.4.0）：to > from 时 { from, to } 追加到 suspensions（按 seq 顺序）；否则无 |
  * | workitem.created | P7（1.4.0）：item.taskId 非 null、任务在投影里且 workItemId 为 null 时 task.workItemId = item.workItemId（计划 rev、任务 planRev 不变；同一任务第一份工作项为准）；否则无 |
  * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
@@ -39,6 +40,7 @@ import type {
   PatchProposal,
   Plan,
   PlanId,
+  RunParams,
   Task,
 } from '../protocol/index.ts'
 import { ProjectionError } from './errors.ts'
@@ -55,6 +57,8 @@ export interface Projection {
   readonly proposals: ReadonlyMap<string, PatchProposal>
   /** P7：宿主睡眠区间（host.suspended），按 seq 顺序。 */
   readonly suspensions: readonly HostSuspension[]
+  /** P7（1.5.0）：项目级运行参数默认（覆盖 DEFAULT_RUN_PARAMS 的部分）。 */
+  readonly projectRunParams: Partial<RunParams>
 }
 
 export const EMPTY_PROJECTION: Projection = Object.freeze({
@@ -66,6 +70,7 @@ export const EMPTY_PROJECTION: Projection = Object.freeze({
   inbox: new Map(),
   proposals: new Map(),
   suspensions: [],
+  projectRunParams: {},
 })
 
 function requirePlan(plans: ReadonlyMap<PlanId, Plan>, seq: number, planId: PlanId): Plan {
@@ -115,6 +120,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
   const tasks = new Map(base.tasks)
   const assignments = new Map(base.assignments)
   const suspensions = [...base.suspensions]
+  let projectRunParams = base.projectRunParams
   const inbox = new Map(base.inbox)
   const proposals = new Map(base.proposals)
   let seq = base.seq
@@ -300,6 +306,9 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
         })
         break
       }
+      case 'project.run_params_changed':
+        projectRunParams = event.payload.runParams
+        break
       // 这些事件不在 Projection 里，只推进 seq。
       case 'plan.validated':
       case 'plan.proposed':
@@ -347,5 +356,5 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
     }
   }
 
-  return { seq, plans, features, tasks, assignments, inbox, proposals, suspensions }
+  return { seq, plans, features, tasks, assignments, inbox, proposals, suspensions, projectRunParams }
 }

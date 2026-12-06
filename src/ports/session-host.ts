@@ -26,6 +26,31 @@ export interface ObservedSession {
 
 export type DeliveryMode = 'queue' | 'steer'
 
+/**
+ * 会话的一次工具调用（P7，会话巡检用）。宿主适配器从 session/event 的工具调用记录整理；只给巡检要的字段。
+ * output 只取尾部（适配器自己截断），巡检不回显它。
+ */
+export interface SessionToolCall {
+  readonly at: IsoTime
+  readonly tool: string
+  /** shell 类工具的命令；其他工具为 null。 */
+  readonly command: string | null
+  /** 退出码；没有或还没结束为 null。 */
+  readonly exitCode: number | null
+  /** 这次调用写过的文件（仓库内路径）。 */
+  readonly writtenPaths: readonly string[]
+  readonly output: string
+}
+
+/**
+ * 宿主的审批信号（P7）：适配器订阅 approval/asked、approval/decided 与宿主重启，按 core/approval-tracker.ts 折叠出
+ * ObservedSession.pendingApprovalSince。
+ */
+export type ApprovalSignal =
+  | { readonly kind: 'asked'; readonly sessionId: SessionId; readonly requestId: string; readonly at: IsoTime }
+  | { readonly kind: 'decided'; readonly sessionId: SessionId; readonly requestId: string; readonly at: IsoTime }
+  | { readonly kind: 'host_restarted'; readonly at: IsoTime }
+
 export interface SessionHost {
   listSessions(): Promise<readonly ObservedSession[]>
   /** 为主题新建会话；轮换时传入 handoff 作为种子。 */
@@ -39,4 +64,6 @@ export interface SessionHost {
   /** 唤醒 master 开一轮。 */
   wakeMaster(text: string): Promise<void>
   archiveSession(sessionId: SessionId): Promise<void>
+  /** 最近的工具调用，按时间升序，最多 limit 条（P7，会话巡检用）。 */
+  recentToolCalls(sessionId: SessionId, limit: number): Promise<readonly SessionToolCall[]>
 }

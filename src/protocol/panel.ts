@@ -29,8 +29,8 @@ import type { PatchProposal } from './patch.ts'
 import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回。 */
-export const PROTOCOL_VERSION = '1.4.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认。 */
+export const PROTOCOL_VERSION = '1.5.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -85,6 +85,8 @@ export interface PanelSnapshot {
   readonly patchProposals: readonly PatchProposal[]
   /** P7（1.4.0）：宿主睡眠区间（host.suspended），按 seq 顺序；运行观测按活跃时间算。 */
   readonly suspensions: readonly HostSuspension[]
+  /** P7（1.5.0）：项目级运行参数默认（覆盖 DEFAULT_RUN_PARAMS 的部分）；runParams 已按它与计划覆盖合并。 */
+  readonly projectRunParams: Partial<RunParams>
 }
 
 /** 活动流的一行（P6 补充按设计稿扩展：类别、小标题、详情行、可点的目标）。由核心 activity.ts 从事件生成。 */
@@ -123,6 +125,11 @@ export interface PanelRoutes {
   'POST /inbox/:itemId/resolve': {
     readonly body: { readonly sessionId: SessionId; readonly actionId: string; readonly note?: string }
     readonly response: { readonly ok: boolean }
+  }
+  /** P7（1.5.0）：项目级运行参数默认，整体替换；不合格回 issues，不写事件。 */
+  'POST /run-params/defaults': {
+    readonly body: { readonly sessionId: SessionId; readonly runParams: Partial<RunParams> }
+    readonly response: { readonly ok: boolean; readonly issues: readonly { readonly field: string; readonly code: string }[] }
   }
   'POST /plans/:planId/run-params': {
     readonly body: { readonly sessionId: SessionId; readonly runParams: Partial<RunParams> }

@@ -52,6 +52,19 @@ test('运行参数：并发为 0 保存后字段报错且不关表单，改成 2
   expect(after).toBeGreaterThan(before)
 })
 
+test('运行参数：存为项目默认（P7），未被本计划覆盖的行跟着变', async ({ page }) => {
+  await openLive(page)
+  await page.getByTestId('run-params-edit').click()
+  await page.getByTestId('run-params-watchdogTickSeconds').fill('120')
+  await page.getByTestId('run-params-save-defaults').click()
+  await expect(page.getByTestId('run-params-edit')).toBeVisible()
+  await expect(page.getByTestId('run-params-row-watchdogTickSeconds')).toContainText('120 秒')
+  await expect(page.getByTestId('run-params-source-watchdogTickSeconds')).toHaveText('项目默认')
+  await expect(page.getByTestId('run-params-source-maxActiveTopics')).toHaveText('本计划')
+  await page.getByTestId('panel-tab-activity').click()
+  await expect(page.locator('.cwl-act-row', { hasText: '运行参数 · 项目默认' }).first()).toContainText('项目默认运行参数已更新')
+})
+
 test('项目记忆：按计划列出 policy 原文、创建时间与「提示词」来源', async ({ page }) => {
   await openLive(page)
   await page.getByTestId('panel-tab-memory').click()

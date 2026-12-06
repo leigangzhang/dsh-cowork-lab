@@ -28,6 +28,8 @@ import {
   createInterjections,
   createDecisions,
   projectDecisions,
+  projectRunParamsDefaults,
+  createSessionInspector,
   localDate,
   InterjectionError,
   createOrchestrator,
@@ -462,6 +464,8 @@ export interface LiveCore {
   /** 提交补丁（actor planner）：直接应用或变成待批准提案。 */
   submitPatch(patch: PlanPatch): Promise<SubmitPatchResult>
   setRunParams(planId: string, patch: Partial<RunParams>): Promise<SetRunParamsResult>
+  /** P7：项目级运行参数默认（POST /run-params/defaults 的原型）。 */
+  setProjectRunParams(patch: Partial<RunParams>): Promise<SetRunParamsResult>
   /** 工作项的七条命令：加批注、回复、解决、让主题修改、提建议、处理建议、改版。 */
   readonly workItems: WorkItemCommands
   /** 工作室的资料增删命令（P6 补充）。 */
@@ -493,6 +497,7 @@ export function projectionFromSnapshot(snapshot: PanelSnapshot): Projection {
     inbox: new Map(snapshot.inbox.map((item) => [item.itemId, item])),
     proposals: new Map(snapshot.patchProposals.map((proposal) => [proposal.proposalId, proposal])),
     suspensions: snapshot.suspensions,
+    projectRunParams: snapshot.projectRunParams,
   }
 }
 
@@ -515,6 +520,8 @@ export function createLiveCore(
   const interjectDemo = demoFlag('interject')
   // P7：?decisions=1 时种子末尾写三条决策记录（已落地 / 已驳回 / 提案），工作室「决策记录」类别有条目。
   const decisionsDemo = demoFlag('decisions')
+  // P7：?inspect=1 时种子末尾给一个在跑的主题会话记两次工具调用（sleep 轮询、自行合并），跑一次会话巡检。
+  const inspectDemo = demoFlag('inspect')
   const ports = createMemoryPorts(START)
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
@@ -1121,6 +1128,22 @@ export function createLiveCore(
       if (!request.ok) throw new Error(`live 插话演示（新需求）失败：${request.summary}`)
     }
 
+    // P7 会话巡检演示（?inspect=1）：R1 提醒会话，R7 进收件箱。
+    if (inspectDemo) {
+      const running = [...(await store.snapshot()).assignments.values()]
+        .find((entry) => entry.state !== 'released' && entry.sessionId !== null)
+      if (running === undefined || running.sessionId === null) throw new Error('live 巡检演示：没有在跑的会话')
+      ports.clock.advance(60)
+      ports.sessions.recordToolCall(running.sessionId, {
+        at: ports.clock.now(), tool: 'bash', command: 'sleep 60 && gh pr checks 42', exitCode: 0, writtenPaths: [], output: '',
+      })
+      ports.clock.advance(60)
+      ports.sessions.recordToolCall(running.sessionId, {
+        at: ports.clock.now(), tool: 'bash', command: 'gh pr merge 42 --squash', exitCode: 0, writtenPaths: [], output: '',
+      })
+      await createSessionInspector({ projectId: PROJECT_ID, ports, store, newInboxItemId }).inspect()
+    }
+
     // P7 决策记录演示（?decisions=1）。
     if (decisionsDemo) {
       // 正文里的日期换成核心时钟的本地日期，与记录的 date 一致。
@@ -1187,11 +1210,14 @@ export function createLiveCore(
         tasks: [...projection.tasks.values()],
         assignments: [...projection.assignments.values()],
         inbox: [...projection.inbox.values()],
-        runParams: plan === null ? DEFAULT_RUN_PARAMS : effectiveRunParams(DEFAULT_RUN_PARAMS, plan).params,
+        runParams: plan === null
+          ? projectRunParamsDefaults(projection.projectRunParams)
+          : effectiveRunParams(projectRunParamsDefaults(projection.projectRunParams), plan).params,
         patchProposals: [...projection.proposals.values()].sort(
           (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt),
         ),
         suspensions: projection.suspensions,
+        projectRunParams: projection.projectRunParams,
       }
     },
 
@@ -1228,6 +1254,10 @@ export function createLiveCore(
         await notifyCancelled(patch, result.rev, sinceSeq)
       }
       return result
+    },
+
+    setProjectRunParams(patch) {
+      return runParams.setProjectDefaults(patch)
     },
 
     setRunParams(planId, patch) {

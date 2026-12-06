@@ -1,7 +1,7 @@
 /** 宿主相关能力全部走这些接口；核心代码只依赖端口，不依赖宿主。 */
 export type { Clock } from './clock.ts'
 export type { EventLog } from './event-log.ts'
-export type { DeliveryMode, ObservedSession, SessionHost } from './session-host.ts'
+export type { ApprovalSignal, DeliveryMode, ObservedSession, SessionHost, SessionToolCall } from './session-host.ts'
 export type { Ticker } from './ticker.ts'
 export type { KvStore } from './kv-store.ts'
 export type { PanelPublisher } from './publisher.ts'

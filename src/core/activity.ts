@@ -33,6 +33,8 @@
  * | workitem.confirmed | asset | 资料 · 确认 | `<工作项标题> 已确认，r<revision>` | '' | 工作项的 planId / taskId | work-item |
  * | decision.proposed（P7，1.4.0） | rule | 决策 · 提案 | 截(decision.title) | 类别名（见下） | decision.planId / decision.taskId | work-item（decision.workItemId） |
  * | decision.resolved（P7） | rule | 决策 · 落地（implemented）/ 决策 · 驳回（rejected） | 截(记录标题) | 类别名 | 记录的 planId / taskId | work-item |
+ * | project.run_params_changed（P7，1.5.0） | rule | 运行参数 · 项目默认 | `项目默认运行参数已更新，覆盖 <runParams 里非 undefined 的键数> 项` | '' | null / null | null |
+ * | watchdog.signal，kind = session_pattern（P7，1.5.0） | topic | 看门狗 · <rule> | 截(evidence 第一行) | action = hint → `已提醒会话`；alert → `进收件箱`；dry-run 时 `只记录` | null / taskId | inbox（inboxItemId 非 null 时），否则 null |
  * | studio.asset_added | asset | 资料 · 输入（role input）/ 资料 · 输出（output） | asset.title | sessionId 为 null → 未绑定，否则 已关联会话 | null / asset.taskId | asset |
  *
  * 其余 task.status_changed、assignment.dispatched（route = reuse）、assignment 不在 ctx 里的都不生成。
@@ -292,6 +294,35 @@ export function activityEntries(
           planId: ctx.plans.tasks.get(assignment.taskId)?.planId ?? null,
           taskId: assignment.taskId,
           target: null,
+        })
+        break
+      }
+      case 'project.run_params_changed': {
+        const count = Object.values(event.payload.runParams).filter((value) => value !== undefined).length
+        entries.push({
+          ...base,
+          category: 'rule',
+          label: '运行参数 · 项目默认',
+          text: `项目默认运行参数已更新，覆盖 ${count} 项`,
+          detail: detail(event.actor, ''),
+          planId: null,
+          taskId: null,
+          target: null,
+        })
+        break
+      }
+      case 'watchdog.signal': {
+        const { kind, rule, evidence, action, dryRun, inboxItemId, taskId } = event.payload
+        if (kind !== 'session_pattern' || rule === undefined) break
+        entries.push({
+          ...base,
+          category: 'topic',
+          label: `看门狗 · ${rule}`,
+          text: truncate(evidence.split('\n')[0]?.trim() ?? ''),
+          detail: detail(event.actor, dryRun ? '只记录' : action === 'hint' ? '已提醒会话' : '进收件箱'),
+          planId: null,
+          taskId,
+          target: inboxItemId === null ? null : { kind: 'inbox', itemId: inboxItemId },
         })
         break
       }
