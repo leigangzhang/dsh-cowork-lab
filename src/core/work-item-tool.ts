@@ -29,10 +29,23 @@
  *
  * 读投影：deps.workItems() 给工作项投影，deps.plans() 给计划投影（找任务与 Feature）。
  */
-import type { CoworkWorkItemParams, CoworkWorkItemResult, ToolCaller } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import {
+  TOOL_ACCESS,
+  WORK_ITEM_SUGGEST_MAX,
+  WORK_ITEM_TOOL_ERRORS,
+  type CoworkWorkItemParams,
+  type CoworkWorkItemResult,
+  type ToolCaller,
+  type WorkItem,
+  type WorkItemToolError,
+} from '../protocol/index.ts'
 import type { Projection } from './plan-projection.ts'
-import type { WorkItemCommands, WorkItemProjection } from './work-item.ts'
+import {
+  WorkItemError,
+  type WorkItemCommands,
+  type WorkItemErrorCode,
+  type WorkItemProjection,
+} from './work-item.ts'
 
 export interface WorkItemToolDeps {
   readonly commands: Pick<WorkItemCommands, 'propose' | 'reply'>
@@ -40,10 +53,137 @@ export interface WorkItemToolDeps {
   readonly plans: () => Promise<Projection>
 }
 
-export async function handleWorkItemTool(
-  _caller: ToolCaller,
-  _params: CoworkWorkItemParams,
-  _deps: WorkItemToolDeps,
+type ResultItem = CoworkWorkItemResult['results'][number]
+type SuggestParams = Extract<CoworkWorkItemParams, { readonly action: 'suggest' }>
+type ReplyParams = Extract<CoworkWorkItemParams, { readonly action: 'reply' }>
+/** not_permitted / too_many 由本模块产出，不会来自 WorkItemError。 */
+type WorkItemToolErrorCode = Extract<WorkItemToolError, WorkItemErrorCode>
+
+const SUMMARY_MAX_CHARS = 600
+const TOOL_ERRORS: ReadonlySet<string> = new Set(WORK_ITEM_TOOL_ERRORS)
+
+function limitSummary(summary: string): string {
+  return summary.length > SUMMARY_MAX_CHARS ? `${summary.slice(0, SUMMARY_MAX_CHARS - 1)}…` : summary
+}
+
+function result(ok: boolean, results: readonly ResultItem[], summary: string): CoworkWorkItemResult {
+  return { ok, results, summary: limitSummary(summary) }
+}
+
+function isToolErrorCode(code: WorkItemErrorCode): code is WorkItemToolErrorCode {
+  return TOOL_ERRORS.has(code)
+}
+
+/** 主题能操作这个工作项：任务所属 Feature 绑定到本主题，或有批注被投给了本会话。 */
+function mayEdit(
+  caller: ToolCaller,
+  item: WorkItem,
+  workItems: WorkItemProjection,
+  plans: Projection,
+): boolean {
+  if (item.taskId !== null) {
+    const task = plans.tasks.get(item.taskId)
+    const feature = task === undefined ? undefined : plans.features.get(task.featureId)
+    if (caller.topicId !== null && feature !== undefined && feature.topicId === caller.topicId) return true
+  }
+  for (const thread of workItems.threads.values()) {
+    if (thread.workItemId === item.workItemId && thread.askedSessionId === caller.sessionId) return true
+  }
+  return false
+}
+
+async function suggest(
+  caller: ToolCaller,
+  params: SuggestParams,
+  deps: WorkItemToolDeps,
 ): Promise<CoworkWorkItemResult> {
-  throw new NotImplementedError('handleWorkItemTool（P5）')
+  const workItems = await deps.workItems()
+  const item = workItems.items.get(params.workItemId)
+  if (item === undefined) {
+    return result(
+      false,
+      params.suggestions.map((_, index) => ({ index, id: null, error: 'unknown_item' as const })),
+      `工作项不存在：${params.workItemId}`,
+    )
+  }
+
+  const plans = await deps.plans()
+  if (!mayEdit(caller, item, workItems, plans)) {
+    return result(
+      false,
+      params.suggestions.map((_, index) => ({ index, id: null, error: 'not_permitted' as const })),
+      `无权修改工作项 ${params.workItemId}`,
+    )
+  }
+  if (params.suggestions.length === 0) return result(false, [], '没有建议')
+  if (params.suggestions.length > WORK_ITEM_SUGGEST_MAX) {
+    return result(
+      false,
+      params.suggestions.map((_, index) => ({ index, id: null, error: 'too_many' as const })),
+      `一次最多 ${WORK_ITEM_SUGGEST_MAX} 条建议`,
+    )
+  }
+
+  const results: ResultItem[] = []
+  for (const [index, suggestion] of params.suggestions.entries()) {
+    try {
+      const { suggestionId } = await deps.commands.propose({
+        workItemId: params.workItemId,
+        anchor: suggestion.anchor,
+        replacement: suggestion.replacement,
+        author: 'topic',
+        threadId: suggestion.threadId,
+        rationale: suggestion.rationale,
+      })
+      results.push({ index, id: suggestionId, error: null })
+    } catch (error) {
+      if (!(error instanceof WorkItemError) || !isToolErrorCode(error.code)) throw error
+      results.push({ index, id: null, error: error.code })
+    }
+  }
+
+  const rejected = results.filter((item) => item.error !== null)
+  if (rejected.length === 0) {
+    return result(true, results, `已提交 ${results.length} 条建议，等用户在修订视图里处理。`)
+  }
+  const details = rejected.map((item) => `#${item.index} ${item.error}`).join('、')
+  return result(false, results, `已提交 ${results.length - rejected.length} 条，${rejected.length} 条被拒：${details}`)
+}
+
+async function reply(
+  caller: ToolCaller,
+  params: ReplyParams,
+  deps: WorkItemToolDeps,
+): Promise<CoworkWorkItemResult> {
+  const workItems = await deps.workItems()
+  const thread = workItems.threads.get(params.threadId)
+  if (thread === undefined) {
+    return result(false, [{ index: 0, id: null, error: 'unknown_thread' }], `批注不存在：${params.threadId}`)
+  }
+
+  const item = workItems.items.get(thread.workItemId)
+  const plans = await deps.plans()
+  if (item === undefined || !mayEdit(caller, item, workItems, plans)) {
+    return result(false, [{ index: 0, id: null, error: 'not_permitted' }], `无权回复批注 ${params.threadId}`)
+  }
+
+  try {
+    const { commentId } = await deps.commands.reply({ threadId: params.threadId, body: params.body, author: 'topic' })
+    return result(true, [{ index: 0, id: commentId, error: null }], '已回复')
+  } catch (error) {
+    if (!(error instanceof WorkItemError) || !isToolErrorCode(error.code)) throw error
+    return result(false, [{ index: 0, id: null, error: error.code }], `回复被拒：${error.code}`)
+  }
+}
+
+export async function handleWorkItemTool(
+  caller: ToolCaller,
+  params: CoworkWorkItemParams,
+  deps: WorkItemToolDeps,
+): Promise<CoworkWorkItemResult> {
+  const access = TOOL_ACCESS.cowork_work_item
+  if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
+    return result(false, [], '无权调用 cowork_work_item')
+  }
+  return params.action === 'suggest' ? suggest(caller, params, deps) : reply(caller, params, deps)
 }
