@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: delivered
+status: accepted
 writeSet: [web/src/panel/diagram-view.tsx, web/src/panel/diagram-view-styles.ts, web/src/panel/mermaid-language.ts, e2e/diagram.spec.ts, e2e/__screenshots__/diagram.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -75,3 +75,12 @@ created: 2026-12-06
 `git revert cc22b44`（代码与 8 张 darwin 基线一起回退）。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。独立复跑：check 663/663、todo 0；`diagram.spec.ts` 25 passed（darwin）；看过「源码编辑中」宽图：高亮、未保存栏、建议提示都对。
+
+- 注意 1（直接 import `@lezer/highlight`，未写进 package.json）：接受；Claude 下次动 package.json 时补上（记入待办）。
+- 注意 2（有草稿时「转为画布」用已保存文本）：记为 Claude 待办，改成有未保存草稿时禁用并提示先保存。
+- 补全未做：可以，留作低优。
+- linux 基线由 Claude 补。
