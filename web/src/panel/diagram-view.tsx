@@ -1,12 +1,14 @@
 /**
- * 图表工作项（P6，T-0039）：预览 / 分栏 / 源码 / 修订。
+ * 图表工作项（P6，T-0039；T-0050 源码可编辑）：预览 / 分栏 / 源码 / 修订。
  *
  * - 预览：Pele `render(source, { links: false, images: false, idPrefix })` 出 SVG；颜色经
  *   `--pele-*` 变量接 `--cwk-*` token。渲染失败保留上一次成功的 SVG（降低不透明度）。
- * - 分栏：左源码（CodeMirror，只读）、右预览；宽屏（窗口 ≥ 1200px）默认分栏，窄屏默认预览。
- * - 源码：只有 CodeMirror。光标所在行用核心 `elementsAtLine` 高亮 SVG 元素。
+ * - 分栏：左源码（CodeMirror，可编辑）、右预览；宽屏（窗口 ≥ 1200px）默认分栏，窄屏默认预览。
+ * - 源码：Mermaid 源码可编辑，语法高亮在 mermaid-language.ts；输入停顿 300ms 后重渲染预览。
+ *   未保存时出现「保存 / 放弃」，保存走 workItemActions.revise；版本落后只报错，不自动覆盖。
+ * - 光标所在行用核心 `elementsAtLine` 高亮 SVG 元素。
  * - 双向定位：点 SVG 的 data-id 元素（节点 / 分组 / 连线），用核心 `resolveDiagramElement` 找回元素，
- *   源码滚到 defineLine 并高亮元素的全部 lines。
+ *   源码滚到 defineLine 并高亮元素的全部 lines。映射按编辑器里的当前文本算。
  * - 元素批注：选中元素后详情条出现「批注」；已有批注在元素旁画点，点开显示讨论串。
  * - 修订：文字建议沿用 markdown 的 SuggestionView 看源码。
  *
@@ -45,6 +47,7 @@ import {
   diagramSourceMap,
   elementsAtLine,
   resolveDiagramElement,
+  WorkItemError,
   type DiagramElement,
 } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
@@ -56,6 +59,7 @@ import { SuggestionView } from './suggestion-view.tsx'
 import { mermaidToCanvasScene } from './diagram-to-canvas.ts'
 import { openWorkItem } from '../host/host-sim.ts'
 import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
+import { mermaid } from './mermaid-language.ts'
 
 export const DIAGRAM_VIEW_MODES = [
   { id: 'preview', label: '预览' },
@@ -68,6 +72,8 @@ export type DiagramViewMode = (typeof DIAGRAM_VIEW_MODES)[number]['id']
 /** 分栏的宽屏阈值；窄于它默认预览。 */
 const SPLIT_MIN_WIDTH = 1200
 const SOURCE_ID_PREFIX = 'cwl-dg-'
+/** 编辑源码时预览的防抖；输入停顿后再渲染，避免每敲一个字符都重排 SVG。 */
+const PREVIEW_DEBOUNCE_MS = 300
 
 const AUTHOR_LABEL: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
 const KIND_LABEL: Readonly<Record<DiagramElement['kind'], string>> = {
@@ -119,6 +125,14 @@ function failureText(failure: RenderFailure): string {
     ? `第 ${failure.line} 行第 ${failure.column} 列`
     : `第 ${failure.line} 行`
   return `${position}：${failure.message}`
+}
+
+/** 保存源码失败时的文案；版本落后不自动覆盖，提示用户放弃或复制。 */
+function saveErrorText(reason: unknown): string {
+  if (reason instanceof WorkItemError && reason.code === 'stale_revision') {
+    return '文档已被修改，请先放弃或复制你的改动'
+  }
+  return workItemErrorText(reason)
 }
 
 /** 源码行高亮：只由选中的元素（或错误行）驱动。 */
@@ -179,8 +193,13 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
   const { item } = view
   const rawId = useId()
   const idPrefix = useMemo(() => idPrefixOf(rawId), [rawId])
-  const map = useMemo(() => diagramSourceMap(item.text), [item.text])
-  const attempt = useMemo(() => renderDiagram(item.text, idPrefix), [item.text, idPrefix])
+  // 草稿与已保存文本分开：编辑器里改的是 draft，item.text 只在保存 / 外部更新后变。
+  const [draft, setDraft] = useState(item.text)
+  const [savedText, setSavedText] = useState(item.text)
+  const [previewSource, setPreviewSource] = useState(item.text)
+  const map = useMemo(() => diagramSourceMap(draft), [draft])
+  const attempt = useMemo(() => renderDiagram(previewSource, idPrefix), [previewSource, idPrefix])
+  const dirty = draft !== savedText
 
   const [mode, setMode] = useState<DiagramViewMode>('preview')
   const sectionRef = useRef<HTMLElement | null>(null)
@@ -197,14 +216,21 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
   const [convertError, setConvertError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [lastGood, setLastGood] = useState<{ readonly svg: string; readonly type: string } | null>(null)
+  const [savedRevision, setSavedRevision] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const svgHostRef = useRef<HTMLDivElement | null>(null)
   const sourceHostRef = useRef<HTMLDivElement | null>(null)
   const editorRef = useRef<EditorView | null>(null)
   const sourceLinesRef = useRef<readonly number[]>(sourceLines)
   const scrollLineRef = useRef<number | null>(scrollLine)
+  const baseRevisionRef = useRef(item.revision)
+  const savedTextRef = useRef(item.text)
+  const draftRef = useRef(draft)
   sourceLinesRef.current = sourceLines
   scrollLineRef.current = scrollLine
+  draftRef.current = draft
 
   // 「宽屏默认分栏」按工作项面板自己的宽度判断；宿主把标签放宽到 ≥1200px 时自动切分栏。
   useLayoutEffect(() => {
@@ -282,41 +308,52 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
     if (element !== null) selectElement(element)
   }
 
-  // 源码光标所在行 → 高亮 elementsAtLine 的元素；不改源码行装饰，避免与「选中元素」互相覆盖。
-  const onCursorLine = (line: number): void => {
-    const ids = elementsAtLine(map, line)
+  // 源码光标所在行 → 高亮 elementsAtLine 的元素；按编辑器里的当前文本算，不等防抖。
+  const onEditorText = (text: string, line: number): void => {
+    const ids = elementsAtLine(diagramSourceMap(text), line)
     setHighlightIds(ids)
     setSelectedId(ids.length === 1 ? ids[0] ?? null : null)
     setSourceLines([])
     setScrollLine(null)
   }
-  const onCursorLineRef = useRef(onCursorLine)
-  onCursorLineRef.current = onCursorLine
+  const onEditorTextRef = useRef(onEditorText)
+  onEditorTextRef.current = onEditorText
 
-  // CodeMirror 只读源码；按 item.text 重建，文本变化（接受文字建议）后源码同步。
+  /** 把编辑器正文整体换成 text（外部更新 / 放弃时用）；会触发一次 docChanged。 */
+  const replaceEditorText = (text: string): void => {
+    const editor = editorRef.current
+    if (editor === null) return
+    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text } })
+  }
+
+  // CodeMirror 建一次：源码可编辑（接上命令时），语法高亮走 mermaid-language。
   useEffect(() => {
     const parent = sourceHostRef.current
     if (parent === null) return
+    const editable = actions !== null
     const state = EditorState.create({
       doc: item.text,
       extensions: [
         lineNumbers(),
         highlightActiveLine(),
         highlightActiveLineGutter(),
-        EditorState.readOnly.of(true),
-        EditorView.editable.of(false),
+        mermaid,
+        EditorState.readOnly.of(!editable),
+        EditorView.editable.of(editable),
         EditorView.lineWrapping,
         sourceHighlightField,
         SOURCE_THEME,
         EditorView.contentAttributes.of({
-          'aria-label': 'Mermaid 源码（只读）',
+          'aria-label': 'Mermaid 源码',
           'data-testid': 'diagram-source-input',
           spellcheck: 'false',
         }),
         EditorView.updateListener.of((update) => {
-          if (!update.selectionSet) return
+          if (!update.docChanged && !update.selectionSet) return
+          const text = update.state.doc.toString()
+          if (update.docChanged) setDraft(text)
           const line = update.state.doc.lineAt(update.state.selection.main.head).number
-          onCursorLineRef.current(line)
+          onEditorTextRef.current(text, line)
         }),
       ],
     })
@@ -332,7 +369,29 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
       editor.destroy()
       editorRef.current = null
     }
-  }, [item.text])
+  }, [])
+
+  // 外部更新（接受建议 / 别的会话改版）：没有未保存改动时同步编辑器，有草稿时保留草稿，
+  // 让保存走 stale_revision 报错，不自动覆盖。
+  useEffect(() => {
+    if (item.text === savedTextRef.current) return
+    if (draftRef.current !== savedTextRef.current) return
+    savedTextRef.current = item.text
+    setSavedText(item.text)
+    setDraft(item.text)
+    setPreviewSource(item.text)
+    setSavedRevision(null)
+    setSaveError(null)
+    baseRevisionRef.current = item.revision
+    replaceEditorText(item.text)
+  }, [item.text, item.revision])
+
+  // 编辑时预览防抖：输入停顿后再用新文本重渲染。
+  useEffect(() => {
+    if (draft === previewSource) return undefined
+    const timer = window.setTimeout(() => setPreviewSource(draft), PREVIEW_DEBOUNCE_MS)
+    return () => window.clearTimeout(timer)
+  }, [draft, previewSource])
 
   // 选中元素 / 错误行变化时，更新源码装饰并滚到目标行。
   useEffect(() => {
@@ -436,6 +495,37 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
     )
   }
 
+  const save = (): void => {
+    if (actions === null || saving || !dirty) return
+    setSaving(true)
+    setSaveError(null)
+    actions.revise(baseRevisionRef.current, draft).then(
+      (result) => {
+        setSaving(false)
+        savedTextRef.current = draft
+        setSavedText(draft)
+        setSavedRevision(result.revision)
+        baseRevisionRef.current = result.revision
+      },
+      (reason: unknown) => {
+        setSaving(false)
+        setSaveError(saveErrorText(reason))
+      },
+    )
+  }
+
+  const discard = (): void => {
+    if (saving) return
+    savedTextRef.current = item.text
+    setSavedText(item.text)
+    setDraft(item.text)
+    setPreviewSource(item.text)
+    setSavedRevision(null)
+    setSaveError(null)
+    baseRevisionRef.current = item.revision
+    replaceEditorText(item.text)
+  }
+
   const convert = (): void => {
     if (actions === null || converting) return
     setConverting(true)
@@ -497,7 +587,9 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
             ariaLabel={`图表错误：${failureText(attempt)}`}
             onClick={() => {
               chooseMode('source')
-              setHighlightIds(attempt.line > 0 ? elementsAtLine(map, attempt.line) : [])
+              setHighlightIds(
+                attempt.line > 0 ? elementsAtLine(diagramSourceMap(previewSource), attempt.line) : [],
+              )
               setSourceLines(attempt.line > 0 ? [attempt.line] : [])
               setScrollLine(attempt.line > 0 ? attempt.line : null)
             }}
@@ -534,8 +626,51 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
 
         <div className="cwl-diagram-panes" hidden={mode === 'review'}>
           <section className="cwl-diagram-pane" data-testid="diagram-source-pane" hidden={mode === 'preview'}>
-            <div className="cwl-diagram-pane-h">源码（只读）</div>
+            <div className="cwl-diagram-pane-h" data-testid="diagram-source-title">源码 · Mermaid</div>
             <div className="cwl-diagram-source" ref={sourceHostRef} data-testid="diagram-source" />
+            {actions === null || (!dirty && !saving && savedRevision === null) ? null : (
+              <div className="cwl-diagram-src-bar" data-testid="diagram-source-bar">
+                <span
+                  className="cwl-diagram-src-status"
+                  data-testid="diagram-source-status"
+                  data-state={saving ? 'saving' : dirty ? 'dirty' : 'saved'}
+                >
+                  {saving ? '保存中…' : dirty ? '未保存' : `已保存 · r${savedRevision ?? ''}`}
+                </span>
+                {dirty || saving ? (
+                  <>
+                    <Button
+                      variant="primary"
+                      className="cwl-btn cwl-diagram-src-save"
+                      testId="diagram-source-save"
+                      disabled={saving}
+                      onClick={save}
+                    >
+                      保存
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      className="cwl-btn cwl-diagram-src-discard"
+                      testId="diagram-source-discard"
+                      disabled={saving}
+                      onClick={discard}
+                    >
+                      放弃
+                    </Button>
+                  </>
+                ) : null}
+                {dirty && openSuggestions > 0 ? (
+                  <span className="cwl-diagram-src-warn" data-testid="diagram-source-suggestion-warn">
+                    有 {openSuggestions} 处待处理建议，保存后可能失效
+                  </span>
+                ) : null}
+              </div>
+            )}
+            {saveError === null ? null : (
+              <p className="cwl-diagram-src-error" role="alert" data-testid="diagram-source-error">
+                {saveError}
+              </p>
+            )}
           </section>
           <section className="cwl-diagram-pane" data-testid="diagram-preview-pane" hidden={mode === 'source'}>
             <div className="cwl-diagram-pane-h">预览</div>

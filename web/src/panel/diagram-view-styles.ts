@@ -61,6 +61,26 @@ export const DIAGRAM_CSS = `
   border-bottom: 0.5px solid var(--cwk-borderSoft);
   color: var(--cwk-soft); font-size: 11px;
 }
+/* T-0050：源码编辑的保存栏；和编辑器一起放在源码 pane 底部。 */
+.cwl-diagram-src-bar {
+  flex: 0 0 auto;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding: 6px 8px;
+  border-top: 0.5px solid var(--cwk-borderSoft);
+  background: var(--cwk-surface);
+}
+.cwl-diagram-src-status { color: var(--cwk-soft); font-size: 11.5px; }
+.cwl-diagram-src-status[data-state="dirty"] { color: var(--cwk-warn); }
+.cwl-diagram-src-status[data-state="saved"] { color: var(--cwk-success); }
+.cwl-btn.cwl-diagram-src-save { margin-left: auto; height: 26px; padding: 0 10px; font-size: 12px; }
+.cwl-btn.cwl-diagram-src-discard { height: 26px; padding: 0 10px; font-size: 12px; }
+.cwl-diagram-src-warn { flex: 1 1 100%; color: var(--cwk-warn); font-size: 11.5px; line-height: 1.5; }
+.cwl-diagram-src-error {
+  flex: 0 0 auto;
+  margin: 0; padding: 4px 8px 8px;
+  background: var(--cwk-surface);
+  color: var(--cwk-danger); font-size: 12px; line-height: 1.5;
+}
 .cwl-diagram-preview { flex: 1; min-height: 0; overflow: hidden; padding: 10px; display: flex; }
 .cwl-diagram-preview[data-stale="true"] .cwl-diagram-svg { opacity: 0.5; }
 .cwl-diagram-canvas {
