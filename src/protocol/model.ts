@@ -106,6 +106,47 @@ export interface Interjection {
   readonly createdAt: IsoTime
 }
 
+/** 宿主睡眠区间（host.suspended，P3）；P7（1.4.0）起进面板投影与快照，运行观测按活跃时间算。 */
+export interface HostSuspension {
+  readonly from: IsoTime
+  readonly to: IsoTime
+}
+
+// ---------------------------------------------------------------------------
+// 决策记录（P7，协议 1.4.0）
+// ---------------------------------------------------------------------------
+
+/**
+ * 决策记录照搬 dsh-cowork 的 `.agents/notes/`（2026-12-06 用户定）：一条记录一个工作流层面的决定，
+ * 生命周期 proposed → implemented / rejected，类别是封闭的六个。正文是一份 markdown 工作项（可批注、可改），
+ * 骨架按状态固定（模板与检查在 src/core/decision.ts）；落地 / 驳回是一次骨架重写，不是改名。
+ * 落地后的决定不原地改：推翻要新写一条，用 supersedes 指向旧的。
+ */
+export const DECISION_CLASSES = ['feature', 'bug-fix', 'simplification', 'architecture', 'process', 'testing'] as const
+export type DecisionClass = (typeof DECISION_CLASSES)[number]
+
+export const DECISION_STATUSES = ['proposed', 'implemented', 'rejected'] as const
+export type DecisionStatus = (typeof DECISION_STATUSES)[number]
+
+export type DecisionId = string
+
+export interface DecisionRecord {
+  readonly decisionId: DecisionId
+  readonly title: string
+  readonly class: DecisionClass
+  readonly status: DecisionStatus
+  /** 首次提出的日期（yyyy-mm-dd，按运行参数时区）；落地 / 驳回不改。 */
+  readonly date: string
+  /** 正文所在的工作项（markdown）。 */
+  readonly workItemId: WorkItemId
+  readonly planId: PlanId | null
+  readonly taskId: TaskId | null
+  /** 推翻的旧记录；没有为 null。 */
+  readonly supersedes: DecisionId | null
+  readonly createdAt: IsoTime
+  readonly updatedAt: IsoTime
+}
+
 /** 外部计划的来源，用于「导入外部计划」。 */
 export interface PlanSource {
   readonly kind: 'planner' | 'import'

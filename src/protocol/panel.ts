@@ -10,6 +10,7 @@
 import type {
   Assignment,
   Feature,
+  HostSuspension,
   InboxItemId,
   IsoTime,
   Message,
@@ -29,7 +30,7 @@ import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from '.
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
 /** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回。 */
-export const PROTOCOL_VERSION = '1.3.0'
+export const PROTOCOL_VERSION = '1.4.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -82,6 +83,8 @@ export interface PanelSnapshot {
   readonly runParams: RunParams
   /** P5：全部补丁提案（含已结束的），按 createdAt 升序；DAG 补丁预览叠加 status = open 的那份。 */
   readonly patchProposals: readonly PatchProposal[]
+  /** P7（1.4.0）：宿主睡眠区间（host.suspended），按 seq 顺序；运行观测按活跃时间算。 */
+  readonly suspensions: readonly HostSuspension[]
 }
 
 /** 活动流的一行（P6 补充按设计稿扩展：类别、小标题、详情行、可点的目标）。由核心 activity.ts 从事件生成。 */

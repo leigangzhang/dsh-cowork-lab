@@ -26,12 +26,15 @@
  * | assignment.released | state = released；P3：releasedAt = at；已 released 则抛错 |
  * | inbox.item_added | 插入 item |
  * | inbox.item_resolved | resolvedAt = at；已 resolved 则抛错 |
- * | message.* / timer.* / watchdog.signal / host.suspended / workitem.* / annotation.* / suggestion.* | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
+ * | host.suspended | P7（1.4.0）：to > from 时 { from, to } 追加到 suspensions（按 seq 顺序）；否则无 |
+ * | workitem.created | P7（1.4.0）：item.taskId 非 null、任务在投影里且 workItemId 为 null 时 task.workItemId = item.workItemId（计划 rev、任务 planRev 不变；同一任务第一份工作项为准）；否则无 |
+ * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
  */
 import type {
   Assignment,
   DomainEvent,
   Feature,
+  HostSuspension,
   InboxItem,
   PatchProposal,
   Plan,
@@ -50,6 +53,8 @@ export interface Projection {
   readonly inbox: ReadonlyMap<string, InboxItem>
   /** P5：补丁提案，按 proposalId。 */
   readonly proposals: ReadonlyMap<string, PatchProposal>
+  /** P7：宿主睡眠区间（host.suspended），按 seq 顺序。 */
+  readonly suspensions: readonly HostSuspension[]
 }
 
 export const EMPTY_PROJECTION: Projection = Object.freeze({
@@ -60,6 +65,7 @@ export const EMPTY_PROJECTION: Projection = Object.freeze({
   assignments: new Map(),
   inbox: new Map(),
   proposals: new Map(),
+  suspensions: [],
 })
 
 function requirePlan(plans: ReadonlyMap<PlanId, Plan>, seq: number, planId: PlanId): Plan {
@@ -108,6 +114,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
   const features = new Map(base.features)
   const tasks = new Map(base.tasks)
   const assignments = new Map(base.assignments)
+  const suspensions = [...base.suspensions]
   const inbox = new Map(base.inbox)
   const proposals = new Map(base.proposals)
   let seq = base.seq
@@ -305,9 +312,23 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       case 'timer.fired':
       case 'timer.cleared':
       case 'watchdog.signal':
+      case 'decision.proposed':
+      case 'decision.resolved':
+        break
       case 'host.suspended':
-      // 工作项事件由 work-item-projection.ts 折叠（P4）。
-      case 'workitem.created':
+        if (Date.parse(event.payload.to) > Date.parse(event.payload.from)) {
+          suspensions.push({ from: event.payload.from, to: event.payload.to })
+        }
+        break
+      case 'workitem.created': {
+        const taskId = event.payload.item.taskId
+        const task = taskId === null ? undefined : tasks.get(taskId)
+        if (task !== undefined && task.workItemId === null) {
+          tasks.set(task.taskId, { ...task, workItemId: event.payload.item.workItemId })
+        }
+        break
+      }
+      // 其余工作项事件由 work-item-projection.ts 折叠（P4）。
       case 'workitem.revised':
       case 'annotation.added':
       case 'annotation.replied':
@@ -326,5 +347,5 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
     }
   }
 
-  return { seq, plans, features, tasks, assignments, inbox, proposals }
+  return { seq, plans, features, tasks, assignments, inbox, proposals, suspensions }
 }

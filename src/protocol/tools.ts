@@ -4,7 +4,7 @@
  *
  * | 工具                | 调用者           | 作用 |
  * |---------------------|------------------|------|
- * | cowork_plan         | master           | propose / import / replan（P5）/ policy / approve / pause / resume / cancel / status |
+ * | cowork_plan         | master           | propose / import / replan（P5）/ interject、decision_propose、decision_resolve（P7）/ policy / approve / pause / resume / cancel / status |
  * | cowork_plan_submit  | planner 子代理   | 提交计划或补丁（插件校验后入库） |
  * | cowork_task_report  | topic            | 统一上报：progress / done / blocked / question / conflict / replan-request |
  * | cowork_message      | master           | 向主题发 answer / steer / cancel |
@@ -17,6 +17,9 @@ import type {
   ArtifactRef,
   Autonomy,
   InboxItemId,
+  DecisionClass,
+  DecisionId,
+  DecisionStatus,
   InterjectionKind,
   MessageId,
   MessagePriority,
@@ -91,6 +94,26 @@ export type CoworkPlanParams =
       readonly text: string
       readonly taskId?: TaskId
     }
+  /**
+   * P7（1.4.0）：决策记录（模板与生命周期见 src/core/decision.ts，写法见 skills/decision-record/SKILL.md）。
+   * decision_propose 按 proposed 骨架建记录；decision_resolve 把 proposed 的记录落地（implemented）或驳回（rejected），
+   * body 是按目标状态重写过骨架的全文。
+   */
+  | {
+      readonly action: 'decision_propose'
+      readonly title: string
+      readonly class: DecisionClass
+      readonly body: string
+      readonly planId?: PlanId
+      readonly taskId?: TaskId
+      readonly supersedes?: DecisionId
+    }
+  | {
+      readonly action: 'decision_resolve'
+      readonly decisionId: DecisionId
+      readonly status: Exclude<DecisionStatus, 'proposed'>
+      readonly body: string
+    }
   | { readonly action: 'approve'; readonly planId: PlanId; readonly rev: number }
   | { readonly action: 'pause'; readonly planId: PlanId; readonly reason: string }
   | { readonly action: 'resume'; readonly planId: PlanId }
@@ -108,6 +131,8 @@ export interface CoworkPlanResult {
   readonly issues: readonly PlanIssue[]
   /** propose、replan 时：派生 planner 子代理用的种子提示（计划快照 + 目标或重规划原因）。 */
   readonly plannerBrief?: string
+  /** decision_propose / decision_resolve 时：记录 id 与它的路径（`.agents/notes/<status>/<class>/<date>-<id>.md`）。 */
+  readonly decision?: { readonly decisionId: DecisionId; readonly path: string }
   /** status 时：每个计划一行的状态快照。 */
   readonly snapshot?: readonly PlanStatusLine[]
 }

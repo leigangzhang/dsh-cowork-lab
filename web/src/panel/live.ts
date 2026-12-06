@@ -26,6 +26,9 @@ import {
   createInboxResolver,
   createMergeFlow,
   createInterjections,
+  createDecisions,
+  projectDecisions,
+  localDate,
   InterjectionError,
   createOrchestrator,
   createPatchCommands,
@@ -88,6 +91,7 @@ import {
 import type { ActivityEntry } from '../../../src/protocol/index.ts'
 import type { SimulatedEventStream } from '../host/host-sim.ts'
 import { MemoryTopicDirectory } from '../host/memory-topics.ts'
+import { SEED_DECISIONS } from './live-decisions.ts'
 
 const PROJECT_ID: ProjectId = 'proj-live'
 const PLAN_ID = 'plan-live'
@@ -486,6 +490,7 @@ export function projectionFromSnapshot(snapshot: PanelSnapshot): Projection {
     assignments: new Map(snapshot.assignments.map((assignment) => [assignment.assignmentId, assignment])),
     inbox: new Map(snapshot.inbox.map((item) => [item.itemId, item])),
     proposals: new Map(snapshot.patchProposals.map((proposal) => [proposal.proposalId, proposal])),
+    suspensions: snapshot.suspensions,
   }
 }
 
@@ -506,6 +511,8 @@ export function createLiveCore(
   const mergeDemo = demoFlag('merge')
   // P7：?interject=1 时种子末尾插两句话（一条规则、一条新需求），活动流里可以撤回。
   const interjectDemo = demoFlag('interject')
+  // P7：?decisions=1 时种子末尾写三条决策记录（已落地 / 已驳回 / 提案），工作室「决策记录」类别有条目。
+  const decisionsDemo = demoFlag('decisions')
   const ports = createMemoryPorts(START)
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
@@ -543,6 +550,15 @@ export function createLiveCore(
     store,
     newInterjectionId: () => `J${++interjectionSeq}`,
     newPolicyId: () => `PJ${++interjectionPolicySeq}`,
+  })
+  let decisionSeq = 0
+  const decisions = createDecisions({
+    projectId: PROJECT_ID,
+    ports,
+    store,
+    newDecisionId: () => `D${++decisionSeq}`,
+    newWorkItemId: () => `DW${decisionSeq}`,
+    utcOffsetMinutes: DEFAULT_RUN_PARAMS.utcOffsetMinutes,
   })
   const reconciler = createReconciler({ projectId: PROJECT_ID, ports, store, newInboxItemId })
   const resolver: InboxResolver = createInboxResolver({ projectId: PROJECT_ID, ports, store })
@@ -1103,6 +1119,21 @@ export function createLiveCore(
       if (!request.ok) throw new Error(`live 插话演示（新需求）失败：${request.summary}`)
     }
 
+    // P7 决策记录演示（?decisions=1）。
+    if (decisionsDemo) {
+      // 正文里的日期换成核心时钟的本地日期，与记录的 date 一致。
+      const dated = (body: string): string => body.replaceAll('2026-12-06', localDate(ports.clock.now(), DEFAULT_RUN_PARAMS.utcOffsetMinutes))
+      for (const seed of SEED_DECISIONS) {
+        ports.clock.advance(60)
+        const proposed = await decisions.propose({ title: seed.title, class: seed.class, body: dated(seed.proposed), planId: PLAN_ID })
+        if (!proposed.ok || proposed.decisionId === null) throw new Error(`live 决策演示失败：${proposed.summary}`)
+        if (seed.resolved === null) continue
+        ports.clock.advance(60)
+        const resolved = await decisions.resolve({ decisionId: proposed.decisionId, status: seed.resolved.status, body: dated(seed.resolved.body) })
+        if (!resolved.ok) throw new Error(`live 决策演示失败：${resolved.summary}`)
+      }
+    }
+
     // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。
     if (options.demoPatch === true) {
       const current = (await store.snapshot()).plans.get(PLAN_ID)
@@ -1148,6 +1179,7 @@ export function createLiveCore(
         patchProposals: [...projection.proposals.values()].sort(
           (left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt),
         ),
+        suspensions: projection.suspensions,
       }
     },
 
@@ -1221,7 +1253,7 @@ export function createLiveCore(
       const plans = await store.snapshot()
       const assets = projectStudioAssets(EMPTY_STUDIO_ASSETS, events)
       const workItemProjection = projectWorkItems(EMPTY_WORK_ITEMS, events)
-      const entries = studioEntries({ plans, workItems: workItemProjection, assets })
+      const entries = studioEntries({ plans, workItems: workItemProjection, assets, decisions: projectDecisions(events) })
       const views: WorkItemView[] = []
       for (const item of workItemProjection.items.values()) {
         const view = workItemView(workItemProjection, item.workItemId)

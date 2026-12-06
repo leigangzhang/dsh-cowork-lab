@@ -1,4 +1,4 @@
-# 协议 v1.3.0
+# 协议 v1.4.0
 
 代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
 
@@ -72,6 +72,12 @@
 
 插话（P7，1.3.0）：用户中途插话由 master 分成三类（`InterjectionKind`：decision / policy / request），经 `cowork_plan { action: 'interject' }` 交给插件直接执行，不先问。事件 `interjection.classified { interjection }`（`Interjection.effect`：forwarded 转发给任务的主题会话 / policy_added 记为规则，同一次 append 先写 `plan.policy_changed` / replan_requested 交规划器）与 `interjection.revoked { interjectionId }`。活动流条目带 `revoke` 时可撤回：转发的任务未结束、规则总可以、新需求在之后没有 `plan.patched` 前。规则见 `src/core/interjection.ts`。
 
+决策记录（P7，1.4.0）：照搬 dsh-cowork `.agents/notes/` 的生命周期（`DECISION_STATUSES` proposed → implemented / rejected）与六个类别（`DECISION_CLASSES`）。`DecisionRecord` 只存元数据，正文是一份 markdown 工作项（可批注、提建议）。事件 `decision.proposed { decision }`（同一次 append 先写正文的 `workitem.created`，工作项 taskId 为 null，不占任务的 workItemId）与 `decision.resolved { decisionId, status, revision }`（同一次 append 先写骨架重写的 `workitem.revised`，带新 `path`）。master 经 `cowork_plan` 的 `decision_propose` / `decision_resolve` 写入，结果带 `decision { decisionId, path }`；骨架不合就拒。落地后不原地改，推翻用新记录的 `supersedes`。工作室「决策记录」类别、活动流「决策 · 提案 / 落地 / 驳回」由它生成。规则见 `src/core/decision.ts`，写法见 `skills/decision-record/SKILL.md`。
+
+`workitem.revised` 加可选 `path`（1.4.0）：给了就同时移动工作项路径。
+
+计划投影（1.4.0）：`workitem.created` 的 item.taskId 指向的任务还没有 workItemId 时，同步 `Task.workItemId`（P4 待定的「关联方式」按技术方案定为创建时同步；计划 rev 不变）；`host.suspended` 折叠进 `Projection.suspensions`，`PanelSnapshot.suspensions` 带出，面板的运行观测按活跃时间算（补上 P3 的协议缺口）。
+
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
 ## 6. 面板接口与 SSE
@@ -111,7 +117,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 图表源码映射（`diagram-map.ts`，P6）：Pele SVG 只带 `data-id`（节点、分组、参与者 id；连线 `L_<起点>_<终点>_<序号>`），不带行号。`diagramSourceMap` 从 Mermaid 源码（flowchart、sequence）算出元素的定义行与出现行；`elementsAtLine`（源码 → 图）、`resolveDiagramElement`（图 → 源码，连线去掉序号按整对映射）、`elementDefinitionRange`（元素批注的文字锚点）。
 - 画布场景（`canvas-scene.ts`，P6）：`parseCanvasScene` / `serializeCanvasScene`（规范化：丢软删除元素、固定外壳）；`checkElementChanges` / `applyElementChanges`（按 version 判断元素是否已变）；`mergeCanvasScenes`（按元素三方合并）。
 - `cowork_work_item` P6 加 `suggest_elements { workItemId, changes, rationale, threadId }`：画布按元素提一条建议；`suggest` 对画布逐条回 wrong_kind。
-- 工作室与工作项阶段（`studio.ts`，P6 补充，协议 `src/protocol/studio.ts`）：左侧主区 Cowork 标签是 Artifact 工作室，条目来自工作项、重规划提案（报告）和资料（`StudioAsset`，role input / output，source upload / link / file）。资料事件 `studio.asset_added` / `studio.asset_removed` / `studio.asset_updated`，接口 `GET /studio`、`POST /studio/assets`、`POST /studio/assets/:assetId/update`（资料卡「编辑」：角色、标题、地址）、`POST /studio/assets/:assetId/remove`。`workItemStage` 把工作项分到 confirm / feedback / active / done（右侧「工作项」标签按它分组）。决策记录类别保留，等决策记录模型定下再填。
+- 工作室与工作项阶段（`studio.ts`，P6 补充，协议 `src/protocol/studio.ts`）：左侧主区 Cowork 标签是 Artifact 工作室，条目来自工作项、重规划提案（报告）和资料（`StudioAsset`，role input / output，source upload / link / file）。资料事件 `studio.asset_added` / `studio.asset_removed` / `studio.asset_updated`，接口 `GET /studio`、`POST /studio/assets`、`POST /studio/assets/:assetId/update`（资料卡「编辑」：角色、标题、地址）、`POST /studio/assets/:assetId/remove`。`workItemStage` 把工作项分到 confirm / feedback / active / done（右侧「工作项」标签按它分组）。决策记录类别由决策记录（`decision.ts`，P7 1.4.0）填。
 - 工作项确认（`work-item.ts` 第五条，P6 补充）：`POST /work-items/:workItemId/confirm { revision }` 写 `workitem.confirmed`；`WorkItemView.confirmedRevision` 等于当前版本即「已完成」，改版后回到其他阶段。
 - 活动流（`activity.ts`，P6 补充）：`activityEntries(events, ctx)` 从事件日志生成右侧「活动」标签的条目（category plan / topic / merge / asset / rule），只读。
 
@@ -133,5 +139,6 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 | 1.1.0 | 2026-12-06 | 新增路由 `POST /work-items/:workItemId/convert-to-canvas`（转为画布） |
 | 1.2.0 | 2026-12-06 | 规划器出整份计划：事件 `plan.proposed`；`cowork_plan propose` 加 `approval`（`PlanApprovalMode` always / auto）；`cowork_plan_submit kind = plan` 的 planId 取 propose 预留的 id。规则见 `src/core/plan-propose.ts` |
 | 1.3.0 | 2026-12-06 | 插话三类分流：`INTERJECTION_KINDS`、`Interjection`、事件 `interjection.classified / revoked`、`cowork_plan interject`、`ActivityEntry.revoke`、路由 `POST /interjections/:interjectionId/revoke`。规则见 `src/core/interjection.ts` |
+| 1.4.0 | 2026-12-06 | 决策记录：`DECISION_CLASSES`、`DECISION_STATUSES`、`DecisionRecord`、事件 `decision.proposed / resolved`、`cowork_plan decision_propose / decision_resolve`、`CoworkPlanResult.decision`；`workitem.revised` 加可选 `path`；`HostSuspension`、`PanelSnapshot.suspensions`；`workitem.created` 同步 `Task.workItemId`。规则见 `src/core/decision.ts`、`src/core/plan-projection.ts` |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。

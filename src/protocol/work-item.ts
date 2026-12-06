@@ -183,6 +183,8 @@ export interface WorkItemEventPayloads {
     readonly revision: number
     readonly text: string
     readonly source: RevisionSource
+    /** P7（1.4.0）：同时移动到新路径（决策记录落地 / 驳回时换目录）；不给就不动。 */
+    readonly path?: RepoPath
   }
   'annotation.added': { readonly thread: AnnotationThread }
   'annotation.replied': { readonly threadId: string; readonly comment: AnnotationComment }

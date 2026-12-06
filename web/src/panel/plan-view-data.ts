@@ -3,7 +3,7 @@
  *
  * - 数据只从本地投影来（`?demo=live` 的 Projection），不另造演示数据；观测值用核心的 observePlan / ganttLayout / dagLayout。
  * - 状态的中文标签和色调三种视图一致，统一从这里取，不在各视图里各写一份。
- * - 宿主睡眠区间（host.suspended）不在投影里：原型的面板先传空数组；迁回宿主时由 GET /snapshot 补上（P3 已记为协议缺口）。
+ * - 宿主睡眠区间（host.suspended）P7（1.4.0）起在投影里（projection.suspensions，GET /snapshot 带 suspensions），缺省就用它。
  */
 import type { Assignment, Feature, IsoTime, PatchProposal, Plan, PlanId, Task, TaskStatus } from '../../../src/protocol/index.ts'
 import { observePlan, type PlanObservation, type Projection, type Suspension } from '../../../src/core/index.ts'
@@ -36,7 +36,7 @@ export function planViewData(
   projection: Projection,
   planId: PlanId,
   now: IsoTime,
-  suspensions: readonly Suspension[] = [],
+  suspensions: readonly Suspension[] = projection.suspensions,
 ): PlanViewData | null {
   const plan = projection.plans.get(planId)
   if (plan === undefined) return null

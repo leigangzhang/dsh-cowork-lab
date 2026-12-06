@@ -53,6 +53,7 @@
  *  已知简化：不模拟并发槽位和 Feature 内串行，只按依赖估位。时间都输出 ISO（toISOString）。
  */
 import type {
+  HostSuspension,
   Assignment,
   DomainEvent,
   Feature,
@@ -74,10 +75,8 @@ const MINUTE_MS = 60_000
 // ---------------------------------------------------------------------------
 
 /** 宿主没有跑 tick 的一段时间（睡眠或卡住），左闭右开。 */
-export interface Suspension {
-  readonly from: IsoTime
-  readonly to: IsoTime
-}
+/** 同协议的 HostSuspension（P7 起面板投影里也有）。 */
+export type Suspension = HostSuspension
 
 export function suspensionsFrom(events: readonly DomainEvent[]): Suspension[] {
   const suspensions: Suspension[] = []

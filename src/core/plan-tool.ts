@@ -28,7 +28,10 @@
  *    issues: [] }，r.plannerBrief 非 null 时带 plannerBrief。
  *    policy：仍不支持 → ok false，summary `P1 还不支持 policy`。
  * 5b. interject（P7）：没传 interjections → ok false，summary `还不支持 interject`；传了 → interjections.interject(...) 原样返回
- *    （规则在 interjection.ts）。services = { proposals?, interjections? }。
+ *    （规则在 interjection.ts）。services = { proposals?, interjections?, decisions? }。
+ * 5c. decision_propose / decision_resolve（P7，1.4.0）：没传 decisions → ok false，summary `还不支持 <action>`；传了 →
+ *    decisions.propose / resolve（规则在 decision.ts）；planId / rev / status 为 null，summary 取结果，成功时带
+ *    decision { decisionId, path }。
  * 6. 所有 summary 超过 600 字符时截到 599 个字符再加「…」。issues 除 import 外都是 []。
  */
 import {
@@ -47,6 +50,7 @@ import {
   type ToolCaller,
 } from '../protocol/index.ts'
 import type { PlanStore } from './plan-store.ts'
+import type { Decisions } from './decision.ts'
 import type { Interjections } from './interjection.ts'
 import type { PlanProposals } from './plan-propose.ts'
 import { replanAction } from './replan.ts'
@@ -250,9 +254,9 @@ export async function handleCoworkPlan(
   store: PlanStore,
   caller: ToolCaller,
   params: CoworkPlanParams,
-  services: { readonly proposals?: PlanProposals; readonly interjections?: Interjections } = {},
+  services: { readonly proposals?: PlanProposals; readonly interjections?: Interjections; readonly decisions?: Decisions } = {},
 ): Promise<CoworkPlanResult> {
-  const { proposals, interjections } = services
+  const { proposals, interjections, decisions } = services
   const access = TOOL_ACCESS.cowork_plan
   if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
     return planResult({ ok: false, planId: null, rev: null, status: null, summary: '无权调用 cowork_plan' })
@@ -293,6 +297,26 @@ export async function handleCoworkPlan(
         text: params.text,
         ...(params.taskId === undefined ? {} : { taskId: params.taskId }),
       })
+    case 'decision_propose':
+    case 'decision_resolve': {
+      if (decisions === undefined) {
+        return planResult({ ok: false, planId: null, rev: null, status: null, summary: `还不支持 ${params.action}` })
+      }
+      const done = params.action === 'decision_propose'
+        ? await decisions.propose({
+          title: params.title,
+          class: params.class,
+          body: params.body,
+          ...(params.planId === undefined ? {} : { planId: params.planId }),
+          ...(params.taskId === undefined ? {} : { taskId: params.taskId }),
+          ...(params.supersedes === undefined ? {} : { supersedes: params.supersedes }),
+        })
+        : await decisions.resolve({ decisionId: params.decisionId, status: params.status, body: params.body })
+      const result = planResult({ ok: done.ok, planId: null, rev: null, status: null, summary: done.summary })
+      return done.decisionId === null || done.path === null
+        ? result
+        : { ...result, decision: { decisionId: done.decisionId, path: done.path } }
+    }
     case 'policy':
       return planResult({ ok: false, planId: null, rev: null, status: null, summary: `P1 还不支持 ${params.action}` })
     default:

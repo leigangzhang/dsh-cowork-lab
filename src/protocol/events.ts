@@ -12,6 +12,9 @@ import type {
   Feature,
   FeatureId,
   InboxItemId,
+  DecisionId,
+  DecisionRecord,
+  DecisionStatus,
   Interjection,
   IsoTime,
   Message,
@@ -138,6 +141,14 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
   'interjection.classified': { readonly interjection: Interjection }
   /** P7（1.3.0）：用户在活动流里撤回一条插话；撤回时插件已反做（撤规则、给会话发撤回、不再采纳补丁）。 */
   'interjection.revoked': { readonly interjectionId: string }
+  /** P7（1.4.0）：新的决策记录；同一次 append 里先写正文的 workitem.created。 */
+  'decision.proposed': { readonly decision: DecisionRecord }
+  /** P7（1.4.0）：落地或驳回；同一次 append 里先写骨架重写的 workitem.revised（revision 即那一版）。 */
+  'decision.resolved': {
+    readonly decisionId: DecisionId
+    readonly status: Exclude<DecisionStatus, 'proposed'>
+    readonly revision: number
+  }
   'message.posted': { readonly message: Message }
   'message.delivered': {
     readonly msgId: MessageId
@@ -190,6 +201,8 @@ export const EVENT_TYPES = [
   'assignment.released',
   'interjection.classified',
   'interjection.revoked',
+  'decision.proposed',
+  'decision.resolved',
   'message.posted',
   'message.delivered',
   'message.retracted',

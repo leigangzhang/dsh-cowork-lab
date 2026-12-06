@@ -52,7 +52,7 @@ export interface StudioEventPayloads {
 // 工作室条目
 // ---------------------------------------------------------------------------
 
-/** 工作室的种类筛选。decision（决策记录）等项目记忆的决策模型落地后才有条目（P4 遗留）。 */
+/** 工作室的种类筛选。decision（决策记录）由 decision.proposed / resolved 填（P7，1.4.0）。 */
 export const STUDIO_CATEGORIES = ['report', 'decision', 'work-item', 'output', 'input'] as const
 export type StudioCategory = (typeof STUDIO_CATEGORIES)[number]
 
