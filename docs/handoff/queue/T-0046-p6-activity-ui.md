@@ -2,7 +2,7 @@
 id: T-0046
 title: P6 界面：右侧「活动」标签活动流
 from: claude
-to: dsh
+to: claude
 kind: task
 phase: P6
 status: open
