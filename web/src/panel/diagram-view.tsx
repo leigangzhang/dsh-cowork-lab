@@ -53,6 +53,8 @@ import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { Input } from '../shared/ui/field.tsx'
 import { formatClock } from './plan-view-data.ts'
 import { SuggestionView } from './suggestion-view.tsx'
+import { mermaidToCanvasScene } from './diagram-to-canvas.ts'
+import { openWorkItem } from '../host/host-sim.ts'
 import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
 
 export const DIAGRAM_VIEW_MODES = [
@@ -191,6 +193,8 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
   const [draftElement, setDraftElement] = useState<DiagramElement | null>(null)
   const [draftBody, setDraftBody] = useState('')
   const [busy, setBusy] = useState(false)
+  const [converting, setConverting] = useState(false)
+  const [convertError, setConvertError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [lastGood, setLastGood] = useState<{ readonly svg: string; readonly type: string } | null>(null)
 
@@ -432,6 +436,25 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
     )
   }
 
+  const convert = (): void => {
+    if (actions === null || converting) return
+    setConverting(true)
+    setConvertError(null)
+    const { revision, title } = view.item
+    mermaidToCanvasScene(view.item.text)
+      .then((text) => actions.convertToCanvas(revision, text))
+      .then(
+        ({ workItemId }) => {
+          setConverting(false)
+          openWorkItem(workItemId, `${title}（画布）`)
+        },
+        (reason: unknown) => {
+          setConverting(false)
+          setConvertError(`转为画布失败：${workItemErrorText(reason)}`)
+        },
+      )
+  }
+
   return (
     <section className="cwl-diagram" data-testid="diagram-view" data-mode={mode} ref={sectionRef}>
       <div className="cwl-panel-tabs cwl-diagram-modes" role="tablist" aria-label="图表视图">
@@ -448,8 +471,23 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
             {entry.id === 'review' && openSuggestions > 0 ? `${entry.label} ${openSuggestions}` : entry.label}
           </Button>
         ))}
+        <Button
+          variant="secondary"
+          className="cwl-btn cwl-diagram-convert"
+          testId="diagram-convert"
+          disabled={actions === null || converting || !attempt.ok}
+          title={attempt.ok ? '用当前源码生成一份可自由编辑的 Excalidraw 画布' : '源码有错误，修好后再转换'}
+          onClick={convert}
+        >
+          {converting ? '正在转换…' : '转为画布'}
+        </Button>
       </div>
 
+      {convertError === null ? null : (
+        <p className="cwl-diagram-error-text cwl-diagram-convert-error" role="alert" data-testid="diagram-convert-error">
+          {convertError}
+        </p>
+      )}
       <div className="cwl-diagram-body" data-mode={mode}>
         {attempt.ok ? null : (
           <Button

@@ -100,6 +100,16 @@
  *  - workItemView 的 confirmedRevision = confirmations 里的值，没有为 null。
  *  - confirm({ workItemId, revision })：unknown_item；revision ≠ 当前 → stale_revision；已在这个版本确认过 → no_change。
  *    事件 workitem.confirmed（actor 'user'）。返回 void。
+ *
+ * 六、P7：转为画布（协议 1.1.0）。规则以 tests/rules/work-item-convert.test.ts（模块 work-item-convert）为准。
+ *  Mermaid → Excalidraw 的换算在面板里做（库要量文字、要 DOM），核心只收结果、建新工作项。
+ *  - convertToCanvas({ workItemId, baseRevision, text })：按顺序 unknown_item；源工作项 kind 不是 diagram → wrong_kind；
+ *    baseRevision ≠ 当前 revision → stale_revision；parseCanvasScene(text) 为 null → invalid_scene。
+ *  - 新工作项：workItemId = `<源 id>-canvas`，已被占用时依次试 `<源 id>-canvas-2`、`-3`…；
+ *    path = 源 path 去掉最后一个 '.' 之后的扩展名（最后一个 '/' 之后没有 '.' 就不去）再加 '.excalidraw'，
+ *    已被其他工作项占用时在扩展名前加 `-2`、`-3`…（与 id 的序号各自独立）；
+ *    title = `<源 title>（画布）`；planId、taskId 取源工作项；kind 'canvas'；text = serializeCanvasScene(解析结果)；
+ *    revision 1；createdAt = updatedAt = now。事件 workitem.created（actor 'user'）。返回 { workItemId }。
  */
 import type {
   AnnotationComment,
@@ -470,6 +480,12 @@ export interface WorkItemCommands {
   }): Promise<{ readonly suggestionId: string }>
   /** P6 补充：确认当前版本。 */
   confirm(input: { readonly workItemId: WorkItemId; readonly revision: number }): Promise<void>
+  /** P7：图表转为画布，建一个新的 canvas 工作项（文件头第六条）。 */
+  convertToCanvas(input: {
+    readonly workItemId: WorkItemId
+    readonly baseRevision: number
+    readonly text: string
+  }): Promise<{ readonly workItemId: WorkItemId }>
   /** P6：画布保存，落后时按元素三方合并。 */
   reviseCanvas(input: {
     readonly workItemId: WorkItemId
@@ -911,6 +927,46 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
         actor: 'user',
         payload: { workItemId: item.workItemId, revision: item.revision },
       }])
+    },
+
+    async convertToCanvas(input) {
+      const projection = await snapshot()
+      const source = itemOrThrow(projection, input.workItemId)
+      if (source.kind !== 'diagram') {
+        throw new WorkItemError('wrong_kind', '只有图表工作项能转为画布')
+      }
+      if (input.baseRevision !== source.revision) {
+        throw new WorkItemError('stale_revision', `转换版本是 ${input.baseRevision}，工作项是 ${source.revision}`)
+      }
+      const scene = parseCanvasScene(input.text)
+      if (scene === null) throw new WorkItemError('invalid_scene', '画布内容无法解析')
+
+      const items = [...projection.items.values()]
+      const ids = new Set(items.map((item) => item.workItemId))
+      const paths = new Set(items.map((item) => item.path))
+      let workItemId = `${source.workItemId}-canvas`
+      for (let n = 2; ids.has(workItemId); n += 1) workItemId = `${source.workItemId}-canvas-${n}`
+      const slash = source.path.lastIndexOf('/')
+      const dot = source.path.lastIndexOf('.')
+      const stem = dot > slash ? source.path.slice(0, dot) : source.path
+      let path = `${stem}.excalidraw`
+      for (let n = 2; paths.has(path); n += 1) path = `${stem}-${n}.excalidraw`
+
+      const now = ports.clock.now()
+      const item: WorkItem = {
+        workItemId,
+        planId: source.planId,
+        taskId: source.taskId,
+        title: `${source.title}（画布）`,
+        path,
+        kind: 'canvas',
+        text: serializeCanvasScene(scene),
+        revision: 1,
+        createdAt: now,
+        updatedAt: now,
+      }
+      await append([{ at: now, projectId, type: 'workitem.created', actor: 'user', payload: { item } }])
+      return { workItemId }
     },
 
     async reviseCanvas(input) {

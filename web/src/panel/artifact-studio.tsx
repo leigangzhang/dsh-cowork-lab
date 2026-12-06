@@ -24,7 +24,6 @@ import {
   EMPTY_STUDIO_ASSETS,
   parseCanvasScene,
   StudioError,
-  type CanvasScene,
 } from '../../../src/core/index.ts'
 import { openCoworkPanel, openWorkItem } from '../host/host-sim.ts'
 import { Button } from '../shared/ui/button.tsx'
@@ -33,6 +32,7 @@ import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { Input } from '../shared/ui/field.tsx'
 import type { LiveCore, LiveStudioSnapshot } from './live.ts'
 import { formatClock } from './plan-view-data.ts'
+import { CanvasMiniature, thumbnailModel } from './canvas-thumbnail.tsx'
 
 const CATEGORY_LABEL: Readonly<Record<StudioCategory, string>> = {
   report: '报告',
@@ -114,101 +114,6 @@ function diagramThumbnail(text: string, workItemId: string): string | null {
   }
 }
 
-interface MiniShape {
-  readonly kind: 'rect' | 'ellipse'
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-
-interface MiniLabel {
-  readonly x: number
-  readonly y: number
-  readonly text: string
-}
-
-interface MiniCanvas {
-  readonly viewBox: string
-  readonly shapes: readonly MiniShape[]
-  readonly labels: readonly MiniLabel[]
-}
-
-function numberField(element: { readonly [key: string]: unknown }, key: string): number | null {
-  const value = element[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
-/** 与 T-0040 的 canvas-view 缩略图同一套包围盒规则；那边没有导出，这里保持最小副本。 */
-function canvasMiniature(scene: CanvasScene): MiniCanvas {
-  const shapes: MiniShape[] = []
-  const labels: MiniLabel[] = []
-  let minX = Number.POSITIVE_INFINITY
-  let minY = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let maxY = Number.NEGATIVE_INFINITY
-  for (const element of scene.elements) {
-    const x = numberField(element, 'x')
-    const y = numberField(element, 'y')
-    const width = numberField(element, 'width')
-    const height = numberField(element, 'height')
-    if (x === null || y === null || width === null || height === null) continue
-    const box = { x, y, width: Math.abs(width), height: Math.abs(height) }
-    shapes.push({ kind: element['type'] === 'ellipse' ? 'ellipse' : 'rect', ...box })
-    minX = Math.min(minX, box.x)
-    minY = Math.min(minY, box.y)
-    maxX = Math.max(maxX, box.x + box.width)
-    maxY = Math.max(maxY, box.y + box.height)
-    const text = element['text']
-    if (typeof text === 'string' && text !== '') {
-      labels.push({ x: box.x + 4, y: box.y + Math.min(box.height, 20), text: text.slice(0, 24) })
-    }
-  }
-  if (shapes.length === 0) return { viewBox: '0 0 320 200', shapes: [], labels: [] }
-  const padding = 16
-  return {
-    viewBox: `${minX - padding} ${minY - padding} ${Math.max(1, maxX - minX + padding * 2)} ${Math.max(1, maxY - minY + padding * 2)}`,
-    shapes,
-    labels,
-  }
-}
-
-function CanvasMiniature({ model }: { readonly model: MiniCanvas }): ReactElement {
-  return (
-    <svg viewBox={model.viewBox} preserveAspectRatio="xMidYMid meet" role="img" aria-label="画布缩略图">
-      {model.shapes.map((shape, index) => shape.kind === 'ellipse' ? (
-        <ellipse
-          key={`shape-${index}`}
-          cx={shape.x + shape.width / 2}
-          cy={shape.y + shape.height / 2}
-          rx={shape.width / 2}
-          ry={shape.height / 2}
-          fill="var(--cwk-surfaceMuted)"
-          stroke="var(--cwk-soft)"
-          strokeWidth={2}
-        />
-      ) : (
-        <rect
-          key={`shape-${index}`}
-          x={shape.x}
-          y={shape.y}
-          width={shape.width}
-          height={shape.height}
-          rx={8}
-          fill="var(--cwk-surfaceMuted)"
-          stroke="var(--cwk-soft)"
-          strokeWidth={2}
-        />
-      ))}
-      {model.labels.map((label, index) => (
-        <text key={`label-${index}`} x={label.x} y={label.y} fill="var(--cwk-ink)" fontSize={20}>
-          {label.text}
-        </text>
-      ))}
-    </svg>
-  )
-}
-
 function StudioThumbnail({ view }: { readonly view: WorkItemView }): ReactElement {
   const { item } = view
   const diagram = useMemo(
@@ -218,7 +123,7 @@ function StudioThumbnail({ view }: { readonly view: WorkItemView }): ReactElemen
   const canvas = useMemo(() => {
     if (item.kind !== 'canvas') return null
     const scene = parseCanvasScene(item.text)
-    return scene === null ? null : canvasMiniature(scene)
+    return scene === null ? null : thumbnailModel(scene, 24)
   }, [item.kind, item.text])
 
   if (item.kind === 'diagram') {

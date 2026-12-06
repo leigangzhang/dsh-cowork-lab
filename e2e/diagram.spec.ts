@@ -1,5 +1,5 @@
 /**
- * P6 图表工作项（T-0039）：预览 / 分栏 / 源码、双向定位、错误态保留旧预览、元素批注。
+ * P6 图表工作项（T-0039）：预览 / 分栏 / 源码、双向定位、错误态保留旧预览、元素批注；P7 转为画布。
  * 演示数据在 ?demo=live 的 T3：W2 图表工作项 + 一条会把源码改坏的文字建议。
  * 截图基线：预览 / 分栏 / 错误态 × 亮 / 暗 × 宽 / 窄（darwin；linux 由云端线程补）。
  */
@@ -126,6 +126,22 @@ test('元素批注：选中节点批注后 SVG 上出现圆点，点开显示讨
   await dot.click()
   await expect(page.getByTestId('diagram-threads')).toBeVisible()
   await expect(page.getByTestId('diagram-threads')).toContainText('校验分支要再看一下')
+})
+
+test('转为画布：新开画布标签，场景有节点与箭头；源码出错时按钮禁用', async ({ page }) => {
+  await openDiagram(page)
+  await page.getByTestId('diagram-convert').click()
+  const tab = page.getByTestId('sidebar-tab-work-item:W2-canvas')
+  await expect(tab).toHaveAttribute('aria-selected', 'true')
+  await expect(tab).toContainText('实时推送流程（画布）')
+  await expect(page.getByTestId('work-item-path')).toHaveText('docs/p6-runtime-flow.excalidraw')
+  await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
+  await expect(page.getByTestId('canvas-view')).toBeVisible()
+
+  // 回到图表，把源码改坏后不能再转。
+  await page.getByTestId('sidebar-tab-work-item:W2').click()
+  await breakSource(page)
+  await expect(page.getByTestId('diagram-convert')).toBeDisabled()
 })
 
 for (const theme of ['light', 'dark'] as const) {
