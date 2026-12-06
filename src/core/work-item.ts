@@ -93,6 +93,13 @@
  *      或 revision 等于它的 workitem.revised 的 text）；base、theirs（当前 text）解析为 null → invalid_scene；
  *      m = mergeCanvasScenes(base, ours, theirs)；next = serializeCanvasScene(m.scene)；next 等于当前 text → no_change；
  *      事件 workitem.revised { revision + 1, text: next }；返回 { revision: revision + 1, mergedFrom: baseRevision, conflicts: m.conflicts }。
+ *
+ * 五、P6 补充：确认。规则以 tests/rules/work-item-confirm.test.ts（模块 work-item-confirm）为准。
+ *  - 投影多一个 confirmations（workItemId → 最近一次确认的 revision）。workitem.confirmed：工作项必须存在，
+ *    载荷 revision 必须等于工作项当前 revision（否则抛 ProjectionError）；记下。
+ *  - workItemView 的 confirmedRevision = confirmations 里的值，没有为 null。
+ *  - confirm({ workItemId, revision })：unknown_item；revision ≠ 当前 → stale_revision；已在这个版本确认过 → no_change。
+ *    事件 workitem.confirmed（actor 'user'）。返回 void。
  */
 import type {
   AnnotationComment,
@@ -122,7 +129,7 @@ import {
   serializeCanvasScene,
 } from './canvas-scene.ts'
 import { diagramSourceMap, elementDefinitionRange } from './diagram-map.ts'
-import { ProjectionError } from './errors.ts'
+import { NotImplementedError, ProjectionError } from './errors.ts'
 import { anchorFromRange, applySuggestion, relocateAnchor } from './text-anchor.ts'
 
 export interface WorkItemProjection {
@@ -132,6 +139,8 @@ export interface WorkItemProjection {
   readonly suggestions: ReadonlyMap<string, Suggestion>
   /** P6：画布的按元素建议。 */
   readonly elementSuggestions: ReadonlyMap<string, ElementSuggestion>
+  /** P6 补充：workItemId → 最近一次确认的 revision。 */
+  readonly confirmations: ReadonlyMap<WorkItemId, number>
 }
 
 export const EMPTY_WORK_ITEMS: WorkItemProjection = Object.freeze({
@@ -140,6 +149,7 @@ export const EMPTY_WORK_ITEMS: WorkItemProjection = Object.freeze({
   threads: new Map(),
   suggestions: new Map(),
   elementSuggestions: new Map(),
+  confirmations: new Map(),
 })
 
 function projectedItem(
@@ -170,6 +180,8 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
   const suggestions = new Map(base.suggestions)
   // P6：suggestion.elements_proposed 的折叠与画布重定位待实现（见文件头第四条）。
   const elementSuggestions = new Map(base.elementSuggestions)
+  // P6 补充：workitem.confirmed 的折叠待实现（见文件头第五条）。
+  const confirmations = new Map(base.confirmations)
   let seq = base.seq
 
   for (const event of events) {
@@ -340,7 +352,7 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
     }
   }
 
-  return { seq, items, threads, suggestions, elementSuggestions }
+  return { seq, items, threads, suggestions, elementSuggestions, confirmations }
 }
 
 function compareText(left: string, right: string): number {
@@ -364,7 +376,7 @@ export function workItemView(projection: WorkItemProjection, workItemId: WorkIte
     .filter((suggestion) => suggestion.workItemId === workItemId)
     .sort((left, right) => compareText(left.createdAt, right.createdAt))
 
-  return { item, threads, suggestions, elementSuggestions }
+  return { item, threads, suggestions, elementSuggestions, confirmedRevision: projection.confirmations.get(workItemId) ?? null }
 }
 
 export const WORK_ITEM_ERROR_CODES = [
@@ -445,6 +457,8 @@ export interface WorkItemCommands {
     readonly threadId: string | null
     readonly rationale: string
   }): Promise<{ readonly suggestionId: string }>
+  /** P6 补充：确认当前版本。 */
+  confirm(input: { readonly workItemId: WorkItemId; readonly revision: number }): Promise<void>
   /** P6：画布保存，落后时按元素三方合并。 */
   reviseCanvas(input: {
     readonly workItemId: WorkItemId
@@ -865,6 +879,10 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
         payload: { suggestion },
       }])
       return { suggestionId }
+    },
+
+    async confirm(_input) {
+      throw new NotImplementedError('confirm（P6 补充）')
     },
 
     async reviseCanvas(input) {

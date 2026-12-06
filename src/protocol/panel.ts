@@ -24,6 +24,7 @@ import type {
 } from './model.ts'
 import type { DomainEvent } from './events.ts'
 import type { PatchProposal } from './patch.ts'
+import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
 export const PROTOCOL_VERSION = '0.1.0'
@@ -81,13 +82,21 @@ export interface PanelSnapshot {
   readonly patchProposals: readonly PatchProposal[]
 }
 
-/** 活动流的一行。 */
+/** 活动流的一行（P6 补充按设计稿扩展：类别、小标题、详情行、可点的目标）。由核心 activity.ts 从事件生成。 */
 export interface ActivityEntry {
   readonly seq: number
   readonly at: IsoTime
+  readonly category: ActivityCategory
+  /** 时间旁的小标题，例如「计划 · 重规划」「规则」「资料 · 工作项」。 */
+  readonly label: string
+  /** 主行。 */
   readonly text: string
+  /** 第三行：谁做的 · 补充说明；没有为空串。 */
+  readonly detail: string
   readonly planId: PlanId | null
   readonly taskId: TaskId | null
+  /** 详情行末尾可点的入口（查看 / 收件箱 / 打开计划）；没有为 null。 */
+  readonly target: StudioTarget | null
 }
 
 // ---------------------------------------------------------------------------
@@ -139,6 +148,25 @@ export interface PanelRoutes {
   'POST /work-items/:workItemId/revise': {
     readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
     readonly response: { readonly revision: number }
+  }
+  /** P6 补充：左侧主区 Artifact 工作室的条目（studio.ts 的 studioEntries），按 at 降序。 */
+  'GET /studio': { readonly query: { readonly sessionId: SessionId }; readonly response: { readonly entries: readonly StudioEntry[] } }
+  /** P6 补充：登记资料（拖文件上传为未绑定输入、贴链接）。上传的文件内容由宿主先存进仓库，这里只登记。 */
+  'POST /studio/assets': {
+    readonly body: {
+      readonly sessionId: SessionId
+      readonly asset: Pick<StudioAsset, 'role' | 'source' | 'title' | 'location' | 'sessionId' | 'taskId'>
+    }
+    readonly response: { readonly assetId: string }
+  }
+  'POST /studio/assets/:assetId/remove': {
+    readonly body: { readonly sessionId: SessionId }
+    readonly response: { readonly ok: boolean }
+  }
+  /** P6 补充：工作项标签上的「确认」；revision 不是当前版本时拒绝。 */
+  'POST /work-items/:workItemId/confirm': {
+    readonly body: { readonly sessionId: SessionId; readonly revision: number }
+    readonly response: { readonly ok: boolean }
   }
   /** P6：在图表或画布上点元素批注。 */
   'POST /work-items/:workItemId/element-annotations': {

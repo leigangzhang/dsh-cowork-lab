@@ -31,6 +31,7 @@ import type {
 import type { PatchProposal, PatchProposalStatus, PlanIssue, PlanPatch } from './patch.ts'
 import type { TaskTransitionCause } from './task-state.ts'
 import type { InboxItem } from './panel.ts'
+import type { StudioEventPayloads } from './studio.ts'
 import type { WorkItemEventPayloads } from './work-item.ts'
 
 /**
@@ -54,7 +55,7 @@ export const WATCHDOG_ACTIONS = ['status_query', 'mark_suspect', 'reclaim', 'res
 export type WatchdogAction = (typeof WATCHDOG_ACTIONS)[number]
 
 /** 事件类型 → 载荷。新增事件类型属于协议变更。工作项、批注、建议的事件（P4）见 work-item.ts。 */
-export interface EventPayloads extends WorkItemEventPayloads {
+export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayloads {
   'plan.created': { readonly plan: Plan; readonly features: readonly Feature[]; readonly tasks: readonly Task[] }
   'plan.validated': { readonly planId: PlanId; readonly rev: number; readonly issues: readonly PlanIssue[] }
   'plan.status_changed': {
@@ -188,6 +189,9 @@ export const EVENT_TYPES = [
   'suggestion.proposed',
   'suggestion.elements_proposed',
   'suggestion.resolved',
+  'workitem.confirmed',
+  'studio.asset_added',
+  'studio.asset_removed',
 ] as const satisfies readonly EventType[]
 
 /** 谁触发了事件。 */

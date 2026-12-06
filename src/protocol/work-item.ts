@@ -205,4 +205,6 @@ export interface WorkItemView {
   readonly suggestions: readonly Suggestion[]
   /** 按元素建议（P6，只有 canvas 有），全部状态，按 createdAt。 */
   readonly elementSuggestions: readonly ElementSuggestion[]
+  /** P6 补充：最近一次「确认」的版本；没确认过为 null。等于 item.revision 才算已确认。 */
+  readonly confirmedRevision: number | null
 }

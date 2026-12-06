@@ -104,7 +104,7 @@ test('工作项投影：创建后可读视图；非工作项事件只推进 seq'
     ev(2, 'timer.cleared', { timerId: 'x' }),
   ])
   assert.equal(p.seq, 2)
-  assert.deepEqual(workItemView(p, 'W1'), { item: item(), threads: [], suggestions: [], elementSuggestions: [] })
+  assert.deepEqual(workItemView(p, 'W1'), { item: item(), threads: [], suggestions: [], elementSuggestions: [], confirmedRevision: null })
   assert.equal(workItemView(p, 'nope'), null)
 })
 
