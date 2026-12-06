@@ -41,6 +41,7 @@
  */
 import {
   TOOL_ACCESS,
+  WORK_ITEM_ELEMENT_CHANGES_MAX,
   WORK_ITEM_SUGGEST_MAX,
   WORK_ITEM_TOOL_ERRORS,
   type CoworkWorkItemParams,
@@ -49,7 +50,6 @@ import {
   type WorkItem,
   type WorkItemToolError,
 } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
 import type { Projection } from './plan-projection.ts'
 import {
   WorkItemError,
@@ -67,6 +67,7 @@ export interface WorkItemToolDeps {
 type ResultItem = CoworkWorkItemResult['results'][number]
 type SuggestParams = Extract<CoworkWorkItemParams, { readonly action: 'suggest' }>
 type ReplyParams = Extract<CoworkWorkItemParams, { readonly action: 'reply' }>
+type SuggestElementsParams = Extract<CoworkWorkItemParams, { readonly action: 'suggest_elements' }>
 /** not_permitted / too_many 由本模块产出，不会来自 WorkItemError。 */
 type WorkItemToolErrorCode = Extract<WorkItemToolError, WorkItemErrorCode>
 
@@ -187,6 +188,44 @@ async function reply(
   }
 }
 
+async function suggestElements(
+  caller: ToolCaller,
+  params: SuggestElementsParams,
+  deps: WorkItemToolDeps,
+): Promise<CoworkWorkItemResult> {
+  const workItems = await deps.workItems()
+  const item = workItems.items.get(params.workItemId)
+  if (item === undefined) {
+    return result(false, [{ index: 0, id: null, error: 'unknown_item' }], `工作项不存在：${params.workItemId}`)
+  }
+
+  const plans = await deps.plans()
+  if (!mayEdit(caller, item, workItems, plans)) {
+    return result(false, [{ index: 0, id: null, error: 'not_permitted' }], `无权修改工作项 ${params.workItemId}`)
+  }
+  if (params.changes.length > WORK_ITEM_ELEMENT_CHANGES_MAX) {
+    return result(
+      false,
+      [{ index: 0, id: null, error: 'too_many' }],
+      `一次最多 ${WORK_ITEM_ELEMENT_CHANGES_MAX} 处元素修改`,
+    )
+  }
+
+  try {
+    const { suggestionId } = await deps.commands.proposeElements({
+      workItemId: params.workItemId,
+      changes: params.changes,
+      author: 'topic',
+      threadId: params.threadId,
+      rationale: params.rationale,
+    })
+    return result(true, [{ index: 0, id: suggestionId, error: null }], `已提交按元素建议（${params.changes.length} 处修改），等用户在画布上处理。`)
+  } catch (error) {
+    if (!(error instanceof WorkItemError) || !isToolErrorCode(error.code)) throw error
+    return result(false, [{ index: 0, id: null, error: error.code }], `建议被拒：${error.code}`)
+  }
+}
+
 export async function handleWorkItemTool(
   caller: ToolCaller,
   params: CoworkWorkItemParams,
@@ -202,6 +241,6 @@ export async function handleWorkItemTool(
     case 'reply':
       return reply(caller, params, deps)
     case 'suggest_elements':
-      throw new NotImplementedError('cowork_work_item suggest_elements（P6）')
+      return suggestElements(caller, params, deps)
   }
 }
