@@ -1,4 +1,4 @@
-# 协议 v1.4.0
+# 协议 v1.5.0
 
 代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
 
@@ -78,6 +78,10 @@
 
 计划投影（1.4.0）：`workitem.created` 的 item.taskId 指向的任务还没有 workItemId 时，同步 `Task.workItemId`（P4 待定的「关联方式」按技术方案定为创建时同步；计划 rev 不变）；`host.suspended` 折叠进 `Projection.suspensions`，`PanelSnapshot.suspensions` 带出，面板的运行观测按活跃时间算（补上 P3 的协议缺口）。
 
+会话巡检（P7，1.5.0）：`WATCHDOG_SIGNALS` 加 `session_pattern`，`WATCHDOG_ACTIONS` 加 `hint`（steer 一句提醒给会话），`watchdog.signal` 加可选 `rule`（`SESSION_RULES`：R1 轮询等待、R2 盲目重试、R3 环境阻塞反复、R6 写已废止的过程文件、R7 仓库开关 / 越权合并、R8 上下文过大、R9 git 身份异常、R10 密钥外泄风险；R4、R5 仍在 `evaluateLeases`，R11 不做）。端口 `SessionHost.recentToolCalls(sessionId, limit)` 给出 `SessionToolCall`；`ApprovalSignal`（asked / decided / host_restarted）由适配器按 `core/approval-tracker.ts` 折叠成 `ObservedSession.pendingApprovalSince`（补 P2 的数据源缺口）。规则见 `src/core/session-inspect.ts`。
+
+项目级运行参数默认（P7，1.5.0）：事件 `project.run_params_changed { runParams }`（整体替换覆盖 `DEFAULT_RUN_PARAMS` 的部分），投影 `projectRunParams`，快照 `PanelSnapshot.projectRunParams`（`runParams` 已按它与计划覆盖合并），路由 `POST /run-params/defaults`。存在事件日志而不是 KvStore（面板要经 SSE 收到变化）。规则见 `src/core/run-params.ts` 第四条。
+
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
 ## 6. 面板接口与 SSE
@@ -140,5 +144,6 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 | 1.2.0 | 2026-12-06 | 规划器出整份计划：事件 `plan.proposed`；`cowork_plan propose` 加 `approval`（`PlanApprovalMode` always / auto）；`cowork_plan_submit kind = plan` 的 planId 取 propose 预留的 id。规则见 `src/core/plan-propose.ts` |
 | 1.3.0 | 2026-12-06 | 插话三类分流：`INTERJECTION_KINDS`、`Interjection`、事件 `interjection.classified / revoked`、`cowork_plan interject`、`ActivityEntry.revoke`、路由 `POST /interjections/:interjectionId/revoke`。规则见 `src/core/interjection.ts` |
 | 1.4.0 | 2026-12-06 | 决策记录：`DECISION_CLASSES`、`DECISION_STATUSES`、`DecisionRecord`、事件 `decision.proposed / resolved`、`cowork_plan decision_propose / decision_resolve`、`CoworkPlanResult.decision`；`workitem.revised` 加可选 `path`；`HostSuspension`、`PanelSnapshot.suspensions`；`workitem.created` 同步 `Task.workItemId`。规则见 `src/core/decision.ts`、`src/core/plan-projection.ts` |
+| 1.5.0 | 2026-12-06 | 会话巡检：`session_pattern` 信号、`hint` 处置、`SESSION_RULES`、`watchdog.signal.rule`；端口 `SessionToolCall`、`recentToolCalls`、`ApprovalSignal`；项目级运行参数默认：事件 `project.run_params_changed`、`PanelSnapshot.projectRunParams`、路由 `POST /run-params/defaults`。规则见 `src/core/session-inspect.ts`、`approval-tracker.ts`、`run-params.ts` |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。

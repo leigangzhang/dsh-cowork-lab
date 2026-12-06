@@ -24,9 +24,18 @@
  *    patch 没有任何键（或全是 undefined）→ 返回 { ok: true, rev: 当前 rev, issues: [] }，不写事件。
  *    否则追加一条 plan.run_params_changed { planId, rev: 当前 rev + 1, runParams: { ...plan.runParams, ...patch 里非 undefined 的键 } }
  *    （actor 'user'，at = clock.now()，projectId = deps.projectId），推送，返回 { ok: true, rev: 新 rev, issues: [] }。
+ *
+ * 四、项目级默认（P7，1.5.0；补 P2「项目级可改的默认」）：
+ *    projectRunParamsDefaults(overrides) = { ...DEFAULT_RUN_PARAMS, ...overrides 里非 undefined 的键 }（浅合并）。
+ *    视图与快照的「默认」都用它：effectiveRunParams(projectRunParamsDefaults(projection.projectRunParams), plan)。
+ *    setProjectDefaults(patch)：issues = validateRunParams(patch)，非空 → { ok: false, rev: null, issues }，不写事件；
+ *    patch 没有任何键 → { ok: true, rev: null, issues: [] }，不写事件；否则追加 project.run_params_changed
+ *    { runParams: { ...当前 projectRunParams, ...patch 里非 undefined 的键 } }（actor 'user'），推送，{ ok: true, rev: null, issues: [] }。
+ *    存在事件日志里（不是 KvStore），面板经 SSE 同步；P2 记的 KvStore 方案作废（面板拿不到变化通知）。
  */
 import {
   AUTONOMY_LEVELS,
+  DEFAULT_RUN_PARAMS,
   ROLES,
   type NewDomainEvent,
   type Plan,
@@ -176,6 +185,25 @@ export interface SetRunParamsResult {
 
 export interface RunParamsCommand {
   setRunParams(planId: PlanId, patch: Partial<RunParams>): Promise<SetRunParamsResult>
+  /** P7：项目级默认（第四条）。 */
+  setProjectDefaults(patch: Partial<RunParams>): Promise<SetRunParamsResult>
+}
+
+function definedKeys(patch: Partial<RunParams>): Partial<RunParams> | null {
+  const defined: Partial<RunParams> = {}
+  let changed = false
+  for (const key of RUN_PARAM_KEYS) {
+    const value = patch[key]
+    if (value === undefined) continue
+    Object.assign(defined, { [key]: value })
+    changed = true
+  }
+  return changed ? defined : null
+}
+
+export function projectRunParamsDefaults(overrides: Partial<RunParams>): RunParams {
+  const defined = definedKeys(overrides)
+  return defined === null ? DEFAULT_RUN_PARAMS : { ...DEFAULT_RUN_PARAMS, ...defined }
 }
 
 export function createRunParamsCommand(deps: RunParamsDeps): RunParamsCommand {
@@ -211,6 +239,23 @@ export function createRunParamsCommand(deps: RunParamsDeps): RunParamsCommand {
       const written = await ports.events.append([event])
       for (const writtenEvent of written) ports.publisher.publish(projectId, { type: 'event', event: writtenEvent })
       return { ok: true, rev, issues: [] }
+    },
+
+    setProjectDefaults: async (patch) => {
+      const issues = validateRunParams(patch)
+      if (issues.length > 0) return { ok: false, rev: null, issues }
+      const defined = definedKeys(patch)
+      if (defined === null) return { ok: true, rev: null, issues: [] }
+      const current = (await store.snapshot()).projectRunParams
+      const written = await ports.events.append([{
+        at: ports.clock.now(),
+        projectId,
+        type: 'project.run_params_changed',
+        actor: 'user',
+        payload: { runParams: { ...current, ...defined } },
+      }])
+      for (const writtenEvent of written) ports.publisher.publish(projectId, { type: 'event', event: writtenEvent })
+      return { ok: true, rev: null, issues: [] }
     },
   }
 }

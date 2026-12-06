@@ -138,3 +138,15 @@ test('演示时钟：种子跑完后随心跳前进（P7 遗留第 11 条），h
   await page.waitForTimeout(600)
   await expect(panel).toHaveAttribute('data-now', still ?? '')
 })
+
+test('会话巡检（P7，&inspect=1）：R1 提醒会话、R7 进收件箱', async ({ page }) => {
+  await page.goto('/?hb=0&demo=live&inspect=1')
+  await expect(page.getByTestId('plan-views')).toBeVisible()
+  await expect(page.locator('.cwl-inbox-item', { hasText: '仓库开关或越权合并' })).toBeVisible()
+  await page.getByTestId('panel-tab-activity').click()
+  await expect(page.locator('.cwl-act-row', { hasText: '看门狗 · R1' })).toContainText('已提醒会话')
+  const r7 = page.locator('.cwl-act-row', { hasText: '看门狗 · R7' })
+  await expect(r7).toContainText('进收件箱')
+  await r7.getByRole('button', { name: '收件箱' }).click()
+  await expect(page.getByTestId('plan-views')).toBeVisible()
+})

@@ -3,7 +3,8 @@
  * 时钟手动推进；ticker 由测试或宿主模拟显式触发。
  */
 import type { DomainEvent, IsoTime, NewDomainEvent, PanelStreamEvent, ProjectId, RepoPath, SessionId, TaskId, TopicId } from '../../protocol/index.ts'
-import type { Clock, EventLog, KvStore, MergeHost, ObservedSession, PanelPublisher, Ports, SessionHost, Ticker } from '../../ports/index.ts'
+import type { ApprovalSignal, Clock, EventLog, KvStore, MergeHost, ObservedSession, PanelPublisher, Ports, SessionHost, SessionToolCall, Ticker } from '../../ports/index.ts'
+import { EMPTY_APPROVALS, foldApprovalSignal, pendingApprovalSince, type ApprovalTrackerState } from '../../core/approval-tracker.ts'
 
 export class ManualClock implements Clock {
   #now: number
@@ -101,7 +102,30 @@ export class MemorySessionHost implements SessionHost {
   readonly sessions = new Map<SessionId, MemorySession>()
   readonly masterInjected: string[] = []
   readonly masterWakes: string[] = []
+  /** P7：每个会话的工具调用记录（测试与 live 演示直接 recordToolCall）。 */
+  readonly toolCalls = new Map<SessionId, SessionToolCall[]>()
+  #approvals: ApprovalTrackerState = EMPTY_APPROVALS
   #nextId = 1
+
+  recordToolCall(sessionId: SessionId, call: SessionToolCall): void {
+    const calls = this.toolCalls.get(sessionId) ?? []
+    calls.push(call)
+    this.toolCalls.set(sessionId, calls)
+  }
+
+  /** P7：宿主审批信号 → pendingApprovalSince（core/approval-tracker.ts）。 */
+  approvalSignal(signal: ApprovalSignal): void {
+    this.#approvals = foldApprovalSignal(this.#approvals, signal)
+    for (const session of this.sessions.values()) {
+      const since = pendingApprovalSince(this.#approvals, session.sessionId)
+      if (since !== session.pendingApprovalSince) this.sessions.set(session.sessionId, { ...session, pendingApprovalSince: since })
+    }
+  }
+
+  async recentToolCalls(sessionId: SessionId, limit: number): Promise<readonly SessionToolCall[]> {
+    const calls = this.toolCalls.get(sessionId) ?? []
+    return calls.slice(Math.max(0, calls.length - limit))
+  }
 
   async listSessions(): Promise<readonly ObservedSession[]> {
     return [...this.sessions.values()]

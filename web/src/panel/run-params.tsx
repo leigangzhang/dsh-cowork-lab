@@ -185,12 +185,14 @@ function RunParamsForm({
   plan,
   params,
   onSave,
+  onSaveDefaults,
   onSaved,
   onCancel,
 }: {
   readonly plan: Plan
   readonly params: RunParams
   readonly onSave: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>
+  readonly onSaveDefaults?: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>
   readonly onSaved: () => void
   readonly onCancel: () => void
 }): ReactElement {
@@ -200,9 +202,13 @@ function RunParamsForm({
 
   const save = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    await submitWith(onSave)
+  }
+
+  async function submitWith(command: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>): Promise<void> {
     setSaveError(null)
     try {
-      const result = await onSave(patchFrom(form))
+      const result = await command(patchFrom(form))
       if (!result.ok) {
         setIssues(result.issues)
         return
@@ -296,6 +302,16 @@ function RunParamsForm({
         {saveError === null ? null : <p className="cwl-params-error" role="alert">{saveError}</p>}
         <div className="cwl-params-actions">
           <Button className="cwl-btn" variant="primary" type="submit" testId="run-params-save">保存</Button>
+          {onSaveDefaults === undefined ? null : (
+            <Button
+              className="cwl-btn"
+              variant="secondary"
+              testId="run-params-save-defaults"
+              onClick={() => void submitWith(onSaveDefaults)}
+            >
+              存为项目默认
+            </Button>
+          )}
           <Button className="cwl-btn" variant="secondary" testId="run-params-cancel" onClick={onCancel}>取消</Button>
         </div>
       </form>
@@ -306,10 +322,14 @@ function RunParamsForm({
 export interface RunParamsCardProps {
   readonly plan: Plan
   readonly onSave: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>
+  /** P7：项目级默认（缺省 DEFAULT_RUN_PARAMS）。 */
+  readonly defaults?: RunParams
+  /** P7：「存为项目默认」；不给就不显示这个按钮。 */
+  readonly onSaveDefaults?: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>
 }
 
-export function RunParamsCard({ plan, onSave }: RunParamsCardProps): ReactElement {
-  const { params, overridden } = effectiveRunParams(DEFAULT_RUN_PARAMS, plan)
+export function RunParamsCard({ plan, onSave, defaults = DEFAULT_RUN_PARAMS, onSaveDefaults }: RunParamsCardProps): ReactElement {
+  const { params, overridden } = effectiveRunParams(defaults, plan)
   const [editing, setEditing] = useState(false)
   if (!editing) {
     return <ReadOnlyParams plan={plan} params={params} overridden={overridden} onEdit={() => setEditing(true)} />
@@ -319,6 +339,7 @@ export function RunParamsCard({ plan, onSave }: RunParamsCardProps): ReactElemen
       plan={plan}
       params={params}
       onSave={onSave}
+      {...(onSaveDefaults === undefined ? {} : { onSaveDefaults })}
       onSaved={() => setEditing(false)}
       onCancel={() => setEditing(false)}
     />

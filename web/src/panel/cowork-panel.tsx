@@ -7,7 +7,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactElement } from 're
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { DecisionRecord, PanelStreamEvent } from '../../../src/protocol/index.ts'
-import type { Projection } from '../../../src/core/index.ts'
+import { projectRunParamsDefaults, type Projection } from '../../../src/core/index.ts'
 import { coworkPanelNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
@@ -146,7 +146,12 @@ export function CoworkPanel({
                 }}
               />
             )}
-            <RunParamsCard plan={livePlan} onSave={(patch) => live.setRunParams(livePlan.planId, patch)} />
+            <RunParamsCard
+              plan={livePlan}
+              defaults={projectRunParamsDefaults(liveState.projection.projectRunParams)}
+              onSave={(patch) => live.setRunParams(livePlan.planId, patch)}
+              onSaveDefaults={(patch) => live.setProjectRunParams(patch)}
+            />
           </>
         ) : null}
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
