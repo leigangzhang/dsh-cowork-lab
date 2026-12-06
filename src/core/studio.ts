@@ -12,6 +12,7 @@
  *
  * 二、projectStudioAssets(base, events)：严格折叠（同 plan-projection：对不上抛 ProjectionError，带 seq）。
  *    每条事件 seq 必须大于当前 seq；studio.asset_added：assetId 不能已存在，插入；studio.asset_removed：必须存在，删除；
+ *    studio.asset_updated：assetId 必须存在，整条替换（模块 studio-update）；
  *    其他事件只推进 seq。
  *
  * 三、createStudioCommands(deps)：读整个事件日志折叠，校验，一次 append（at = clock.now()，actor 'user'），
@@ -21,6 +22,10 @@
  *    已有资料的 location 相同 → duplicate。asset = { assetId: newAssetId(), ...input（title、location 取去空白后）, createdAt: now }。
  *    事件 studio.asset_added。返回 { assetId }。
  *  - removeAsset({ assetId })：不存在 → unknown_asset。事件 studio.asset_removed。
+ *  - updateAsset({ assetId, role, title, location })（模块 studio-update，用例 tests/rules/studio-update.test.ts）：按顺序
+ *    不存在 → unknown_asset；title、location 去首尾空白后为空 → empty_field；原资料 source 为 link 且新 location 不以
+ *    'http://' 或 'https://' 开头 → invalid_link；另一条资料的 location 相同 → duplicate；role、title、location 都和原来一样 → no_change。
+ *    asset = { ...原资料, role, title, location（去空白后） }，事件 studio.asset_updated。
  *
  * 四、studioEntries({ plans, workItems, assets }) → StudioEntry[]：
  *  - 工作项：每个工作项一条。entryId `work-item:<workItemId>`；subtype markdown → '文档'、diagram → '图表'、canvas → '画布'；
@@ -51,7 +56,7 @@ import type {
   WorkItemView,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { ProjectionError } from './errors.ts'
+import { NotImplementedError, ProjectionError } from './errors.ts'
 import type { Projection } from './plan-projection.ts'
 import { workItemView, type WorkItemProjection } from './work-item.ts'
 
@@ -62,7 +67,7 @@ export interface StudioAssetProjection {
 
 export const EMPTY_STUDIO_ASSETS: StudioAssetProjection = Object.freeze({ seq: 0, assets: new Map() })
 
-export const STUDIO_ERROR_CODES = ['empty_field', 'invalid_link', 'duplicate', 'unknown_asset'] as const
+export const STUDIO_ERROR_CODES = ['empty_field', 'invalid_link', 'duplicate', 'unknown_asset', 'no_change'] as const
 export type StudioErrorCode = (typeof STUDIO_ERROR_CODES)[number]
 
 export class StudioError extends Error {
@@ -85,6 +90,9 @@ export interface StudioCommands {
     input: Pick<StudioAsset, 'role' | 'source' | 'title' | 'location' | 'sessionId' | 'taskId'>,
   ): Promise<{ readonly assetId: string }>
   removeAsset(input: { readonly assetId: string }): Promise<void>
+  updateAsset(
+    input: { readonly assetId: string } & Pick<StudioAsset, 'role' | 'title' | 'location'>,
+  ): Promise<void>
 }
 
 const STAGE_NAMES: Record<WorkItemStage, string> = {
@@ -180,6 +188,8 @@ export function projectStudioAssets(base: StudioAssetProjection, events: readonl
         assets.delete(event.payload.assetId)
         break
       }
+      case 'studio.asset_updated':
+        throw new NotImplementedError('projectStudioAssets：studio.asset_updated（模块 studio-update）')
       // 其他事件只推进 seq。
       default:
         break
@@ -250,6 +260,10 @@ export function createStudioCommands(deps: StudioCommandDeps): StudioCommands {
         actor: 'user',
         payload: { assetId: input.assetId },
       }])
+    },
+
+    async updateAsset() {
+      throw new NotImplementedError('updateAsset（模块 studio-update）')
     },
   }
 }

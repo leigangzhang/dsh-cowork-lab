@@ -192,6 +192,7 @@ export const EVENT_TYPES = [
   'workitem.confirmed',
   'studio.asset_added',
   'studio.asset_removed',
+  'studio.asset_updated',
 ] as const satisfies readonly EventType[]
 
 /** 谁触发了事件。 */
