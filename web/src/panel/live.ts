@@ -455,7 +455,7 @@ export interface LiveCore {
   start(): Promise<number>
   /** 当前事件日志的头；种子失败时也能开流。 */
   headSeq(): Promise<number>
-  /** 视图的「现在」：核心时钟（ManualClock），不是浏览器时间，保证截图稳定。 */
+  /** 视图的「现在」：核心时钟（ManualClock），不是浏览器时间，保证截图稳定；种子跑完后随心跳前进（P7）。 */
   now(): IsoTime
   snapshot(): Promise<PanelSnapshot>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
@@ -1150,10 +1150,20 @@ export function createLiveCore(
   }
 
   let started: Promise<number> | null = null
+  // P7：种子跑完后，核心时钟随 SSE 心跳前进（每次一个心跳间隔），视图的「现在」跟着走；hb=0（截图）时不动。
+  let seeded = false
+  if (stream.heartbeatMs > 0) {
+    stream.subscribe((event) => {
+      if (event.type === 'heartbeat' && seeded) ports.clock.advance(stream.heartbeatMs / 1000)
+    })
+  }
 
   return {
     start() {
-      started ??= runSeed()
+      started ??= runSeed().then((seq) => {
+        seeded = true
+        return seq
+      })
       return started
     },
 

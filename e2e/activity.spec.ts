@@ -123,3 +123,18 @@ test('活动流：插话直接执行，可在活动流撤回（P7 第 7 项，&i
   await expect(policyRow.getByRole('button', { name: '撤回' })).toHaveCount(0)
   await expect(requestRow.getByRole('button', { name: '撤回' })).toBeVisible()
 })
+
+test('演示时钟：种子跑完后随心跳前进（P7 遗留第 11 条），hb=0 时不动', async ({ page }) => {
+  await page.goto('/?hb=500&demo=live')
+  await expect(page.getByTestId('plan-views')).toBeVisible()
+  const panel = page.getByTestId('cowork-panel')
+  const first = Date.parse((await panel.getAttribute('data-now')) ?? '')
+  await expect(page.getByTestId('stream-heartbeats')).not.toHaveAttribute('data-count', '0')
+  await expect.poll(async () => Date.parse((await panel.getAttribute('data-now')) ?? '') - first).toBeGreaterThanOrEqual(1000)
+
+  await page.goto('/?hb=0&demo=live')
+  await expect(page.getByTestId('plan-views')).toBeVisible()
+  const still = await panel.getAttribute('data-now')
+  await page.waitForTimeout(600)
+  await expect(panel).toHaveAttribute('data-now', still ?? '')
+})
