@@ -5,8 +5,10 @@
  *   收到任意项目事件后按 seq 重读。
  * - 类别筛选（全部 / 报告 / 决策记录 / 工作项 / 输出 / 输入，带计数）与来源筛选（全部 / 已关联会话 / 未绑定）。
  * - 网格 / 列表两种视图；卡片缩略区按类别着色，工作项沿用 T-0041 的三种缩略图。
- * - 操作：工作项与报告「查看」，资料「打开 / 预览」「编辑」（T-0048，卡片上就地展开）「删除」（内联确认），「+ 添加资料」表单，
- *   拖文件进来登记为未绑定输入资料（原型不存文件内容）。
+ * - 操作按类型（T-0053）：工作项「查看」（打开来源要面板按任务选中，当前没有入口）；
+ *   报告「查看 / 打开来源」；决策「查看 / 项目记忆」；输出「预览 / 下载 / 删除」；
+ *   输入「查看（链接为打开）/ 编辑 / 删除」。「+ 添加资料」表单，拖文件进来登记为未绑定输入资料
+ *   （原型不存文件内容）。
  * - 工作项标签复用 host-sim 的 openWorkItem；报告切到右侧 Cowork 面板的计划 / 收件箱。
  */
 import { useEffect, useMemo, useState, type DragEvent, type FormEvent, type ReactElement } from 'react'
@@ -600,7 +602,6 @@ export function ArtifactStudio({
           {filtered.map((entry) => {
             const asset = entry.target.kind === 'asset' ? assets.assets.get(entry.target.assetId) : undefined
             const itemView = entry.target.kind === 'work-item' ? viewById.get(entry.target.workItemId) : undefined
-            const actionable = entry.category === 'work-item' || entry.category === 'report' || entry.category === 'decision'
             const isDeleting = deleteId === entry.entryId
             return (
               <article
@@ -678,7 +679,7 @@ export function ArtifactStudio({
                   <h3 className="cwl-studio-card-title" title={entry.title}>{entry.title}</h3>
                   <p className="cwl-studio-card-subtitle">{entry.subtitle}</p>
                   <div className="cwl-studio-actions">
-                    {actionable ? (
+                    {entry.category === 'work-item' || entry.category === 'report' || entry.category === 'decision' ? (
                       <Button
                         variant="ghost"
                         className="cwl-studio-action"
@@ -686,6 +687,26 @@ export function ArtifactStudio({
                         onClick={() => openEntry(entry)}
                       >
                         查看
+                      </Button>
+                    ) : null}
+                    {entry.category === 'report' ? (
+                      <Button
+                        variant="ghost"
+                        className="cwl-studio-action"
+                        testId={`studio-source-${entry.entryId}`}
+                        onClick={() => openEntry(entry)}
+                      >
+                        打开来源
+                      </Button>
+                    ) : null}
+                    {entry.category === 'decision' ? (
+                      <Button
+                        variant="ghost"
+                        className="cwl-studio-action"
+                        testId={`studio-memory-${entry.entryId}`}
+                        onClick={() => openCoworkPanel('memory')}
+                      >
+                        项目记忆
                       </Button>
                     ) : null}
                     {entry.removable && asset !== undefined ? (
@@ -696,16 +717,29 @@ export function ArtifactStudio({
                           testId={`studio-open-${entry.entryId}`}
                           onClick={() => openEntry(entry)}
                         >
-                          {asset.source === 'link' ? '打开' : '预览'}
+                          {entry.category === 'output'
+                            ? '预览'
+                            : asset.source === 'link' ? '打开' : '查看'}
                         </Button>
-                        <Button
-                          variant="ghost"
-                          className="cwl-studio-action"
-                          testId={`studio-edit-open-${entry.entryId}`}
-                          onClick={() => startEdit(asset)}
-                        >
-                          编辑
-                        </Button>
+                        {entry.category === 'output' ? (
+                          <Button
+                            variant="ghost"
+                            className="cwl-studio-action"
+                            testId={`studio-download-${entry.entryId}`}
+                            onClick={() => window.open(asset.location, '_blank', 'noopener,noreferrer')}
+                          >
+                            下载
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            className="cwl-studio-action"
+                            testId={`studio-edit-open-${entry.entryId}`}
+                            onClick={() => startEdit(asset)}
+                          >
+                            编辑
+                          </Button>
+                        )}
                         {isDeleting ? (
                           <>
                             <Button

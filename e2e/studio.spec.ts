@@ -2,6 +2,8 @@
  * P6 Artifact 工作室（T-0044）：左侧主区 Cowork 标签里的卡片网格 / 列表。
  * 数据在 ?demo=live&main=cowork：W1 文档、W2 图表、W3 画布、W4 手动文档；一份重规划报告；
  * 三份资料（导出示例页、竞品导出流程.png、RFC 4180 链接）。
+ * T-0053：按类型给动作——工作项「查看」；报告「查看 / 打开来源」；决策「查看 / 项目记忆」；
+ * 输出「预览 / 下载 / 删除」；输入「查看（链接为打开）/ 编辑 / 删除」。
  * 截图基线：默认 / 筛选后 / 列表 / 空状态 / 编辑中（T-0048）/ 决策记录、项目记忆里的决策记录（P7，&decisions=1）× 亮 / 暗 × 宽 / 窄（darwin + linux）。
  */
 import { expect, test, type Page } from '@playwright/test'
@@ -130,21 +132,65 @@ test('工作室：拖文件进来登记为未绑定输入资料', async ({ page 
   await expect(page.getByTestId('studio-card-input:SA4')).toContainText('未绑定')
 })
 
-test('工作室：点工作项在右侧栏打开工作项标签', async ({ page }) => {
+test('工作室：点工作项在右侧栏打开工作项标签；工作项卡只有查看', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
+  await expect(page.getByTestId('studio-open-work-item:W1')).toHaveText('查看')
+  // 打开来源要「切到计划并选中任务」，当前 openCoworkPanel 只支持 tab + 收件箱项，没有任务选中入口。
+  await expect(page.getByTestId('studio-source-work-item:W1')).toHaveCount(0)
   await page.getByTestId('studio-open-work-item:W1').click()
   await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('annotated-document')).toBeVisible()
 })
 
-test('工作室：报告「查看」切到计划并展开对应收件箱条目', async ({ page }) => {
+test('工作室：报告「查看」与「打开来源」切到计划并展开对应收件箱条目', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
+  await expect(page.getByTestId('studio-card-report:PP1')).toContainText('打开来源')
   await page.getByTestId('studio-open-report:PP1').click()
   await expect(page.getByTestId('panel-tab-plan')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('inbox-item-I3')).toHaveAttribute('data-open', 'true')
   await expect(page.getByTestId('inbox-body-I3')).toBeVisible()
+
+  await page.getByTestId('studio-source-report:PP1').click()
+  await expect(page.getByTestId('panel-tab-plan')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('inbox-item-I3')).toHaveAttribute('data-open', 'true')
+})
+
+test('工作室：输出卡动作是预览 / 下载 / 删除，没有编辑', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await expect(page.getByTestId('studio-open-output:SA1')).toHaveText('预览')
+  await expect(page.getByTestId('studio-download-output:SA1')).toHaveText('下载')
+  await expect(page.getByTestId('studio-delete-output:SA1')).toHaveText('删除')
+  await expect(page.getByTestId('studio-edit-open-output:SA1')).toHaveCount(0)
+
+  await page.getByTestId('studio-open-output:SA1').click()
+  await expect(page.getByTestId('studio-preview')).toContainText('out/demo/export-demo.html')
+  await page.getByTestId('studio-preview-close').click()
+
+  // 下载 = 打开资料地址。
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByTestId('studio-download-output:SA1').click(),
+  ])
+  await popup.waitForLoadState('domcontentloaded').catch(() => undefined)
+  expect(popup.url()).toContain('/out/demo/export-demo.html')
+  await popup.close()
+})
+
+test('工作室：输入卡动作按来源分（查看 / 打开 + 编辑 + 删除）', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await expect(page.getByTestId('studio-open-input:SA2')).toHaveText('查看')
+  await expect(page.getByTestId('studio-edit-open-input:SA2')).toHaveText('编辑')
+  await expect(page.getByTestId('studio-delete-input:SA2')).toHaveText('删除')
+  await expect(page.getByTestId('studio-open-input:SA3')).toHaveText('打开')
+  await expect(page.getByTestId('studio-edit-open-input:SA3')).toHaveText('编辑')
+  await expect(page.getByTestId('studio-delete-input:SA3')).toHaveText('删除')
+
+  await page.getByTestId('studio-open-input:SA2').click()
+  await expect(page.getByTestId('studio-preview')).toContainText('uploads/竞品导出流程.png')
 })
 
 test('工作室：空状态', async ({ page }) => {
@@ -190,6 +236,16 @@ test('资料编辑：链接改成非 http 地址报错，取消收起', async ({
   await page.getByTestId('studio-edit-cancel').click()
   await expect(page.getByTestId('studio-edit-input:SA3')).toHaveCount(0)
   await expect(page.getByTestId('studio-card-input:SA3')).toContainText('RFC 4180 CSV 规范')
+})
+
+test('工作室：决策记录「项目记忆」切到右侧项目记忆标签', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page, '&decisions=1')
+  await page.getByTestId('studio-category-decision').click()
+  await expect(page.getByTestId('studio-card-decision:D1')).toContainText('项目记忆')
+  await page.getByTestId('studio-memory-decision:D1').click()
+  await expect(page.getByTestId('panel-tab-memory')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('project-memory')).toBeVisible()
 })
 
 test('工作室：决策记录类别（P7 第 8 项，&decisions=1）', async ({ page }) => {
