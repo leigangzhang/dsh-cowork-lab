@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: claimed
+status: delivered
 writeSet: [web/src/panel/plan-gantt.tsx, web/src/panel/plan-gantt-styles.ts, e2e/plan-gantt.spec.ts, e2e/__screenshots__/plan-gantt.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -30,5 +30,46 @@ created: 2026-12-06
 - 设计稿以 Design 画布为准（Claude 已把要点抄在下面，不用去读画布）；差别清单：https://claude.ai/artifact/3isHzKWVMzWgTWuHt7fJJh。
 
 ## 交付
+
+### 2026-12-06（第 1 轮，DSH）
+
+**实现**
+
+- 头部一行：左「预计完成 <layout.to>」（跨天补 `M/D`），右侧「小时 / 天」分段 +「适应」。
+  - 小时 = 原来的 15 / 30 / 60 / 120 分钟自动刻度；天 = 本地午夜刻度（标签 `M/D`），跨度不足一天时禁用。
+  - 适应 = `data-fit="true"`，去掉窄屏 520px 最小宽度并关掉横向滚动；宽屏本来就放得下，按下只是状态。
+- 底部图例：实际运行 / 已完成 / 预计 / 取消，色块与条一致；空闲未上报、等审批、阻塞、关键路径按工单先不做。
+- 悬停条：在原提示后加 `· 前驱 <任务号、…> · 后继 <任务号、…>`；前驱用核心 `taskPredecessors`，后继由它反转，没有写「—」。
+- 受阻（blocked）：条加 `var(--cwk-danger)` 描边（`data-blocked`），条后写「受阻」；条靠近右边缘时右对齐并加 surface 底色，避免被图表边缘裁掉。
+- 样式 `plan-gantt-styles.ts`（新）由组件挂一次 `<style>`，沿用 T-0049 的做法（`styles.ts` 不在 writeSet）。
+- 不改 `ganttLayout`、不改协议。
+
+**证据（darwin）**
+
+- `npm run check`：`# tests 663` / `# pass 663` / `# fail 0` / `# todo 0`。
+- `npm run e2e`：`283 passed (40.7s)`。
+- 截图基线（逐张看过）：
+  - 改：`e2e/__screenshots__/plan-gantt.spec.ts/plan-gantt-{light,dark}-{wide,narrow}-darwin.png`（4 张，默认；头部 / 图例 / 受阻）
+  - 新：`plan-gantt-day-{light,dark}-{wide,narrow}-darwin.png`（4 张，天刻度）
+- 天刻度怎么来的：演示种子的跨度约 1 小时，按工单「跨度不足一天时禁用」，默认状态天按钮是禁用的；天刻度截图用 Playwright fake clock 把核心时钟推进 90,000,000 ms（默认心跳 15 秒 × 6000 次 = 25 小时），再切一次面板标签让 `planViewData` 用新 `now` 重算，不改种子数据、不改 live.ts。
+- 提交：`80823a1`。
+
+**diff 摘要**
+
+- `web/src/panel/plan-gantt.tsx`：头部 / 刻度 / 适应、图例、前驱后继、受阻标记、天刻度。
+- `web/src/panel/plan-gantt-styles.ts`（新）：头部、分段、图例、fit 覆盖、受阻条与状态文字。
+- `e2e/plan-gantt.spec.ts`：头部 / 天禁用、悬停依赖、受阻、适应、天刻度六条用例；截图默认 + 天刻度。
+- `e2e/__screenshots__/plan-gantt.spec.ts/`：4 张改 + 4 张新。
+
+**缺口 / 需要评审确认**
+
+1. **「待审核」标记没做**：拿不到任务的未处理 `InboxItem`（`PlanViewData` 不带 inbox，同 T-0051 的缺口），按用户本回合的指示只做「受阻」。等 Claude 把 inbox 带进 view model 后再补「待审核」。
+2. **天刻度在默认演示里是禁用的**：种子跨度约 1 小时；上面的 fake clock 只用于 e2e 截图 / 用例。如果希望演示里直接能点到天刻度，需要一条跨度 ≥ 1 天的演示数据（Claude 侧）。
+3. **「适应」在宽屏是 no-op**：现有布局本来就按百分比铺满，只有窄屏 520px 最小宽度需要它；e2e 在窄屏验证了 scrollWidth 的前后变化。
+4. 图例只做四种；受阻是描边 + 文字，不算第五种 bar kind。linux 基线留给 Claude。
+
+**回滚**
+
+`git revert 80823a1`（代码与 8 张 darwin 基线一起回退）。
 
 ## 评审
