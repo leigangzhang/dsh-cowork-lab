@@ -167,3 +167,14 @@ test('activityEntries：plan.proposed（P7）记成「计划 · 规划」，没�
     target: null,
   }])
 })
+
+test('activityEntries：合并流程写的 note「合并 <commit>」（P7）带出提交号', opts, () => {
+  const entries = activityEntries(
+    [
+      ev(1, 'task.status_changed', { taskId: 'T2', from: 'merge_ready', to: 'done', cause: 'merged', note: '合并 merge-3' }, 'plugin'),
+      ev(2, 'task.status_changed', { taskId: 'T3', from: 'merge_ready', to: 'done', cause: 'merged', note: '人工合并' }, 'plugin'),
+    ],
+    { plans: EMPTY_PROJECTION, workItems: EMPTY_WORK_ITEMS },
+  )
+  assert.deepEqual(entries.map((entry) => entry.text), ['T3 已合并', 'T2 合入 main · merge-3'])
+})

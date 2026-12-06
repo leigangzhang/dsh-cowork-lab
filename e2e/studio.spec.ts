@@ -2,7 +2,7 @@
  * P6 Artifact 工作室（T-0044）：左侧主区 Cowork 标签里的卡片网格 / 列表。
  * 数据在 ?demo=live&main=cowork：W1 文档、W2 图表、W3 画布、W4 手动文档；一份重规划报告；
  * 三份资料（导出示例页、竞品导出流程.png、RFC 4180 链接）。
- * 截图基线：默认 / 筛选后 / 列表 / 空状态 / 编辑中（T-0048）/ 决策记录（P7，&decisions=1）× 亮 / 暗 × 宽 / 窄（darwin + linux）。
+ * 截图基线：默认 / 筛选后 / 列表 / 空状态 / 编辑中（T-0048）/ 决策记录、项目记忆里的决策记录（P7，&decisions=1）× 亮 / 暗 × 宽 / 窄（darwin + linux）。
  */
 import { expect, test, type Page } from '@playwright/test'
 
@@ -215,6 +215,15 @@ test('工作室：决策记录类别（P7 第 8 项，&decisions=1）', async ({
   await page.getByTestId('activity-filter-rule').click()
   await expect(page.locator('.cwl-act-row', { hasText: '决策 · 落地' })).toContainText('合并许可走模拟的合并锁与 git')
   await expect(page.locator('.cwl-act-row', { hasText: '决策 · 驳回' })).toContainText('画布暗色逐元素换色')
+
+  // 项目记忆：规则下面列出决策记录，点标题打开正文。
+  await page.getByTestId('panel-tab-memory').click()
+  const decisions = page.getByTestId('project-memory-decisions')
+  await expect(decisions.locator('.cwl-memory-item')).toHaveCount(3)
+  await expect(page.getByTestId('project-memory-decision-D2')).toContainText('已驳回')
+  await expect(page.getByTestId('project-memory-decision-D2')).toContainText('功能')
+  await page.getByTestId('project-memory-decision-open-D3').click()
+  await expect(page.getByTestId('sidebar-tab-work-item:DW3')).toHaveAttribute('aria-selected', 'true')
 })
 
 for (const theme of ['light', 'dark'] as const) {
@@ -266,6 +275,16 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('studio-card-decision:D3')).toBeVisible()
       await page.mouse.move(0, 0)
       await expect(page).toHaveScreenshot(`studio-decisions-${theme}-${size}.png`, { fullPage: true })
+    })
+
+    test(`截图基线：项目记忆里的决策记录 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.goto(`/?hb=0&demo=live&main=cowork&theme=${theme}&decisions=1`)
+      await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+      await page.getByTestId('panel-tab-memory').click()
+      await expect(page.getByTestId('project-memory-decision-D3')).toBeVisible()
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`studio-memory-decisions-${theme}-${size}.png`, { fullPage: true })
     })
 
     test(`截图基线：编辑中 / ${theme} / ${size}`, async ({ page }) => {

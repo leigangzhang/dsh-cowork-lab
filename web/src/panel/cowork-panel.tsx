@@ -6,8 +6,9 @@
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
-import { coworkPanelNavigation, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
+import type { DecisionRecord, PanelStreamEvent } from '../../../src/protocol/index.ts'
+import type { Projection } from '../../../src/core/index.ts'
+import { coworkPanelNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
@@ -149,7 +150,7 @@ export function CoworkPanel({
         ) : null}
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
         {tab.id === 'memory' && live !== null && liveState.loaded ? (
-          <ProjectMemory plans={[...liveState.projection.plans.values()]} emptyText={tab.empty} />
+          <LiveProjectMemory live={live} projection={liveState.projection} emptyText={tab.empty} />
         ) : null}
         {tab.id === 'work-items' && live !== null ? (
           <WorkItemList live={live} projection={liveState.projection} emptyText={tab.empty} />
@@ -177,5 +178,42 @@ export function CoworkPanel({
         <span data-testid="stream-heartbeats" data-count={state.heartbeats}>心跳 {state.heartbeats}</span>
       </footer>
     </section>
+  )
+}
+
+/** 项目记忆（live）：规则来自本地投影；决策记录（P7）按 seq 重读 live.decisions()。 */
+function LiveProjectMemory({
+  live,
+  projection,
+  emptyText,
+}: {
+  readonly live: LiveCore
+  readonly projection: Projection
+  readonly emptyText: string
+}): ReactElement {
+  const [decisions, setDecisions] = useState<readonly DecisionRecord[]>([])
+  useEffect(() => {
+    let alive = true
+    void live.decisions().then(
+      (loaded) => {
+        if (alive) setDecisions(loaded)
+      },
+      (reason: unknown) => console.error('决策记录读取失败', reason),
+    )
+    return () => {
+      alive = false
+    }
+  }, [live, projection.seq])
+  return (
+    <ProjectMemory
+      plans={[...projection.plans.values()]}
+      emptyText={emptyText}
+      decisions={decisions}
+      onOpenDecision={(record) => {
+        void live.workItem(record.workItemId).then((view) => {
+          openWorkItem(record.workItemId, view?.item.title ?? record.title)
+        })
+      }}
+    />
   )
 }
