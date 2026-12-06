@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: open
+status: claimed
 writeSet: [src/core/work-item.ts, src/core/work-item-tool.ts, tests/rules/work-item-canvas.pending, tests/rules/work-item-tool-elements.pending]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0037]
