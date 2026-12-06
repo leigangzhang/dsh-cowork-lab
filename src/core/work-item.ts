@@ -43,11 +43,64 @@
  *    先 resolved 再 revised，这样被接受的建议不会在重定位里被标 stale）。返回 { revision: revision + 1 }。actor 都是 'user'。
  *  - revise({ workItemId, baseRevision, text, source })：unknown_item；baseRevision ≠ revision → stale_revision；
  *    text 与当前相同 → no_change。事件 workitem.revised（actor：source 为 topic 时 'topic'，否则 'user'）。返回 { revision }。
+ *
+ * 四、P6：图表（diagram）与画布（canvas）。规则以 tests/rules/work-item-canvas.test.ts（模块 work-item-canvas）为准；
+ *    上面一到三条对 markdown 不变，对 diagram 也不变（diagram 的文字就是 Mermaid 源码），除非下面另说。
+ *  投影：
+ *  - WorkItemProjection 多一个 elementSuggestions（按元素建议，key = suggestionId）。
+ *  - suggestion.elements_proposed：工作项必须存在，suggestionId 在 suggestions 和 elementSuggestions 里都不能已存在；插入。
+ *  - suggestion.resolved：先在 suggestions 里找，没有再到 elementSuggestions 里找；都没有抛错；规则同上（必须 open）。
+ *  - workitem.revised 的重定位按工作项种类：
+ *    · markdown / diagram：anchor 非 null 的批注照旧重定位；重定位不是 stale 且 element 非 null 时，
+ *      element = { ...element, revision: 新 revision }；stale 时 element 不变。anchor 为 null 的批注不动。
+ *      文字建议照旧。
+ *    · canvas：scene = parseCanvasScene(新 text)。每条批注（element 非 null）：scene 非 null 且有这个元素 →
+ *      anchorStatus 'exact'，element = { elementId, label: canvasElementLabel(元素), revision: 新 revision }；
+ *      否则 anchorStatus 'stale'，element 不变。status 为 open 的按元素建议：scene 为 null 或
+ *      checkElementChanges(scene, changes) 不 ok → status 'stale'、resolvedAt = at；否则不变。
+ *  - workItemView：threads 排序键 anchor 为 null 时按 0；elementSuggestions 按 createdAt、再按插入顺序（全部状态）。
+ *  命令（新增错误码 wrong_kind、invalid_scene、invalid_element、duplicate_element、stale_element）：
+ *  - addAnnotation、propose：在 unknown_item（propose 还有 unknown_thread）之后，工作项是 canvas → wrong_kind。
+ *    addAnnotation 写的批注 element 为 null。
+ *  - revise：在 unknown_item 之后，canvas → wrong_kind（画布走 reviseCanvas）。
+ *  - addElementAnnotation({ workItemId, element, body, author })：unknown_item；markdown → wrong_kind；empty_body；
+ *    element.revision ≠ revision → stale_revision。然后：
+ *    · diagram：map = diagramSourceMap(text)；r = elementDefinitionRange(text, map, elementId)，null → anchor_not_found；
+ *      anchor = anchorFromRange(text, r.start, r.end, revision)；element = { elementId, label: 该元素的 label, revision }。
+ *    · canvas：scene = parseCanvasScene(text)，null → invalid_scene；没有这个元素 → anchor_not_found；
+ *      anchor = null；element = { elementId, label: canvasElementLabel(元素), revision }。
+ *    事件 annotation.added（actor = author），批注其余字段同 addAnnotation（anchorStatus 'exact'）。返回 { threadId }。
+ *    入参 element.label 不用，以源码 / 场景为准。
+ *  - askTopic：批注 anchor 为 null（画布）时 text =
+ *    `【批注】<title> 元素 <elementId>「<label 换行换成空格后取前 40 个码点>」：<最后一条评论 body>
+请用 cowork_work_item 的 suggest_elements 按元素提交建议：只提建议，不要直接改文件。`
+ *    其余照旧（图表上点出的批注有文字锚点，用原来的格式）。
+ *  - proposeElements({ workItemId, changes, author, threadId, rationale })：unknown_item；threadId 非 null 且不存在 → unknown_thread；
+ *    不是 canvas → wrong_kind；changes 为空 → no_change；scene 为 null → invalid_scene；
+ *    checkElementChanges 不 ok → 它的 error。事件 suggestion.elements_proposed（actor = author），suggestion =
+ *    { suggestionId: newSuggestionId(), workItemId, threadId, changes, author, rationale, status: 'open', createdAt: now, resolvedAt: null }。
+ *    返回 { suggestionId }。
+ *  - resolveSuggestion：suggestionId 在 suggestions 里 → 照旧；在 elementSuggestions 里 → status ≠ open → not_open；
+ *    拒绝同上；接受：scene 为 null → invalid_scene；a = applyElementChanges(scene, changes)，不 ok → a.error；
+ *    同一次 append 先 suggestion.resolved { accepted } 再 workitem.revised { revision + 1, text: serializeCanvasScene(a.scene),
+ *    source: 'suggestion' }。都不在 → unknown_suggestion。
+ *  - reviseCanvas({ workItemId, baseRevision, text }) → { revision, mergedFrom, conflicts }（画布保存，source 'user'，actor 'user'）：
+ *    unknown_item；不是 canvas → wrong_kind；baseRevision < 1 或 > 当前 revision → stale_revision；
+ *    ours = parseCanvasScene(text)，null → invalid_scene。
+ *    · baseRevision = 当前：next = serializeCanvasScene(ours)；next 等于当前 text → no_change；
+ *      事件 workitem.revised { revision + 1, text: next }；返回 { revision: revision + 1, mergedFrom: null, conflicts: [] }。
+ *    · baseRevision < 当前：基准文本 = 事件日志里这个工作项在 baseRevision 时的 text（workitem.created 的 item.text，
+ *      或 revision 等于它的 workitem.revised 的 text）；base、theirs（当前 text）解析为 null → invalid_scene；
+ *      m = mergeCanvasScenes(base, ours, theirs)；next = serializeCanvasScene(m.scene)；next 等于当前 text → no_change；
+ *      事件 workitem.revised { revision + 1, text: next }；返回 { revision: revision + 1, mergedFrom: baseRevision, conflicts: m.conflicts }。
  */
 import type {
   AnnotationComment,
   AnnotationThread,
   DomainEvent,
+  ElementAnchor,
+  ElementChange,
+  ElementSuggestion,
   NewDomainEvent,
   ProjectId,
   RevisionSource,
@@ -60,7 +113,7 @@ import type {
   WorkItemView,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { ProjectionError } from './errors.ts'
+import { NotImplementedError, ProjectionError } from './errors.ts'
 import { applySuggestion, relocateAnchor } from './text-anchor.ts'
 
 export interface WorkItemProjection {
@@ -68,6 +121,8 @@ export interface WorkItemProjection {
   readonly items: ReadonlyMap<WorkItemId, WorkItem>
   readonly threads: ReadonlyMap<string, AnnotationThread>
   readonly suggestions: ReadonlyMap<string, Suggestion>
+  /** P6：画布的按元素建议。 */
+  readonly elementSuggestions: ReadonlyMap<string, ElementSuggestion>
 }
 
 export const EMPTY_WORK_ITEMS: WorkItemProjection = Object.freeze({
@@ -75,6 +130,7 @@ export const EMPTY_WORK_ITEMS: WorkItemProjection = Object.freeze({
   items: new Map(),
   threads: new Map(),
   suggestions: new Map(),
+  elementSuggestions: new Map(),
 })
 
 function projectedItem(
@@ -113,6 +169,8 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
   const items = new Map(base.items)
   const threads = new Map(base.threads)
   const suggestions = new Map(base.suggestions)
+  // P6：suggestion.elements_proposed 的折叠与画布重定位待实现（见文件头第四条）。
+  const elementSuggestions = new Map(base.elementSuggestions)
   let seq = base.seq
 
   for (const event of events) {
@@ -146,7 +204,7 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
         }
         items.set(revised.workItemId, revised)
         for (const thread of threads.values()) {
-          if (thread.workItemId !== revised.workItemId) continue
+          if (thread.workItemId !== revised.workItemId || thread.anchor === null) continue
           const relocated = relocateAnchor(revised.text, revised.revision, thread.anchor)
           threads.set(thread.threadId, {
             ...thread,
@@ -224,7 +282,7 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
     }
   }
 
-  return { seq, items, threads, suggestions }
+  return { seq, items, threads, suggestions, elementSuggestions }
 }
 
 function compareText(left: string, right: string): number {
@@ -238,13 +296,17 @@ export function workItemView(projection: WorkItemProjection, workItemId: WorkIte
   const threads = [...projection.threads.values()]
     .filter((thread) => thread.workItemId === workItemId)
     .sort((left, right) => (
-      left.anchor.startLine - right.anchor.startLine || compareText(left.createdAt, right.createdAt)
+      (left.anchor?.startLine ?? 0) - (right.anchor?.startLine ?? 0) || compareText(left.createdAt, right.createdAt)
     ))
   const suggestions = [...projection.suggestions.values()]
     .filter((suggestion) => suggestion.workItemId === workItemId)
     .sort((left, right) => compareText(left.createdAt, right.createdAt))
 
-  return { item, threads, suggestions }
+  const elementSuggestions = [...projection.elementSuggestions.values()]
+    .filter((suggestion) => suggestion.workItemId === workItemId)
+    .sort((left, right) => compareText(left.createdAt, right.createdAt))
+
+  return { item, threads, suggestions, elementSuggestions }
 }
 
 export const WORK_ITEM_ERROR_CODES = [
@@ -257,6 +319,12 @@ export const WORK_ITEM_ERROR_CODES = [
   'no_change',
   'not_open',
   'no_session',
+  // P6
+  'wrong_kind',
+  'invalid_scene',
+  'invalid_element',
+  'duplicate_element',
+  'stale_element',
 ] as const
 export type WorkItemErrorCode = (typeof WORK_ITEM_ERROR_CODES)[number]
 
@@ -304,6 +372,27 @@ export interface WorkItemCommands {
     readonly text: string
     readonly source: RevisionSource
   }): Promise<{ readonly revision: number }>
+  /** P6：在图表或画布上点元素批注。 */
+  addElementAnnotation(input: {
+    readonly workItemId: WorkItemId
+    readonly element: ElementAnchor
+    readonly body: string
+    readonly author: WorkItemAuthor
+  }): Promise<{ readonly threadId: string }>
+  /** P6：画布按元素提建议。 */
+  proposeElements(input: {
+    readonly workItemId: WorkItemId
+    readonly changes: readonly ElementChange[]
+    readonly author: WorkItemAuthor
+    readonly threadId: string | null
+    readonly rationale: string
+  }): Promise<{ readonly suggestionId: string }>
+  /** P6：画布保存，落后时按元素三方合并。 */
+  reviseCanvas(input: {
+    readonly workItemId: WorkItemId
+    readonly baseRevision: number
+    readonly text: string
+  }): Promise<{ readonly revision: number; readonly mergedFrom: number | null; readonly conflicts: readonly string[] }>
 }
 
 const ASK_TOPIC_SUFFIX = '\n请用 cowork_work_item 的 suggest 提交建议：只提建议，不要直接改文件。'
@@ -363,6 +452,7 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
         threadId,
         workItemId: item.workItemId,
         anchor: relocated.anchor,
+        element: null,
         anchorStatus: 'exact',
         comments: [{
           commentId: deps.newCommentId(),
@@ -422,6 +512,7 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       if (sessionId === null) throw new WorkItemError('no_session', `工作项没有可投递的主题会话：${item.workItemId}`)
 
       const lastBody = thread.comments.at(-1)?.body ?? ''
+      if (thread.anchor === null) throw new NotImplementedError('askTopic 画布批注（P6）')
       const quote = Array.from(thread.anchor.quote.replace(/\r\n|\r|\n/g, ' '))
         .slice(0, ASK_TOPIC_QUOTE_CHARS)
         .join('')
@@ -548,6 +639,18 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
         payload: { workItemId: item.workItemId, revision, text: input.text, source: input.source },
       }])
       return { revision }
+    },
+
+    async addElementAnnotation(_input) {
+      throw new NotImplementedError('addElementAnnotation（P6）')
+    },
+
+    async proposeElements(_input) {
+      throw new NotImplementedError('proposeElements（P6）')
+    },
+
+    async reviseCanvas(_input) {
+      throw new NotImplementedError('reviseCanvas（P6）')
     },
   }
 }

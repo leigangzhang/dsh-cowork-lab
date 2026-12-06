@@ -24,7 +24,7 @@ import type {
 } from './model.ts'
 import type { DomainEvent } from './events.ts'
 import type { PatchProposal } from './patch.ts'
-import type { TextAnchor, WorkItemView } from './work-item.ts'
+import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
 export const PROTOCOL_VERSION = '0.1.0'
 
@@ -139,6 +139,19 @@ export interface PanelRoutes {
   'POST /work-items/:workItemId/revise': {
     readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
     readonly response: { readonly revision: number }
+  }
+  /** P6：在图表或画布上点元素批注。 */
+  'POST /work-items/:workItemId/element-annotations': {
+    readonly body: { readonly sessionId: SessionId; readonly element: ElementAnchor; readonly body: string }
+    readonly response: { readonly threadId: string }
+  }
+  /**
+   * P6：画布保存。baseRevision 落后时按元素三方合并（基准 = baseRevision 的场景），不拒绝；
+   * 两边都改了的元素取用户这边，id 列进 conflicts。mergedFrom 是合并用的基准版本，没合并为 null。
+   */
+  'POST /work-items/:workItemId/revise-canvas': {
+    readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
+    readonly response: { readonly revision: number; readonly mergedFrom: number | null; readonly conflicts: readonly string[] }
   }
   'GET /events': {
     readonly query: { readonly sessionId: SessionId; readonly after?: number }

@@ -58,6 +58,7 @@ function thread(threadId: string, anchor: TextAnchor, createdAt = at(1)): Annota
     threadId,
     workItemId: 'W1',
     anchor,
+    element: null,
     anchorStatus: 'exact',
     comments: [{ commentId: `${threadId}-c1`, author: 'user', body: '看这里', createdAt }],
     resolved: false,
@@ -103,7 +104,7 @@ test('工作项投影：创建后可读视图；非工作项事件只推进 seq'
     ev(2, 'timer.cleared', { timerId: 'x' }),
   ])
   assert.equal(p.seq, 2)
-  assert.deepEqual(workItemView(p, 'W1'), { item: item(), threads: [], suggestions: [] })
+  assert.deepEqual(workItemView(p, 'W1'), { item: item(), threads: [], suggestions: [], elementSuggestions: [] })
   assert.equal(workItemView(p, 'nope'), null)
 })
 
@@ -131,8 +132,8 @@ test('工作项投影：改版后批注重定位（moved / stale），视图按�
   const moved = project([ev(4, 'workitem.revised', { workItemId: 'W1', revision: 2, text: `前言\n${DOC}`, source: 'user' })], base)
   const a = moved.threads.get('A')!
   assert.equal(a.anchorStatus, 'moved')
-  assert.equal(a.anchor.startLine, 4)
-  assert.equal(a.anchor.revision, 2)
+  assert.equal(a.anchor?.startLine, 4)
+  assert.equal(a.anchor?.revision, 2)
   assert.equal(moved.items.get('W1')?.revision, 2)
   assert.equal(moved.items.get('W1')?.updatedAt, at(4))
 
@@ -243,6 +244,7 @@ test('工作项命令：加批注写一条事件并推送', opts, async () => {
       threadId: 'TH1',
       workItemId: 'W1',
       anchor: APPLE_ANCHOR(),
+      element: null,
       anchorStatus: 'exact',
       comments: [{ commentId: 'C1', author: 'user', body: '换成梨？', createdAt: at(10) }],
       resolved: false,

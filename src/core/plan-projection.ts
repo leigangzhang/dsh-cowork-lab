@@ -311,6 +311,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       case 'annotation.resolved':
       case 'annotation.asked':
       case 'suggestion.proposed':
+      case 'suggestion.elements_proposed':
       case 'suggestion.resolved':
         break
       default:

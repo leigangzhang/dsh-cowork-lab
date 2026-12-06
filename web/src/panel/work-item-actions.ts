@@ -39,6 +39,11 @@ const ERROR_TEXT: Readonly<Record<WorkItemErrorCode, string>> = {
   no_change: '没有改动',
   not_open: '这条建议已处理',
   no_session: '找不到产出这份文档的主题会话',
+  wrong_kind: '这种文档不支持这个操作',
+  invalid_scene: '画布内容无法解析',
+  invalid_element: '元素修改不完整',
+  duplicate_element: '同一个元素改了两次',
+  stale_element: '元素已被改动，请重新读取',
 }
 
 export function workItemErrorText(reason: unknown): string {

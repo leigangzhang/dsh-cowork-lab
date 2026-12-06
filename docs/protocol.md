@@ -68,12 +68,15 @@
 
 补丁提案事件（P5）：`plan.patch_proposed { proposal }`（随后同一次 append 写收件箱 replan 条目）、`plan.patch_resolved { proposalId, status: applied | rejected | stale, toRev }`（applied 时同一次 append 里先写 plan.patched）。计划投影的 `proposals` 折叠它们；面板快照带 `patchProposals`，DAG 补丁预览叠加 status = open 的提案。
 
+图表与画布（P6）：`WorkItem.kind` 加 `diagram`（Mermaid 源码，Pele 渲染）和 `canvas`（Excalidraw 场景 JSON，规范化输出）。批注多一个元素锚点 `element`（`ElementAnchor { elementId, label, revision }`）：图表上点元素批注时同时有文字锚点（节点定义行）和元素锚点；画布批注只有元素锚点（`anchor` 为 null）。画布的模型修改走按元素建议 `suggestion.elements_proposed { suggestion: ElementSuggestion }`（一组 `ElementChange { elementId, baseVersion, element }`，整体接受或拒绝，接受与拒绝共用 `suggestion.resolved`）；用户保存走 `revise-canvas`，版本落后时按元素三方合并，两边都改的元素取用户这边并列进 conflicts。`WorkItemView` 多 `elementSuggestions`。
+
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
 ## 6. 面板接口与 SSE
 
 - HTTP 路由（`PanelRoutes`）：`GET /snapshot`、`GET /plans/:planId`、`GET /activity`、`POST /inbox/:itemId/resolve`、`POST /plans/:planId/run-params`、`GET /events`（SSE）。每个请求带宿主给的 `sessionId`。
 - P4 工作项路由：`GET /work-items/:workItemId`（右侧栏标签打开时读一次 `WorkItemView`）、`POST /work-items/:workItemId/annotations`、`POST /annotations/:threadId/replies | resolve | ask`、`POST /suggestions/:suggestionId/resolve`、`POST /work-items/:workItemId/revise`（带 baseRevision，过期拒绝）。
+- P6 路由：`POST /work-items/:workItemId/element-annotations`（图表、画布上点元素批注）、`POST /work-items/:workItemId/revise-canvas`（画布保存，回 `{ revision, mergedFrom, conflicts }`）。
 - SSE 事件名 `cowork.plan.events`；载荷 `PanelStreamEvent`：`hello`（带协议版本和 seq）→ `event`（领域事件原样推送）/ `resync`（要求重拉快照）/ `heartbeat`（15 秒）。
 - 断线重连：先 `GET /snapshot`，再从快照的 `seq` 之后续传。
 
@@ -100,6 +103,10 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 重规划（`replan.ts`，P5）：`cowork_plan { action: 'replan', planId, reason, taskIds? }` 不改计划，只回 `plannerBrief`（计划快照、原因、可改范围、提交格式）；master 派生 planner 子代理，子代理 cowork_plan_submit(kind=patch)。补丁应用后 `patchNotices` 给被取消任务的会话 steer 一句话；未被取消的在跑任务不打断。
 - 合并许可（`merge-permit.ts`，P5）：`mergePermit` → merge / fix（退回主题：HEAD、门禁、评审）/ escalate（越界、跨主题 → master；高敏感 → 用户）。跨主题给默认建议：对方没有在途任务 → sequence（排序），否则 integration（集成任务）。
 - 路由器（P0 规则）：Feature 已绑定主题时只等不换（busy / pending_review / path_conflict → wait；超线 → rotate）；未绑定时按现有结构化匹配（≥ 4 分且领先 ≥ 1）复用空闲主题，否则新建，不等待。
+
+- 图表源码映射（`diagram-map.ts`，P6）：Pele SVG 只带 `data-id`（节点、分组、参与者 id；连线 `L_<起点>_<终点>_<序号>`），不带行号。`diagramSourceMap` 从 Mermaid 源码（flowchart、sequence）算出元素的定义行与出现行；`elementsAtLine`（源码 → 图）、`resolveDiagramElement`（图 → 源码，连线去掉序号按整对映射）、`elementDefinitionRange`（元素批注的文字锚点）。
+- 画布场景（`canvas-scene.ts`，P6）：`parseCanvasScene` / `serializeCanvasScene`（规范化：丢软删除元素、固定外壳）；`checkElementChanges` / `applyElementChanges`（按 version 判断元素是否已变）；`mergeCanvasScenes`（按元素三方合并）。
+- `cowork_work_item` P6 加 `suggest_elements { workItemId, changes, rationale, threadId }`：画布按元素提一条建议；`suggest` 对画布逐条回 wrong_kind。
 
 ## 8. 版本
 

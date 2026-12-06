@@ -186,6 +186,7 @@ export const EVENT_TYPES = [
   'annotation.resolved',
   'annotation.asked',
   'suggestion.proposed',
+  'suggestion.elements_proposed',
   'suggestion.resolved',
 ] as const satisfies readonly EventType[]
 
