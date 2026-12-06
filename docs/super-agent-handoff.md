@@ -99,7 +99,7 @@ Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/qu
 | P4 工作项迁右侧栏 | [docs/handoff/P4.md](handoff/P4.md) | 完成（2026-12-05）：右侧栏标签、批注层、建议模式（修订视图）、CodeMirror 块内编辑；Crepe 试做后不采用；check 447/447，e2e 117（darwin；linux 基线待补） |
 | P5 规划器与重规划 | [docs/handoff/P5.md](handoff/P5.md) | 完成（2026-12-05）：补丁计算与提案、合并许可、cowork_plan replan、DAG 补丁预览；check 531/531，e2e 125（darwin + linux）；第五个工具 cowork_work_item（2026-12-06 用户定） |
 | P6 增强 | [docs/handoff/P6.md](handoff/P6.md) | 完成（2026-12-06）：图表（预览 / 分栏 / 源码、双向定位、错误不清空预览、元素批注）、画布（Excalidraw、按元素建议与合并、缩略图）、Artifact 工作室；check 591/591，e2e 178（darwin；linux 基线待补） |
-| P7 收尾与迁回准备 | [docs/handoff/P7.md](handoff/P7.md) | 完成（2026-12-06，云端）：工作项列表、活动流、资料编辑、转为画布、批准模式、模拟合并、插话撤回、决策记录；协议 1.4.0；check 645/645，e2e 236（linux；darwin 基线待补）；迁回暂缓 |
+| P7 收尾与迁回准备 | [docs/handoff/P7.md](handoff/P7.md) | 完成（2026-12-06，云端）：工作项列表、活动流、资料编辑、转为画布、批准模式、模拟合并、插话撤回、决策记录、会话巡检、项目级运行参数默认、修订并入阅读；协议 1.5.0；check 655/655，e2e 243（linux；本轮界面改动的 darwin 基线待本机更新）；迁回暂缓 |
 
 写法：
 

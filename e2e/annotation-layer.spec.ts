@@ -158,22 +158,26 @@ test('接受建议：文档版本 + 1，原文被替换的批注收进「找不�
   await expect(page.getByTestId('work-item-tab')).toHaveAttribute('data-suggestions', '1')
 })
 
-test('修订视图：建议叠在源码上，拒绝后消失', async ({ page }) => {
+test('阅读里的建议（P7，修订并进阅读）：删除线 + 替换小标，汇总卡逐处查看、全部接受', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openWorkItem(page)
-  await page.getByTestId('work-item-mode-review').click()
-  await expect(page.getByTestId('suggestion-view')).toBeVisible()
-  const source = page.getByTestId('suggestion-source')
-  await expect(source.locator('del[data-suggestion-id="SG1"]')).toHaveText('让用户一眼看清哪些任务在跑、哪些在等依赖')
-  await expect(source.locator('ins[data-suggestion-id="SG1"]')).toHaveText('让用户一眼看清任务在跑还是在等依赖')
-  await expect(source.locator('ins[data-suggestion-id="SG2"]')).toHaveText('默认展示当前计划，不额外选择视图')
+  await expect(page.getByTestId('work-item-mode-review')).toHaveCount(0)
+  await expect(page.getByTestId('suggestion-inline-SG1')).toHaveText('让用户一眼看清任务在跑还是在等依赖')
+  await expect(page.getByTestId('suggestion-inline-SG2')).toHaveText('默认展示当前计划，不额外选择视图')
+  const summary = page.getByTestId('suggestion-summary')
+  await expect(summary).toContainText('建议 2 处')
+  await expect(summary).toContainText('改为')
 
-  await page.getByTestId('suggestion-reject-SG2').click()
-  await expect(page.getByTestId('suggestion-item-SG2')).toHaveCount(0)
-  await expect(page.getByTestId('work-item-mode-review')).toHaveText('修订 1')
-  await page.getByTestId('suggestion-accept-SG1').click()
-  await expect(page.getByTestId('suggestion-empty')).toBeVisible()
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
+  await page.getByTestId('suggestion-step').click()
+  await expect(page.getByTestId('annotation-card-TH1')).toHaveAttribute('data-active', 'true')
+  await page.getByTestId('suggestion-step').click()
+  await expect(page.getByTestId('suggestion-card-SG2')).toHaveAttribute('data-active', 'true')
+
+  await page.getByTestId('suggestion-accept-all').click()
+  await expect(page.getByTestId('work-item-revision')).toHaveText('r3')
+  await expect(page.getByTestId('suggestion-summary')).toHaveCount(0)
+  await expect(page.getByTestId('annotated-doc')).toContainText('让用户一眼看清任务在跑还是在等依赖')
+  await expect(page.getByTestId('annotated-doc')).toContainText('默认展示当前计划，不额外选择视图')
 })
 
 test('窄栏：卡片收成标记轨，点标记浮出当前卡', async ({ page }) => {
@@ -223,11 +227,12 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page).toHaveScreenshot(`annotation-active-${theme}-${size}.png`, { fullPage: true })
     })
 
-    test(`截图基线：修订视图 / ${theme} / ${size}`, async ({ page }) => {
+    // P7：修订并进阅读后，这组基线拍阅读里的建议（文件名沿用 suggestion-review）。
+    test(`截图基线：阅读里的建议 / ${theme} / ${size}`, async ({ page }) => {
       await page.setViewportSize(viewport)
       await openWorkItem(page, theme === 'dark' ? '&theme=dark' : '')
-      await page.getByTestId('work-item-mode-review').click()
-      await expect(page.getByTestId('suggestion-source')).toBeVisible()
+      await expect(page.getByTestId('suggestion-inline-SG1')).toBeVisible()
+      await page.mouse.move(0, 0)
       await expect(page).toHaveScreenshot(`suggestion-review-${theme}-${size}.png`, { fullPage: true })
     })
 

@@ -7,6 +7,9 @@
  * - 选中工具条：在正文里选中文字后出现「批注」「建议修改」。
  * - 批注卡里的「让主题修改」把批注排队投给主题会话（建议模式）；主题的建议出现在对应批注卡里，接受 / 拒绝。
  * - 找不到原文的批注（stale）和已解决的批注收在正文下方。
+ * - P7（按设计稿把「修订」并进阅读）：待处理建议直接画在正文上——被替换的原文红色删除线（::highlight），替换文字是贴在
+ *   原文最后一行片段上方的绿色小标（不改宿主 DOM，所以不挤开后文；有待处理建议时正文行距加大，给小标留位置）；卡片栏顶部一张「建议 N 处」汇总卡：「逐处查看」依次聚焦
+ *   每条建议的卡片，「全部接受」按顺序逐条接受（被前一条挤掉的报错，留着手动处理）。
  */
 import {
   useCallback,
@@ -33,6 +36,7 @@ import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
 export const RAIL_BELOW = 440
 const CARD_GAP = 8
 const DRAFT_ID = 'draft'
+const SUMMARY_ID = 'suggestion-summary'
 
 const AUTHOR_LABEL: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
 
@@ -124,6 +128,25 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
     return { items: placed, stale: lost, resolved: done }
   }, [view, item.text, item.revision, draft])
 
+  // 待处理建议（独立的和挂在批注下的），按原文位置排序；cardId 是承载它的卡片。
+  const openSuggestions = useMemo(() => {
+    const list: Array<{ readonly suggestion: Suggestion; readonly cardId: string; readonly start: number; readonly end: number }> = []
+    for (const entry of items) {
+      if (entry.kind === 'suggestion') list.push({ suggestion: entry.suggestion, cardId: entry.id, start: entry.start, end: entry.end })
+      if (entry.kind === 'thread') {
+        for (const suggestion of entry.linked) {
+          if (suggestion.status !== 'open') continue
+          const hit = relocateAnchor(item.text, item.revision, suggestion.anchor)
+          if (hit.status !== 'stale') list.push({ suggestion, cardId: entry.id, start: hit.start, end: hit.end })
+        }
+      }
+    }
+    return list.sort((left, right) => left.start - right.start || left.end - right.end)
+  }, [items, item.text, item.revision])
+  const [inserts, setInserts] = useState<ReadonlyArray<{ readonly id: string; readonly left: number; readonly top: number; readonly maxWidth: number; readonly text: string }>>([])
+  const [stepIndex, setStepIndex] = useState(-1)
+  const [acceptAll, setAcceptAll] = useState<{ readonly busy: boolean; readonly failed: number }>({ busy: false, failed: 0 })
+
   const focusId = draft !== null ? DRAFT_ID : activeId
   // 当前卡被处理掉（解决、接受）后清空。
   useEffect(() => {
@@ -161,20 +184,32 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
       next.set(entry.id, { top: first.getBoundingClientRect().top - origin, bottom: last.getBoundingClientRect().bottom - origin })
       if (entry.id === focusId) activeRanges.push(...ranges)
       else if (entry.kind === 'thread') threadRanges.push(...ranges)
-      if (entry.kind === 'suggestion') suggestionRanges.push(...ranges)
-      if (entry.kind === 'thread') {
-        for (const suggestion of entry.linked) {
-          if (suggestion.status !== 'open') continue
-          const hit = relocateAnchor(item.text, item.revision, suggestion.anchor)
-          if (hit.status !== 'stale') suggestionRanges.push(...sourceToRanges(blocks, hit.start, hit.end))
-        }
-      }
     }
+    const gridBox = grid.getBoundingClientRect()
+    const docRight = doc.getBoundingClientRect().right - gridBox.left
+    const nextInserts: Array<{ readonly id: string; readonly left: number; readonly top: number; readonly maxWidth: number; readonly text: string }> = []
+    for (const entry of openSuggestions) {
+      const ranges = sourceToRanges(blocks, entry.start, entry.end)
+      suggestionRanges.push(...ranges)
+      const last = ranges[ranges.length - 1]
+      if (last === undefined || entry.suggestion.replacement === '') continue
+      const rects = last.getClientRects()
+      const rect = rects[rects.length - 1] ?? last.getBoundingClientRect()
+      const left = rect.left - gridBox.left
+      nextInserts.push({
+        id: entry.suggestion.suggestionId,
+        left,
+        top: rect.top - gridBox.top,
+        maxWidth: Math.max(48, docRight - left),
+        text: Array.from(entry.suggestion.replacement.replace(/\s+/g, ' ').trim()).slice(0, 40).join(''),
+      })
+    }
+    setInserts((previous) => (JSON.stringify(previous) === JSON.stringify(nextInserts) ? previous : nextInserts))
     setHighlight(HIGHLIGHTS.thread, threadRanges)
     setHighlight(HIGHLIGHTS.active, activeRanges)
     setHighlight(HIGHLIGHTS.suggestion, suggestionRanges)
     setBoxes((previous) => (sameBoxes(previous, next) ? previous : next))
-  }, [items, item.text, item.revision, focusId, width])
+  }, [items, openSuggestions, item.text, item.revision, focusId, width])
 
   useEffect(
     () => () => {
@@ -192,15 +227,22 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
     )
   })
 
+  const hasSummary = openSuggestions.length > 0
   const tops = useMemo(() => {
     const slots: CardSlot[] = []
+    // P7：汇总卡排在最后一条建议的锚点下面（设计稿位置），不挤动锚点更靠前的卡片。
+    if (hasSummary) {
+      let below = 0
+      for (const entry of openSuggestions) below = Math.max(below, boxes.get(entry.cardId)?.bottom ?? 0)
+      slots.push({ id: SUMMARY_ID, desired: below + CARD_GAP, height: heights.get(SUMMARY_ID) ?? 96 })
+    }
     for (const entry of items) {
       const box = boxes.get(entry.id)
       if (box === undefined) continue
       slots.push({ id: entry.id, desired: box.top, height: heights.get(entry.id) ?? 64 })
     }
     return layoutCards(slots, focusId, CARD_GAP)
-  }, [items, boxes, heights, focusId])
+  }, [items, boxes, heights, focusId, hasSummary, openSuggestions])
 
   const gutterHeight = useMemo(() => {
     let bottom = 0
@@ -269,6 +311,77 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
     else setActiveId(null)
   }
 
+  // ---- 建议汇总（P7）----
+  const stepSuggestion = (): void => {
+    if (openSuggestions.length === 0) return
+    const next = (stepIndex + 1) % openSuggestions.length
+    setStepIndex(next)
+    const target = openSuggestions[next]
+    if (target === undefined) return
+    setActiveId(target.cardId)
+    const box = boxes.get(target.cardId)
+    const grid = gridRef.current
+    if (box !== undefined && grid !== null) {
+      const scroller = grid.closest('.cwl-work-item-body')
+      if (scroller instanceof HTMLElement) scroller.scrollTo({ top: Math.max(0, box.top - 48) })
+    }
+  }
+
+  const acceptAllSuggestions = (): void => {
+    if (actions === null || acceptAll.busy) return
+    const ids = openSuggestions.map((entry) => entry.suggestion.suggestionId)
+    setAcceptAll({ busy: true, failed: 0 })
+    void (async () => {
+      let failed = 0
+      for (const id of ids) {
+        try {
+          await actions.resolveSuggestion(id, true)
+        } catch {
+          failed += 1
+        }
+      }
+      setAcceptAll({ busy: false, failed })
+      setStepIndex(-1)
+    })()
+  }
+
+  const summary = openSuggestions.length === 0 ? null : (
+    <section
+      className="cwl-anno-summary"
+      data-testid="suggestion-summary"
+      aria-label="待处理建议"
+      ref={rail ? undefined : cardRef(SUMMARY_ID)}
+      style={rail ? undefined : { top: tops.get(SUMMARY_ID) ?? 0 }}
+    >
+      <p className="cwl-anno-comment-head">
+        <span className="cwl-anno-author">建议 {openSuggestions.length} 处</span>
+      </p>
+      <p className="cwl-anno-summary-text">
+        {openSuggestions.slice(0, 3).map((entry) => summaryLine(entry.suggestion)).join('；')}
+        {openSuggestions.length > 3 ? ' …' : ''}
+      </p>
+      {acceptAll.failed > 0 ? (
+        <p className="cwl-anno-error" role="alert" data-testid="suggestion-accept-all-error">
+          {acceptAll.failed} 处没能接受（和前面的修改重叠），请逐处处理。
+        </p>
+      ) : null}
+      <div className="cwl-anno-actions">
+        <Button variant="secondary" className="cwl-btn" testId="suggestion-step" onClick={stepSuggestion}>
+          逐处查看
+        </Button>
+        <Button
+          variant="primary"
+          className="cwl-btn"
+          testId="suggestion-accept-all"
+          disabled={actions === null || acceptAll.busy}
+          onClick={acceptAllSuggestions}
+        >
+          全部接受
+        </Button>
+      </div>
+    </section>
+  )
+
   // ---- 卡片 ----
   const renderCard = (entry: Item, floating: boolean): ReactElement => {
     const active = entry.id === focusId
@@ -323,11 +436,23 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
 
   return (
     <div className="cwl-anno" data-testid="annotated-document" data-layout={rail ? 'rail' : 'gutter'} onKeyDown={onKeyDown}>
+      {rail ? summary : null}
       <div className="cwl-anno-grid" ref={gridRef}>
+        {inserts.map((entry) => (
+          <ins
+            key={entry.id}
+            className="cwl-anno-ins-inline"
+            data-testid={`suggestion-inline-${entry.id}`}
+            style={{ left: entry.left, top: entry.top, maxWidth: entry.maxWidth }}
+          >
+            {entry.text}
+          </ins>
+        ))}
         <div
           className="cwl-anno-doc"
           ref={docRef}
           data-testid="annotated-doc"
+          data-suggestions={openSuggestions.length > 0 ? 'true' : undefined}
           onMouseUp={readSelection}
           onKeyUp={readSelection}
           onClick={onDocClick}
@@ -360,6 +485,7 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
           </div>
         ) : (
           <div className="cwl-anno-gutter" data-testid="annotation-gutter" style={{ minHeight: gutterHeight }}>
+            {summary}
             {items.map((entry) => renderCard(entry, false))}
           </div>
         )}
@@ -760,4 +886,15 @@ function Comment({
       <p className="cwl-anno-body">{body}</p>
     </div>
   )
+}
+
+/** 汇总卡里的一行：「原文」改为「新文」/ 删除「原文」。 */
+function summaryLine(suggestion: Suggestion): string {
+  const cut = (text: string): string => {
+    const chars = Array.from(text.replace(/\s+/g, ' ').trim())
+    return chars.length > 16 ? `${chars.slice(0, 16).join('')}…` : chars.join('')
+  }
+  return suggestion.replacement === ''
+    ? `删除「${cut(suggestion.anchor.quote)}」`
+    : `「${cut(suggestion.anchor.quote)}」改为「${cut(suggestion.replacement)}」`
 }
