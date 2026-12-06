@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: delivered
+status: accepted
 writeSet: [web/src/panel/project-memory.tsx, web/src/panel/project-memory-styles.ts, e2e/params-memory.spec.ts, e2e/__screenshots__/params-memory.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -78,3 +78,12 @@ created: 2026-12-06
 `git revert 98e8691`（会连截图基线一起回退）；或只回退上面 4 张 studio 基线，其余不动。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。独立复跑：check 663/663、todo 0；`params-memory.spec.ts` + `studio.spec.ts` 70 passed（darwin）；看过 runparams 宽图，布局与 `docs/design/p7/project-memory.png` 一致。
+
+- 偏离 1（改了 4 张 studio-memory-decisions 基线）：同意，属于同一组件的必然变化。
+- 偏离 2（组件内挂 `<style>`）：先接受；迁回前由 Claude 并进 `LAB_STYLESHEET`（记入 Claude 待办）。
+- 偏离 3（规则序号用下标、rev 用最新计划）：先这样，规则来源与新增时的 rev 已在 Claude 协议待办第 2 条。
+- linux 基线由 Claude 补。
