@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: claimed
+status: delivered
 writeSet: [package.json, package-lock.json, web/src/panel/diagram-view.tsx, web/src/panel/diagram-view-styles.ts, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-actions.ts, web/src/panel/live.ts, web/src/styles.ts, e2e/diagram.spec.ts, e2e/__screenshots__/diagram.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0038]
@@ -38,5 +38,62 @@ created: 2026-12-06
 - 共用检出：只 `git add` writeSet 里的路径和本工单文件。
 
 ## 交付
+
+### 2026-12-06（第 1 轮，DSH）
+
+**npm run check**（`0d4faec`）
+
+```
+1..591
+# tests 591
+# pass 591
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+```
+
+**npm run e2e**（`0d4faec`）
+
+```
+  142 passed (10.1s)
+```
+
+原有 125 条全部通过，新增 `e2e/diagram.spec.ts` 17 条（5 条行为 + 12 张截图）。
+
+**提交**
+
+- `0d4faec` feat(panel): add diagram work item view
+
+**新增截图基线（darwin，12 张）**
+
+- `e2e/__screenshots__/diagram.spec.ts/diagram-preview-{light,dark}-{wide,narrow}-darwin.png`
+- `e2e/__screenshots__/diagram.spec.ts/diagram-split-{light,dark}-{wide,narrow}-darwin.png`
+- `e2e/__screenshots__/diagram.spec.ts/diagram-error-{light,dark}-{wide,narrow}-darwin.png`
+
+代表截图：
+
+- `e2e/__screenshots__/diagram.spec.ts/diagram-preview-light-wide-darwin.png`
+- `e2e/__screenshots__/diagram.spec.ts/diagram-split-light-wide-darwin.png`
+- `e2e/__screenshots__/diagram.spec.ts/diagram-error-light-wide-darwin.png`
+- `e2e/__screenshots__/diagram.spec.ts/diagram-split-dark-narrow-darwin.png`
+
+**diff 摘要**
+
+- `package.json`、`package-lock.json`：`npm install --save-dev --save-exact pele@1.13.0`，只加这一个包。
+- `web/src/panel/diagram-view.tsx`：预览 / 分栏 / 源码 / 修订四个下划线标签；Pele `render(source, { links: false, images: false, idPrefix })`；核心 `diagramSourceMap` / `elementsAtLine` / `resolveDiagramElement` 做 SVG ↔ 源码双向定位；渲染失败保留上一次成功的 SVG（`data-stale` 降透明度）并显示「第 N 行第 M 列：消息」错误条，点错误条跳源码行；选中元素详情条 + `addElementAnnotation` 输入；已有批注在元素旁画点，点开讨论串（回复 / 让主题修改 / 解决）；文字建议在「修订」标签沿用 `SuggestionView`。
+- `web/src/panel/diagram-view-styles.ts`：Pele `--pele-*` 接 `--cwk-*` token；选中描边、错误条、详情条、元素点、讨论串样式。无裸色值、字重 ≤ 500、圆角只用 `--cwk-radius-*`。
+- `web/src/panel/work-item-tab.tsx`：`kind === 'diagram'` 分派到 `DiagramView`；标题行抽成 `WorkItemHead`，markdown 的阅读 / 修订 / 编辑不变。
+- `web/src/panel/work-item-actions.ts`：`WorkItemActions` 加 `addElementAnnotation`（以 `user` 身份写命令）。
+- `web/src/panel/live.ts`：T3 的图表工作项 W2（7 节点、2 分组、3 条带文字连线）；一条文字建议会把源码改坏（用于错误态保留旧预览）；`?demo=live&diagramError=1` 时 W2 直接是错误源码。建议用固定 `suggestionId`，不占 `newSuggestionId` 序号，避免 W1 既有 e2e 的 SG 编号变化。
+- `web/src/styles.ts`：挂入 `DIAGRAM_CSS`。
+- `e2e/diagram.spec.ts` + 12 张 darwin 基线。
+- 未改 `src/protocol/`、`src/core/`、规则用例；未改 `annotation-layer.tsx`（讨论串用现有 `cwl-anno-*` 样式类自行拼，卡片未导出所以没有直接复用组件）。
+
+**实现说明（默认视图）**
+
+「分栏（宽屏默认）」按工作项面板自身宽度判断（ResizeObserver，≥1200px 自动分栏，用户手动切过后不再覆盖）。lab 宿主右侧栏在 1440 / 1024 视口下约 490 / 360px，都 < 1200，所以两种视口默认都是预览；分栏截图由 e2e 显式点「分栏」生成。宿主把工作项标签放宽到 ≥1200px 时会自动进入分栏。
+
+**协议缺口 / 用例异议**：无。
 
 ## 评审
