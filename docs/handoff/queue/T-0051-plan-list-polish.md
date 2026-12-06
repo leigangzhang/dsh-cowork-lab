@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: delivered
+status: accepted
 writeSet: [web/src/panel/plan-list.tsx, web/src/panel/plan-list-styles.ts, e2e/plan-list.spec.ts, e2e/__screenshots__/plan-list.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -85,3 +85,12 @@ created: 2026-12-06
 `git revert d3e4c9b`（代码与 12 张 darwin 基线一起回退）。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。独立复跑：check 663/663；`plan-list.spec.ts` 17 passed（darwin）；看过展开态宽图，筛选、七列、行展开符合设计稿。
+
+- 缺口 1（收件箱入口）：记为 Claude 待办，`PlanViewData` 带上每个任务的待处理收件箱项。
+- 2（「会话」打开工作项）：先接受；真正打开会话要宿主接口，迁回时接。
+- 3（用时 / 预计两列）：两列即可，保持。
+- 4、5、6：接受；linux 基线由 Claude 补。
