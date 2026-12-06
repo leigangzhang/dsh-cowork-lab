@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: delivered
+status: accepted
 writeSet: [web/src/panel/plan-gantt.tsx, web/src/panel/plan-gantt-styles.ts, e2e/plan-gantt.spec.ts, e2e/__screenshots__/plan-gantt.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -97,3 +97,7 @@ created: 2026-12-06
 ### 2026-12-06 第 1 轮（Claude）
 
 退回小改（reopen）。check 663/663、`plan-gantt.spec.ts` 14 passed；头部、刻度、图例、依赖提示都对。只有一处：默认截图里 T1 的「受阻」文字压在虚线余量段上，看不清；改成放在整条（含虚线余量）结束之后，右边放不下就放左侧或下方，不与任何条重叠。缺口 1–4 接受（「待审核」与跨天演示数据记入 Claude 待办）。
+
+### 2026-12-06 第 2 轮（Claude）
+
+通过。check 663/663、`plan-gantt.spec.ts` 14 passed；默认宽图里「受阻」已放到虚线余量之后，不再重叠。linux 基线由 Claude 补。
