@@ -155,4 +155,7 @@ export const DIAGRAM_CSS = `
 .cwl-diagram-source .cm-editor { height: 100%; }
 .cwl-diagram-source .cm-scroller { overflow: auto; }
 .cwl-diagram-src-hl { background: color-mix(in srgb, var(--cwk-accent) 14%, transparent); }
+.cwl-diagram-modes { align-items: center; }
+.cwl-btn.cwl-diagram-convert { margin-left: auto; height: 28px; }
+.cwl-diagram-convert-error { margin: 0; padding: 6px 16px; }
 `

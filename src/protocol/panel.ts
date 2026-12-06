@@ -21,14 +21,15 @@ import type {
   SessionId,
   Task,
   TaskId,
+  WorkItemId,
 } from './model.ts'
 import type { DomainEvent } from './events.ts'
 import type { PatchProposal } from './patch.ts'
 import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。 */
-export const PROTOCOL_VERSION = '1.0.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布。 */
+export const PROTOCOL_VERSION = '1.1.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -173,6 +174,14 @@ export interface PanelRoutes {
   'POST /work-items/:workItemId/confirm': {
     readonly body: { readonly sessionId: SessionId; readonly revision: number }
     readonly response: { readonly ok: boolean }
+  }
+  /**
+   * P7（1.1.0）：图表「转为画布」。Mermaid → Excalidraw 在面板里换算，text 是 Excalidraw 场景 JSON；
+   * baseRevision 不是图表当前版本时拒绝。回新建的 canvas 工作项 id。
+   */
+  'POST /work-items/:workItemId/convert-to-canvas': {
+    readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
+    readonly response: { readonly workItemId: WorkItemId }
   }
   /** P6：在图表或画布上点元素批注。 */
   'POST /work-items/:workItemId/element-annotations': {

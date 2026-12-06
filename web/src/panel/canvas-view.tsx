@@ -3,7 +3,7 @@
  *
  * - 查看 / 编辑两态：查看用 viewModeEnabled；编辑时用户改动经 800ms 防抖调用
  *   reviseCanvas({ baseRevision: 打开时的版本, text: serializeAsJSON(...) })，只有真的动过元素才保存。
- * - 缩略图：Excalidraw 懒加载，加载完成前先用场景元素的包围盒画轻量 SVG；`?canvasThumbnail=1`
+ * - 缩略图：Excalidraw 懒加载，加载完成前先用 canvas-thumbnail.tsx 画轻量 SVG（P7 与工作室共用一份）；`?canvasThumbnail=1`
  *   停在缩略图态，供截图基线使用。
  * - 按元素建议：列出 open / stale 的 ElementSuggestion；悬停用覆盖层框出涉及元素；接受 / 拒绝走
  *   resolveSuggestion。stale 显示「已失效」且不可操作。
@@ -40,6 +40,8 @@ import { Chip } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { Input } from '../shared/ui/field.tsx'
 import { formatClock } from './plan-view-data.ts'
+import { CanvasMiniature, thumbnailModel, type ThumbnailModel } from './canvas-thumbnail.tsx'
+import { hitTestCanvasElement, numberField } from './canvas-geometry.ts'
 import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
 
 type ExcalidrawModule = typeof import('@excalidraw/excalidraw')
@@ -163,129 +165,13 @@ function screenBox(element: CanvasElement, viewport: CanvasViewport): {
   }
 }
 
-/** 查看态的点击命中：场景坐标对元素包围盒，后画的元素优先。 */
-export function hitTestCanvasElement(
-  elements: readonly CanvasElement[],
-  sceneX: number,
-  sceneY: number,
-): CanvasElement | null {
-  for (let index = elements.length - 1; index >= 0; index -= 1) {
-    const element = elements[index]
-    if (element === undefined) continue
-    const x = numberField(element, 'x')
-    const y = numberField(element, 'y')
-    const width = numberField(element, 'width')
-    const height = numberField(element, 'height')
-    if (x === null || y === null || width === null || height === null) continue
-    if (sceneX >= x && sceneX <= x + Math.abs(width) && sceneY >= y && sceneY <= y + Math.abs(height)) {
-      return element
-    }
-  }
-  return null
-}
-
-/** 缩略图只画包围盒：矩形 / 椭圆 / 文字（文字额外画标签）。 */
-interface ThumbShape {
-  readonly kind: 'rect' | 'ellipse'
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-
-interface ThumbLabel {
-  readonly x: number
-  readonly y: number
-  readonly text: string
-}
-
-interface ThumbnailModel {
-  readonly viewBox: string
-  readonly shapes: readonly ThumbShape[]
-  readonly labels: readonly ThumbLabel[]
-}
-
-function numberField(element: CanvasElement, key: string): number | null {
-  const value = element[key]
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
-function thumbnailModel(scene: CanvasScene): ThumbnailModel {
-  const shapes: ThumbShape[] = []
-  const labels: ThumbLabel[] = []
-  let minX = Number.POSITIVE_INFINITY
-  let minY = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let maxY = Number.NEGATIVE_INFINITY
-  for (const element of scene.elements) {
-    const x = numberField(element, 'x')
-    const y = numberField(element, 'y')
-    const width = numberField(element, 'width')
-    const height = numberField(element, 'height')
-    if (x === null || y === null || width === null || height === null) continue
-    const box = { x, y, width: Math.abs(width), height: Math.abs(height) }
-    shapes.push({ kind: element['type'] === 'ellipse' ? 'ellipse' : 'rect', ...box })
-    minX = Math.min(minX, box.x)
-    minY = Math.min(minY, box.y)
-    maxX = Math.max(maxX, box.x + box.width)
-    maxY = Math.max(maxY, box.y + box.height)
-    const text = element['text']
-    if (typeof text === 'string' && text !== '') {
-      labels.push({ x: box.x + 4, y: box.y + Math.min(box.height, 20), text: text.slice(0, 30) })
-    }
-  }
-  if (shapes.length === 0) {
-    return { viewBox: '0 0 320 200', shapes: [], labels: [] }
-  }
-  const padding = 16
-  return {
-    viewBox: `${minX - padding} ${minY - padding} ${Math.max(1, maxX - minX + padding * 2)} ${Math.max(1, maxY - minY + padding * 2)}`,
-    shapes,
-    labels,
-  }
-}
-
 function CanvasThumbnail({ model }: { readonly model: ThumbnailModel }): ReactElement {
   return (
     <div className="cwl-canvas-thumb" data-testid="canvas-thumbnail">
-      <svg viewBox={model.viewBox} preserveAspectRatio="xMidYMid meet" role="img" aria-label="画布缩略图">
-        {model.shapes.map((shape, index) => shape.kind === 'ellipse' ? (
-          <ellipse
-            key={`shape-${index}`}
-            cx={shape.x + shape.width / 2}
-            cy={shape.y + shape.height / 2}
-            rx={shape.width / 2}
-            ry={shape.height / 2}
-            fill="var(--cwk-surfaceMuted)"
-            stroke="var(--cwk-soft)"
-            strokeWidth={2}
-          />
-        ) : (
-          <rect
-            key={`shape-${index}`}
-            x={shape.x}
-            y={shape.y}
-            width={shape.width}
-            height={shape.height}
-            rx={8}
-            fill="var(--cwk-surfaceMuted)"
-            stroke="var(--cwk-soft)"
-            strokeWidth={2}
-          />
-        ))}
-        {model.labels.map((label, index) => (
-          <text
-            key={`label-${index}`}
-            x={label.x}
-            y={label.y}
-            fill="var(--cwk-ink)"
-            fontSize={20}
-          >
-            {label.text}
-          </text>
-        ))}
-      </svg>
-      {model.shapes.length === 0 ? <span className="cwl-canvas-thumb-empty">空白画布</span> : null}
+      <CanvasMiniature model={model} />
+      {model.shapes.length === 0 && model.labels.length === 0
+        ? <span className="cwl-canvas-thumb-empty">空白画布</span>
+        : null}
     </div>
   )
 }

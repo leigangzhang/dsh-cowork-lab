@@ -1,4 +1,4 @@
-# 协议 v1.0.0
+# 协议 v1.1.0
 
 代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
 
@@ -77,6 +77,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - HTTP 路由（`PanelRoutes`）：`GET /snapshot`、`GET /plans/:planId`、`GET /activity`、`POST /inbox/:itemId/resolve`、`POST /plans/:planId/run-params`、`GET /events`（SSE）。每个请求带宿主给的 `sessionId`。
 - P4 工作项路由：`GET /work-items/:workItemId`（右侧栏标签打开时读一次 `WorkItemView`）、`POST /work-items/:workItemId/annotations`、`POST /annotations/:threadId/replies | resolve | ask`、`POST /suggestions/:suggestionId/resolve`、`POST /work-items/:workItemId/revise`（带 baseRevision，过期拒绝）。
 - P6 路由：`POST /work-items/:workItemId/element-annotations`（图表、画布上点元素批注）、`POST /work-items/:workItemId/revise-canvas`（画布保存，回 `{ revision, mergedFrom, conflicts }`）。
+- P7 路由（1.1.0）：`POST /work-items/:workItemId/convert-to-canvas`（图表「转为画布」：面板把 Mermaid 换算成 Excalidraw 场景 JSON 后提交，核心建新的 canvas 工作项，回 `{ workItemId }`）。
 - SSE 事件名 `cowork.plan.events`；载荷 `PanelStreamEvent`：`hello`（带协议版本和 seq）→ `event`（领域事件原样推送）/ `resync`（要求重拉快照）/ `heartbeat`（15 秒）。
 - 断线重连：先 `GET /snapshot`，再从快照的 `seq` 之后续传。
 
@@ -120,5 +121,12 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 新增字段、事件、接口、枚举值（不改已有含义）：升次版本（1.1.0、1.2.0…）。P7 第 5–8 项（批准模式、合并许可、插话分类与撤回、决策记录）都属于这一类。
 - 只改注释或文档：升修订号。
 - 改名、删字段、改枚举含义、改事件载荷形状：升主版本，**要先问用户**。
+
+版本记录：
+
+| 版本 | 日期 | 改动 |
+|---|---|---|
+| 1.0.0 | 2026-12-06 | 冻结 |
+| 1.1.0 | 2026-12-06 | 新增路由 `POST /work-items/:workItemId/convert-to-canvas`（转为画布） |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。
