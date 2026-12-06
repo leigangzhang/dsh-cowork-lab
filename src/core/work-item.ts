@@ -129,7 +129,7 @@ import {
   serializeCanvasScene,
 } from './canvas-scene.ts'
 import { diagramSourceMap, elementDefinitionRange } from './diagram-map.ts'
-import { NotImplementedError, ProjectionError } from './errors.ts'
+import { ProjectionError } from './errors.ts'
 import { anchorFromRange, applySuggestion, relocateAnchor } from './text-anchor.ts'
 
 export interface WorkItemProjection {
@@ -344,6 +344,17 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
           status: event.payload.status,
           resolvedAt: event.at,
         })
+        break
+      }
+      case 'workitem.confirmed': {
+        const item = projectedItem(items, event.seq, event.payload.workItemId)
+        if (event.payload.revision !== item.revision) {
+          throw new ProjectionError(
+            event.seq,
+            `确认版本必须是 ${item.revision}，不是 ${event.payload.revision}`,
+          )
+        }
+        confirmations.set(item.workItemId, event.payload.revision)
         break
       }
       // 工作项模块之外的事件只推进 seq。
@@ -881,8 +892,25 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       return { suggestionId }
     },
 
-    async confirm(_input) {
-      throw new NotImplementedError('confirm（P6 补充）')
+    async confirm(input) {
+      const projection = await snapshot()
+      const item = itemOrThrow(projection, input.workItemId)
+      if (input.revision !== item.revision) {
+        throw new WorkItemError(
+          'stale_revision',
+          `确认版本是 ${input.revision}，工作项是 ${item.revision}`,
+        )
+      }
+      if (projection.confirmations.get(item.workItemId) === item.revision) {
+        throw new WorkItemError('no_change', `版本 ${item.revision} 已经确认过`)
+      }
+      await append([{
+        at: ports.clock.now(),
+        projectId,
+        type: 'workitem.confirmed',
+        actor: 'user',
+        payload: { workItemId: item.workItemId, revision: item.revision },
+      }])
     },
 
     async reviseCanvas(input) {

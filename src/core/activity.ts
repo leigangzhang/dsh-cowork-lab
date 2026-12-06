@@ -34,14 +34,248 @@
  * 工作项不在 ctx.workItems 里时，工作项标题用 workItemId，planId / taskId 为 null。
  * 每条：seq、at 取事件；detail 按上面「记号」拼。
  */
-import type { ActivityEntry, DomainEvent } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
+import type { ActivityEntry, DomainEvent, EventActor, PlanStatus } from '../protocol/index.ts'
 import type { Projection } from './plan-projection.ts'
 import type { WorkItemProjection } from './work-item.ts'
 
+const ACTOR_NAMES: Record<EventActor, string> = {
+  user: '你',
+  master: '主会话',
+  planner: '规划器',
+  topic: '主题',
+  plugin: '调度器',
+  watchdog: '看门狗',
+}
+
+const PLAN_STATUS_NAMES: Record<PlanStatus, string> = {
+  draft: '草稿',
+  approved: '已批准',
+  active: '进行中',
+  paused: '已暂停',
+  done: '已完成',
+  cancelled: '已取消',
+}
+
+const TITLE_CHARS = 40
+
+function truncate(text: string): string {
+  return Array.from(text.replace(/\r\n|\r|\n/g, ' ')).slice(0, TITLE_CHARS).join('')
+}
+
+function detail(actor: EventActor, supplement: string): string {
+  const name = ACTOR_NAMES[actor]
+  return supplement === '' ? name : `${name} · ${supplement}`
+}
+
+function taskLabel(plans: Projection, taskId: string): string {
+  const task = plans.tasks.get(taskId)
+  return task === undefined ? taskId : `${task.taskId} ${task.title}`
+}
+
 export function activityEntries(
-  _events: readonly DomainEvent[],
-  _ctx: { readonly plans: Projection; readonly workItems: WorkItemProjection },
+  events: readonly DomainEvent[],
+  ctx: { readonly plans: Projection; readonly workItems: WorkItemProjection },
 ): ActivityEntry[] {
-  throw new NotImplementedError('activityEntries（P6 补充）')
+  const entries: ActivityEntry[] = []
+
+  for (const event of events) {
+    const base = { seq: event.seq, at: event.at }
+
+    switch (event.type) {
+      case 'plan.created': {
+        entries.push({
+          ...base,
+          category: 'plan',
+          label: '计划',
+          text: `新计划：${truncate(event.payload.plan.goal)}`,
+          detail: detail(event.actor, `${event.payload.tasks.length} 个任务`),
+          planId: event.payload.plan.planId,
+          taskId: null,
+          target: { kind: 'plan', planId: event.payload.plan.planId },
+        })
+        break
+      }
+      case 'plan.status_changed': {
+        entries.push({
+          ...base,
+          category: 'plan',
+          label: '计划',
+          text: `计划${PLAN_STATUS_NAMES[event.payload.from]} → ${PLAN_STATUS_NAMES[event.payload.to]}`,
+          detail: detail(event.actor, event.payload.reason),
+          planId: event.payload.planId,
+          taskId: null,
+          target: { kind: 'plan', planId: event.payload.planId },
+        })
+        break
+      }
+      case 'plan.patched': {
+        entries.push({
+          ...base,
+          category: 'plan',
+          label: '计划 · 补丁',
+          text: `r${event.payload.fromRev} → r${event.payload.toRev}：${truncate(event.payload.patch.reason)}`,
+          detail: detail(event.actor, ''),
+          planId: event.payload.planId,
+          taskId: null,
+          target: { kind: 'plan', planId: event.payload.planId },
+        })
+        break
+      }
+      case 'plan.patch_proposed': {
+        const { proposal } = event.payload
+        entries.push({
+          ...base,
+          category: 'plan',
+          label: '计划 · 重规划',
+          text: `补丁 r${proposal.patch.baseRev + 1} 已生成，等你审核`,
+          detail: detail(event.actor, '收件箱'),
+          planId: proposal.planId,
+          taskId: null,
+          target: { kind: 'inbox', itemId: proposal.inboxItemId },
+        })
+        break
+      }
+      case 'plan.patch_resolved': {
+        const proposal = ctx.plans.proposals.get(event.payload.proposalId)
+        if (proposal === undefined) break
+        const text = event.payload.status === 'applied'
+          ? `补丁已应用，计划到 r${event.payload.toRev}`
+          : event.payload.status === 'rejected' ? '补丁已拒绝' : '补丁已失效'
+        entries.push({
+          ...base,
+          category: 'plan',
+          label: '计划 · 裁决',
+          text,
+          detail: detail(event.actor, ''),
+          planId: proposal.planId,
+          taskId: null,
+          target: { kind: 'plan', planId: proposal.planId },
+        })
+        break
+      }
+      case 'plan.policy_changed': {
+        const { added, policiesRev, planId } = event.payload
+        entries.push({
+          ...base,
+          category: 'rule',
+          label: '规则',
+          text: added === null
+            ? `移除规则，r${policiesRev}`
+            : `新规则 r${policiesRev}：${truncate(added.text)}`,
+          detail: detail(event.actor, ''),
+          planId,
+          taskId: null,
+          target: { kind: 'plan', planId },
+        })
+        break
+      }
+      case 'task.status_changed': {
+        const { taskId, to, cause, note } = event.payload
+        if (to === 'done') {
+          const merged = cause === 'merged'
+          entries.push({
+            ...base,
+            category: merged ? 'merge' : 'topic',
+            label: merged ? '合并' : '主题',
+            text: `${taskLabel(ctx.plans, taskId)} ${merged ? '已合并' : '完成'}`,
+            detail: detail(event.actor, ''),
+            planId: ctx.plans.tasks.get(taskId)?.planId ?? null,
+            taskId,
+            target: null,
+          })
+        } else if (to === 'blocked') {
+          entries.push({
+            ...base,
+            category: 'topic',
+            label: '主题',
+            text: `${taskLabel(ctx.plans, taskId)} 受阻`,
+            detail: detail(event.actor, note ?? ''),
+            planId: ctx.plans.tasks.get(taskId)?.planId ?? null,
+            taskId,
+            target: null,
+          })
+        }
+        break
+      }
+      case 'assignment.dispatched': {
+        const assignment = ctx.plans.assignments.get(event.payload.assignmentId)
+        if (assignment === undefined || event.payload.route === 'reuse') break
+        const label = taskLabel(ctx.plans, assignment.taskId)
+        entries.push({
+          ...base,
+          category: 'topic',
+          label: '主题',
+          text: event.payload.route === 'rotate' ? `${label} 轮换到新会话` : `${label} 新开主题会话`,
+          detail: detail(event.actor, ''),
+          planId: ctx.plans.tasks.get(assignment.taskId)?.planId ?? null,
+          taskId: assignment.taskId,
+          target: null,
+        })
+        break
+      }
+      case 'workitem.created': {
+        const { item } = event.payload
+        entries.push({
+          ...base,
+          category: 'asset',
+          label: '资料 · 工作项',
+          text: item.title,
+          detail: detail(event.actor, '新工作项'),
+          planId: item.planId,
+          taskId: item.taskId,
+          target: { kind: 'work-item', workItemId: item.workItemId },
+        })
+        break
+      }
+      case 'suggestion.proposed':
+      case 'suggestion.elements_proposed': {
+        const { workItemId, rationale } = event.payload.suggestion
+        const item = ctx.workItems.items.get(workItemId)
+        entries.push({
+          ...base,
+          category: 'asset',
+          label: '资料 · 建议',
+          text: `${item?.title ?? workItemId} 有新建议`,
+          detail: detail(event.actor, truncate(rationale)),
+          planId: item?.planId ?? null,
+          taskId: item?.taskId ?? null,
+          target: { kind: 'work-item', workItemId },
+        })
+        break
+      }
+      case 'workitem.confirmed': {
+        const { workItemId, revision } = event.payload
+        const item = ctx.workItems.items.get(workItemId)
+        entries.push({
+          ...base,
+          category: 'asset',
+          label: '资料 · 确认',
+          text: `${item?.title ?? workItemId} 已确认，r${revision}`,
+          detail: detail(event.actor, ''),
+          planId: item?.planId ?? null,
+          taskId: item?.taskId ?? null,
+          target: { kind: 'work-item', workItemId },
+        })
+        break
+      }
+      case 'studio.asset_added': {
+        const { asset } = event.payload
+        entries.push({
+          ...base,
+          category: 'asset',
+          label: asset.role === 'input' ? '资料 · 输入' : '资料 · 输出',
+          text: asset.title,
+          detail: detail(event.actor, asset.sessionId === null ? '未绑定' : '已关联会话'),
+          planId: null,
+          taskId: asset.taskId,
+          target: { kind: 'asset', assetId: asset.assetId },
+        })
+        break
+      }
+      default:
+        break
+    }
+  }
+
+  return entries.sort((left, right) => right.seq - left.seq)
 }
