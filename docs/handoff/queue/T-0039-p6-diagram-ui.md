@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: open
+status: claimed
 writeSet: [package.json, package-lock.json, web/src/panel/diagram-view.tsx, web/src/panel/diagram-view-styles.ts, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-actions.ts, web/src/panel/live.ts, web/src/styles.ts, e2e/diagram.spec.ts, e2e/__screenshots__/diagram.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0038]
