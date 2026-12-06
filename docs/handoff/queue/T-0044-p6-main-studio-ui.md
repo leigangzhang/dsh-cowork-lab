@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: delivered
+status: accepted
 writeSet: [web/src/host/shell.tsx, web/src/host/host-sim.ts, web/src/main.tsx, web/src/panel/artifact-studio.tsx, web/src/panel/artifact-studio-styles.ts, web/src/panel/cowork-panel.tsx, web/src/panel/live.ts, web/src/styles.ts, e2e/studio.spec.ts, e2e/shell.spec.ts, e2e/__screenshots__/studio.spec.ts, e2e/__screenshots__/shell.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0043]
@@ -109,3 +109,7 @@ todo 2 来自上游 T-0047 的 `tests/rules/studio-update.pending`，不在本�
 **协议缺口 / 用例异议**：无。设计稿里资料的「编辑」按工单未做。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。复跑 check 616 pass / 0 fail / todo 2（T-0047 的 studio-update，已归云端）、e2e 189 全过；看了 studio-default 亮宽截图：主会话标题、Chat / Cowork、六类筛选与来源筛选、网格卡片与操作都对得上设计稿左半边。新主区目前只在 `?main=cowork` 启用，其他 live 演示保留旧占位；T-0045 起由云端 Claude 视需要统一。linux 基线待云端补。
