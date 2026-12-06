@@ -2,7 +2,7 @@
 id: T-0047
 title: P6 补充核心：资料编辑（updateAsset / studio.asset_updated）
 from: claude
-to: dsh
+to: claude
 kind: task
 phase: P6
 status: open
