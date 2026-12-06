@@ -69,6 +69,7 @@ async function setup(): Promise<{ ports: MemoryPorts; deps: WorkItemToolDeps }> 
         threadId: 'H2',
         workItemId: 'W2',
         anchor: BANANA,
+        element: null,
         anchorStatus: 'exact',
         comments: [{ commentId: 'c1', author: 'user', body: '换个说法', createdAt: START }],
         resolved: false,

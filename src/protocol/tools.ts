@@ -8,7 +8,7 @@
  * | cowork_plan_submit  | planner 子代理   | 提交计划或补丁（插件校验后入库） |
  * | cowork_task_report  | topic            | 统一上报：progress / done / blocked / question / conflict / replan-request |
  * | cowork_message      | master           | 向主题发 answer / steer / cancel |
- * | cowork_work_item    | topic            | 对工作项：suggest（建议模式提交修改）/ reply（回复批注），P5 |
+ * | cowork_work_item    | topic            | 对工作项：suggest（建议模式提交修改）/ reply（回复批注），P5；suggest_elements（画布按元素建议），P6 |
  *
  * 工具入口按调用者的 delegationDepth 加门禁：子代理（depth ≥ 1）只能调用
  * cowork_plan_submit，堵住子代理经 cowork_project_init takeOver 抢走 master 的漏洞。
@@ -29,7 +29,7 @@ import type {
   WorkItemId,
 } from './model.ts'
 import type { PlanDraft, PlanIssue, PlanPatch } from './patch.ts'
-import type { TextAnchor } from './work-item.ts'
+import type { ElementChange, TextAnchor } from './work-item.ts'
 
 export const TOOL_NAMES = ['cowork_plan', 'cowork_plan_submit', 'cowork_task_report', 'cowork_message', 'cowork_work_item'] as const
 export type ToolName = (typeof TOOL_NAMES)[number]
@@ -216,9 +216,23 @@ export interface SuggestionDraft {
   readonly threadId: string | null
 }
 
+/** 一次 suggest_elements 最多带的元素修改数（P6）。 */
+export const WORK_ITEM_ELEMENT_CHANGES_MAX = 50
+
 export type CoworkWorkItemParams =
   | { readonly action: 'suggest'; readonly workItemId: WorkItemId; readonly suggestions: readonly SuggestionDraft[] }
   | { readonly action: 'reply'; readonly threadId: string; readonly body: string }
+  /**
+   * P6：画布按元素提一条建议（一组元素修改，用户整体接受或拒绝）。
+   * baseVersion 取主题读到的元素 version；新增元素 baseVersion 为 null，删除元素 element 为 null。
+   */
+  | {
+      readonly action: 'suggest_elements'
+      readonly workItemId: WorkItemId
+      readonly changes: readonly ElementChange[]
+      readonly rationale: string
+      readonly threadId: string | null
+    }
 
 /** 单条被拒的原因；与核心 WorkItemError 的代码同名，另加 not_permitted、too_many。 */
 export const WORK_ITEM_TOOL_ERRORS = [
@@ -230,16 +244,22 @@ export const WORK_ITEM_TOOL_ERRORS = [
   'stale_revision',
   'anchor_not_found',
   'no_change',
+  // P6
+  'wrong_kind',
+  'invalid_scene',
+  'invalid_element',
+  'duplicate_element',
+  'stale_element',
 ] as const
 export type WorkItemToolError = (typeof WORK_ITEM_TOOL_ERRORS)[number]
 
 export interface CoworkWorkItemResult {
   /** 全部成功为 true；有任一条被拒为 false（其余照收）。 */
   readonly ok: boolean
-  /** suggest：每条建议一项，按参数顺序；reply：一项。 */
+  /** suggest：每条建议一项，按参数顺序；reply、suggest_elements：一项（index 0）。 */
   readonly results: readonly {
     readonly index: number
-    /** suggest 成功时的 suggestionId，reply 成功时的 commentId；被拒为 null。 */
+    /** suggest / suggest_elements 成功时的 suggestionId，reply 成功时的 commentId；被拒为 null。 */
     readonly id: string | null
     readonly error: WorkItemToolError | null
   }[]

@@ -27,6 +27,16 @@
  *      WorkItemError → ok false，error = code，summary `回复被拒：<code>`。
  * 4. 所有 summary 超过 600 字符时截到 599 个字符再加「…」。
  *
+ * 5. P6 suggest_elements { workItemId, changes, rationale, threadId }（规则以 tests/rules/work-item-tool-elements.test.ts 为准，
+ *    模块 work-item-tool-elements），结果一项（index 0），按此顺序检查，命中即返回、不写事件：
+ *    - 工作项不存在 → unknown_item，summary `工作项不存在：<workItemId>`；
+ *    - 没有权限（同第 1 条）→ not_permitted，summary `无权修改工作项 <workItemId>`；
+ *    - changes 超过 WORK_ITEM_ELEMENT_CHANGES_MAX 处 → too_many，summary `一次最多 ${WORK_ITEM_ELEMENT_CHANGES_MAX} 处元素修改`；
+ *    以上 ok 都是 false。否则 commands.proposeElements({ workItemId, changes, author: 'topic', threadId, rationale })：
+ *    成功 → ok true，[{ index: 0, id: suggestionId, error: null }]，summary `已提交按元素建议（<changes 数> 处修改），等用户在画布上处理。`；
+ *    WorkItemError → ok false，error = code（不在 WORK_ITEM_TOOL_ERRORS 里的原样抛出），summary `建议被拒：<code>`；其他错误原样抛出。
+ *    suggest 对画布工作项：propose 抛 wrong_kind，按第 2 条照常逐条记 wrong_kind。
+ *
  * 读投影：deps.workItems() 给工作项投影，deps.plans() 给计划投影（找任务与 Feature）。
  */
 import {
@@ -39,6 +49,7 @@ import {
   type WorkItem,
   type WorkItemToolError,
 } from '../protocol/index.ts'
+import { NotImplementedError } from './errors.ts'
 import type { Projection } from './plan-projection.ts'
 import {
   WorkItemError,
@@ -48,7 +59,7 @@ import {
 } from './work-item.ts'
 
 export interface WorkItemToolDeps {
-  readonly commands: Pick<WorkItemCommands, 'propose' | 'reply'>
+  readonly commands: Pick<WorkItemCommands, 'propose' | 'reply' | 'proposeElements'>
   readonly workItems: () => Promise<WorkItemProjection>
   readonly plans: () => Promise<Projection>
 }
@@ -185,5 +196,12 @@ export async function handleWorkItemTool(
   if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
     return result(false, [], '无权调用 cowork_work_item')
   }
-  return params.action === 'suggest' ? suggest(caller, params, deps) : reply(caller, params, deps)
+  switch (params.action) {
+    case 'suggest':
+      return suggest(caller, params, deps)
+    case 'reply':
+      return reply(caller, params, deps)
+    case 'suggest_elements':
+      throw new NotImplementedError('cowork_work_item suggest_elements（P6）')
+  }
 }

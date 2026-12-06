@@ -11,6 +11,14 @@
  * TextAnchor 对应 line-range 的 quote / contextBefore / contextAfter / startLine / endLine，
  * 迁回时 line-range 锚点按本文件的规则重定位；其他锚点种类（图表节点、画布元素）P4 不动。
  *
+ * P6 加两种工作项（WorkItem.kind）：
+ * - diagram：Mermaid 源码，由 Pele 渲染成 SVG。SVG 里节点、分组、连线都带 data-id（节点 id），不带行号；
+ *   源码行号与元素 id 的双向映射由核心 diagram-map.ts 从源码算。批注和建议仍用文字锚点（改源码）；
+ *   在图上点节点批注时，批注同时记下元素锚点（element），文字锚点取该节点定义所在行。
+ * - canvas：Excalidraw 场景 JSON（核心 canvas-scene.ts 的 serializeCanvasScene 输出）。批注只绑元素 id
+ *   （anchor 为 null，element 非 null）；模型修改走按元素的建议（ElementSuggestion），不走文字建议；
+ *   用户保存时按元素三方合并，取消整文件锁。
+ *
  * 改动本文件属于协议变更（AGENTS.md「协议不可擅改」）。
  */
 import type { IsoTime, PlanId, RepoPath, SessionId, TaskId, WorkItemId } from './model.ts'
@@ -43,6 +51,58 @@ export type AnchorStatus = (typeof ANCHOR_STATUSES)[number]
 
 export type WorkItemAuthor = 'user' | 'master' | 'topic'
 
+/** 工作项种类（P6 加 diagram、canvas）。 */
+export const WORK_ITEM_KINDS = ['markdown', 'diagram', 'canvas'] as const
+export type WorkItemKind = (typeof WORK_ITEM_KINDS)[number]
+
+/**
+ * 元素锚点（P6）：图表元素 id（Pele SVG 的 data-id：节点、分组、参与者；连线见 diagram-map.ts）
+ * 或画布元素 id（Excalidraw element.id）。
+ */
+export interface ElementAnchor {
+  readonly elementId: string
+  /** 记下锚点时元素的显示文字（图表节点标签、画布文字）；给批注卡和提示词用，可以为空串。 */
+  readonly label: string
+  /** 锚点对应的文档版本。 */
+  readonly revision: number
+}
+
+/** JSON 值（画布元素的字段）。 */
+export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue }
+
+/**
+ * Excalidraw 元素：只约定 id 与 version，其余字段原样保留。
+ * version 是 Excalidraw 的修改计数（每次改动 + 1），按元素合并靠它判断「改过没有」。
+ */
+export interface CanvasElement {
+  readonly id: string
+  readonly version: number
+  readonly [field: string]: JsonValue
+}
+
+/** 按元素的一处修改。 */
+export interface ElementChange {
+  readonly elementId: string
+  /** 提出修改时读到的元素 version；新增元素为 null。 */
+  readonly baseVersion: number | null
+  /** 改后的整个元素（id 必须等于 elementId；version 由应用时重写）；删除为 null。 */
+  readonly element: CanvasElement | null
+}
+
+/** 画布的按元素建议（P6）：一条建议带一组元素修改，整体接受或拒绝。 */
+export interface ElementSuggestion {
+  readonly suggestionId: string
+  readonly workItemId: WorkItemId
+  readonly threadId: string | null
+  /** 非空；同一 elementId 只出现一次。 */
+  readonly changes: readonly ElementChange[]
+  readonly author: WorkItemAuthor
+  readonly rationale: string
+  readonly status: SuggestionStatus
+  readonly createdAt: IsoTime
+  readonly resolvedAt: IsoTime | null
+}
+
 export interface WorkItem {
   readonly workItemId: WorkItemId
   /** 产出它的计划与任务；手动打开的文档为 null。 */
@@ -50,9 +110,9 @@ export interface WorkItem {
   readonly taskId: TaskId | null
   readonly title: string
   readonly path: RepoPath
-  /** P4 只有 Markdown。 */
-  readonly kind: 'markdown'
-  /** 当前全文。 */
+  /** P4 只有 markdown；P6 加 diagram（Mermaid 源码）、canvas（Excalidraw 场景 JSON）。 */
+  readonly kind: WorkItemKind
+  /** 当前全文（canvas 为场景 JSON 文本）。 */
   readonly text: string
   /** 版本号，从 1 开始，每次改动 + 1。 */
   readonly revision: number
@@ -71,8 +131,16 @@ export interface AnnotationComment {
 export interface AnnotationThread {
   readonly threadId: string
   readonly workItemId: WorkItemId
-  /** 最近一次重定位后的锚点；stale 时保留最后一次找到的锚点。 */
-  readonly anchor: TextAnchor
+  /**
+   * 最近一次重定位后的文字锚点；stale 时保留最后一次找到的锚点。
+   * markdown、diagram 非 null；canvas 为 null（P6）。
+   */
+  readonly anchor: TextAnchor | null
+  /**
+   * 元素锚点（P6）：markdown 为 null；diagram 在图上点元素批注时非 null（同时有文字锚点）；canvas 总是非 null。
+   * stale 时保留最后一次找到的元素锚点。
+   */
+  readonly element: ElementAnchor | null
   readonly anchorStatus: AnchorStatus
   readonly comments: readonly AnnotationComment[]
   readonly resolved: boolean
@@ -122,14 +190,19 @@ export interface WorkItemEventPayloads {
   /** 「让主题修改」：批注已排队投给主题会话。 */
   'annotation.asked': { readonly threadId: string; readonly sessionId: SessionId }
   'suggestion.proposed': { readonly suggestion: Suggestion }
+  /** 画布按元素的建议（P6）。 */
+  'suggestion.elements_proposed': { readonly suggestion: ElementSuggestion }
+  /** 文字建议和按元素建议共用（suggestionId 在两种之间也唯一）。 */
   'suggestion.resolved': { readonly suggestionId: string; readonly status: 'accepted' | 'rejected' }
 }
 
 /** 面板读一个工作项的视图。 */
 export interface WorkItemView {
   readonly item: WorkItem
-  /** 按锚点 startLine 升序，同行按 createdAt。 */
+  /** 按锚点 startLine 升序（anchor 为 null 的按 0），同行按 createdAt。 */
   readonly threads: readonly AnnotationThread[]
-  /** 全部状态，按 createdAt。 */
+  /** 文字建议，全部状态，按 createdAt。 */
   readonly suggestions: readonly Suggestion[]
+  /** 按元素建议（P6，只有 canvas 有），全部状态，按 createdAt。 */
+  readonly elementSuggestions: readonly ElementSuggestion[]
 }

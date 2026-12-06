@@ -107,7 +107,7 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
         done.push(thread)
         continue
       }
-      const at = thread.anchorStatus === 'stale' ? null : locate(thread.anchor)
+      const at = thread.anchorStatus === 'stale' || thread.anchor === null ? null : locate(thread.anchor)
       if (at === null) {
         lost.push(thread)
         continue
@@ -584,7 +584,7 @@ function ThreadCard(
 
   return (
     <article {...frameProps(`annotation-card-${thread.threadId}`, props, 'thread')}>
-      {stale ? <Quote text={thread.anchor.quote} struck /> : null}
+      {stale && thread.anchor !== null ? <Quote text={thread.anchor.quote} struck /> : null}
       {first === undefined ? null : <Comment author={first.author} at={first.createdAt} body={first.body} utc={utcOffsetMinutes} />}
       {active
         ? rest.map((comment) => (
