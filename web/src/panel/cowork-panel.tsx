@@ -7,7 +7,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactElement } from 're
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { DecisionRecord, PanelStreamEvent } from '../../../src/protocol/index.ts'
-import { projectRunParamsDefaults, type Projection } from '../../../src/core/index.ts'
+import { projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
 import { coworkPanelNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
@@ -198,6 +198,7 @@ function LiveProjectMemory({
   readonly emptyText: string
 }): ReactElement {
   const [decisions, setDecisions] = useState<readonly DecisionRecord[]>([])
+  const [changes, setChanges] = useState<readonly RunParamChange[]>([])
   useEffect(() => {
     let alive = true
     void live.decisions().then(
@@ -205,6 +206,12 @@ function LiveProjectMemory({
         if (alive) setDecisions(loaded)
       },
       (reason: unknown) => console.error('决策记录读取失败', reason),
+    )
+    void live.runParamChanges().then(
+      (loaded) => {
+        if (alive) setChanges(loaded)
+      },
+      (reason: unknown) => console.error('运行参数变更记录读取失败', reason),
     )
     return () => {
       alive = false
@@ -215,6 +222,7 @@ function LiveProjectMemory({
       plans={[...projection.plans.values()]}
       emptyText={emptyText}
       decisions={decisions}
+      runParamChanges={changes}
       onOpenDecision={(record) => {
         void live.workItem(record.workItemId).then((view) => {
           openWorkItem(record.workItemId, view?.item.title ?? record.title)
