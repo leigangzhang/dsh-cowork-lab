@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: claimed
+status: delivered
 writeSet: [src/core/work-item-tool.ts, tests/rules/work-item-tool.pending]
 accept: [npm run check]
 dependsOn: []
@@ -22,5 +22,37 @@ created: 2026-12-06
 - 共用检出：只 `git add` writeSet 里的路径和本工单文件；提交推到 main。
 
 ## 交付
+
+### 2026-12-06（第 1 轮，DSH）
+
+**npm run check**（`f6e0e8a`）
+
+```
+1..531
+# tests 531
+# suites 0
+# pass 531
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+```
+
+**npm run e2e**（核心改动，顺手复跑）
+
+```
+  125 passed (10.0s)
+```
+
+**提交**
+
+- `f6e0e8a` feat(core): implement cowork_work_item tool
+
+**diff 摘要**
+
+- `src/core/work-item-tool.ts`：实现 `handleWorkItemTool`——`TOOL_ACCESS.cowork_work_item` 门禁；`mayEdit` 两条权限（任务所属 Feature 的 topicId 匹配，或工作项上有批注的 `askedSessionId` 匹配本会话）；suggest 的顺序检查（unknown_item → not_permitted → 空列表 → too_many）与逐条 `propose`（`WorkItemError` 只透出 `WORK_ITEM_TOOL_ERRORS` 内的 code，其余原样抛）；reply 的 unknown_thread / not_permitted / `reply` 结果；600 字符摘要截断。
+- 删除 `tests/rules/work-item-tool.pending`；未改导出的类型、签名、规则与用例，未改 `src/protocol/` 和 `src/core/work-item.ts`。
+
+**协议缺口 / 用例异议**：无。
 
 ## 评审
