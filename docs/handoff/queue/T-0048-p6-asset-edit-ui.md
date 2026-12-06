@@ -8,7 +8,7 @@ phase: P6
 status: open
 writeSet: [web/src/panel/artifact-studio.tsx, web/src/panel/artifact-studio-styles.ts, web/src/panel/live.ts, e2e/studio.spec.ts, e2e/__screenshots__/studio.spec.ts]
 accept: [npm run check, npm run e2e]
-dependsOn: [T-0044, T-0046, T-0047]
+dependsOn: [T-0044, T-0045, T-0046, T-0047]
 created: 2026-12-06
 ---
 
