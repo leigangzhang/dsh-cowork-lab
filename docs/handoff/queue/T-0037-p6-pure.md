@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: open
+status: claimed
 writeSet: [src/core/diagram-map.ts, src/core/canvas-scene.ts, tests/rules/diagram-map.pending, tests/rules/canvas-scene.pending]
 accept: [npm run check]
 dependsOn: []
