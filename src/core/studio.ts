@@ -56,7 +56,7 @@ import type {
   WorkItemView,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError, ProjectionError } from './errors.ts'
+import { ProjectionError } from './errors.ts'
 import type { Projection } from './plan-projection.ts'
 import { workItemView, type WorkItemProjection } from './work-item.ts'
 
@@ -188,8 +188,14 @@ export function projectStudioAssets(base: StudioAssetProjection, events: readonl
         assets.delete(event.payload.assetId)
         break
       }
-      case 'studio.asset_updated':
-        throw new NotImplementedError('projectStudioAssets：studio.asset_updated（模块 studio-update）')
+      case 'studio.asset_updated': {
+        const { asset } = event.payload
+        if (!assets.has(asset.assetId)) {
+          throw new ProjectionError(event.seq, `资料不存在：${asset.assetId}`)
+        }
+        assets.set(asset.assetId, asset)
+        break
+      }
       // 其他事件只推进 seq。
       default:
         break
@@ -262,8 +268,35 @@ export function createStudioCommands(deps: StudioCommandDeps): StudioCommands {
       }])
     },
 
-    async updateAsset() {
-      throw new NotImplementedError('updateAsset（模块 studio-update）')
+    async updateAsset(input) {
+      const projection = await snapshot()
+      const current = projection.assets.get(input.assetId)
+      if (current === undefined) {
+        throw new StudioError('unknown_asset', `资料不存在：${input.assetId}`)
+      }
+      const title = input.title.trim()
+      const location = input.location.trim()
+      if (title === '' || location === '') {
+        throw new StudioError('empty_field', '标题和位置不能为空')
+      }
+      if (current.source === 'link' && !location.startsWith('http://') && !location.startsWith('https://')) {
+        throw new StudioError('invalid_link', '链接资料的位置必须以 http:// 或 https:// 开头')
+      }
+      if ([...projection.assets.values()].some((asset) => asset.assetId !== current.assetId && asset.location === location)) {
+        throw new StudioError('duplicate', `资料位置已存在：${location}`)
+      }
+      if (input.role === current.role && title === current.title && location === current.location) {
+        throw new StudioError('no_change', '没有改动')
+      }
+
+      const asset: StudioAsset = { ...current, role: input.role, title, location }
+      await append([{
+        at: ports.clock.now(),
+        projectId,
+        type: 'studio.asset_updated',
+        actor: 'user',
+        payload: { asset },
+      }])
     },
   }
 }
