@@ -92,7 +92,7 @@ test('submit plan：没预留、重复提交、草稿被拒', opts, async () => 
 
 test('submit plan：always → 草稿 + 收件箱 plan-approval；source 为 planner', opts, async () => {
   const { ports, store, proposals } = setup()
-  const { planId } = await proposals.propose({ goal: '导出功能', autonomy: 'auto-low' })
+  const { planId } = await proposals.propose({ goal: '导出功能', autonomy: 'auto-low', approval: 'always' })
   assert.ok(planId !== null)
   const outcome = await proposals.submitPlan(planId, LOW)
   assert.equal(outcome.status, 'awaiting_approval')
@@ -130,4 +130,29 @@ test('submit plan：auto 且低风险有预算 → 直接 active；高风险或�
   const outcome = await proposals.submitPlan(b.planId ?? '', risky)
   assert.equal(outcome.status, 'awaiting_approval')
   assert.deepEqual(outcome.status === 'awaiting_approval' ? outcome.reasons : null, ['high_risk', 'no_budget'])
+})
+
+test('propose（1.6.0）：批准模式缺省跟「计划与补丁的批准」走；autonomy 缺省取项目默认', opts, async () => {
+  const { ports, store, proposals } = setup()
+  const payloadOf = async (): Promise<unknown> => (await ports.events.read()).at(-1)?.payload
+  await proposals.propose({ goal: 'A' })
+  assert.deepEqual(await payloadOf(), { planId: 'plan-1', goal: 'A', autonomy: 'manual', approval: 'always' })
+  await proposals.propose({ goal: 'B', autonomy: 'auto-low' })
+  assert.deepEqual(await payloadOf(), { planId: 'plan-2', goal: 'B', autonomy: 'auto-low', approval: 'auto' })
+  await ports.events.append([{ at: START, projectId: 'proj', type: 'project.run_params_changed', actor: 'user', payload: { runParams: { autonomy: 'auto' } } }])
+  assert.equal((await store.snapshot()).projectRunParams.autonomy, 'auto')
+  await proposals.propose({ goal: 'C' })
+  assert.deepEqual(await payloadOf(), { planId: 'plan-3', goal: 'C', autonomy: 'auto', approval: 'auto' })
+})
+
+test('submit plan（1.6.0）：全自动不因高风险进收件箱，没有 token 预算仍进', opts, async () => {
+  const { proposals } = setup()
+  const a = await proposals.propose({ goal: 'A', autonomy: 'auto' })
+  const risky: PlanDraft = { ...LOW, tasks: [td('T1', 'A', 'high'), td('T2', 'A')] }
+  const started = await proposals.submitPlan(a.planId ?? '', risky)
+  assert.equal(started.status, 'started')
+  const b = await proposals.propose({ goal: 'B', autonomy: 'auto' })
+  const outcome = await proposals.submitPlan(b.planId ?? '', { goal: 'B', features: [fd('B1')], tasks: [td('U1', 'B1', 'high')] })
+  assert.equal(outcome.status, 'awaiting_approval')
+  assert.deepEqual(outcome.status === 'awaiting_approval' ? outcome.reasons : null, ['no_budget'])
 })

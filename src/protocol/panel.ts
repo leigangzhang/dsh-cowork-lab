@@ -30,7 +30,7 @@ import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from '.
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
 /** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认。 */
-export const PROTOCOL_VERSION = '1.5.0'
+export const PROTOCOL_VERSION = '1.6.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
