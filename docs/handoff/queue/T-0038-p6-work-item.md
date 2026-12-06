@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: delivered
+status: accepted
 writeSet: [src/core/work-item.ts, src/core/work-item-tool.ts, tests/rules/work-item-canvas.pending, tests/rules/work-item-tool-elements.pending]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0037]
@@ -60,3 +60,7 @@ created: 2026-12-06
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。独立复跑：check 591 / 591（todo 0）；未改协议与用例，没有转型绕过。另用真实 Pele 1.13.0 渲染流程图与时序图，SVG 里节点、分组、连线的 data-id 全部能经 resolveDiagramElement 找回源码元素（时序消息按规则不映射）。
