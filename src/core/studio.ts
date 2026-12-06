@@ -43,9 +43,16 @@
  *    subtitle = (sessionId !== null ? '已关联会话' : '未绑定') + （refs 非空 → ` · ${refs.join('、')} 的契约输入`；
  *    refs 为空且 sessionId 为 null → ' · 等待被任务引用'；否则不加）；
  *    at = createdAt；linked = sessionId !== null；target asset；sessionId；removable true。
+ *  - 决策记录（P7，1.4.0）：input.decisions（可选，projectDecisions 的结果）每条一条。entryId `decision:<decisionId>`；
+ *    category 'decision'；subtype = 类别名（DECISION_CLASS_NAMES）；title = record.title；
+ *    subtitle = `<状态名（提案 / 已落地 / 已驳回）> · <date>`，supersedes 非 null 时再加 ` · 推翻 <supersedes>`；
+ *    at = updatedAt；linked = taskId !== null；target work-item（record.workItemId）；sessionId null；removable false。
+ *    记录正文的工作项不再单独出一条「工作项」。
  *  - 排序：at 降序，同时间按 entryId 升序。
  */
 import type {
+  DecisionId,
+  DecisionRecord,
   DomainEvent,
   NewDomainEvent,
   ProjectId,
@@ -56,6 +63,7 @@ import type {
   WorkItemView,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
+import { DECISION_CLASS_NAMES, DECISION_STATUS_NAMES } from './decision.ts'
 import { ProjectionError } from './errors.ts'
 import type { Projection } from './plan-projection.ts'
 import { workItemView, type WorkItemProjection } from './work-item.ts'
@@ -305,10 +313,29 @@ export function studioEntries(input: {
   readonly plans: Projection
   readonly workItems: WorkItemProjection
   readonly assets: StudioAssetProjection
+  readonly decisions?: ReadonlyMap<DecisionId, DecisionRecord>
 }): StudioEntry[] {
   const entries: StudioEntry[] = []
+  const decisions = input.decisions ?? new Map<DecisionId, DecisionRecord>()
+  const decisionWorkItems = new Set([...decisions.values()].map((record) => record.workItemId))
+
+  for (const record of decisions.values()) {
+    entries.push({
+      entryId: `decision:${record.decisionId}`,
+      category: 'decision',
+      subtype: DECISION_CLASS_NAMES[record.class],
+      title: record.title,
+      subtitle: `${DECISION_STATUS_NAMES[record.status]} · ${record.date}${record.supersedes === null ? '' : ` · 推翻 ${record.supersedes}`}`,
+      at: record.updatedAt,
+      linked: record.taskId !== null,
+      target: { kind: 'work-item', workItemId: record.workItemId },
+      sessionId: null,
+      removable: false,
+    })
+  }
 
   for (const item of input.workItems.items.values()) {
+    if (decisionWorkItems.has(item.workItemId)) continue
     const view = workItemView(input.workItems, item.workItemId)
     if (view === null) continue
     const task = item.taskId === null ? undefined : input.plans.tasks.get(item.taskId)

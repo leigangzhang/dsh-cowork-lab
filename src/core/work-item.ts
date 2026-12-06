@@ -4,7 +4,8 @@
  * 一、projectWorkItems(base, events)：纯函数，不修改 base。严格模式同 plan-projection：对不上就抛 ProjectionError（带 seq）。
  *  - 每条事件 seq 必须大于当前 seq；非工作项事件只推进 seq。
  *  - workitem.created：插入（id 已存在抛错）。
- *  - workitem.revised：工作项必须存在，载荷 revision 必须等于当前 revision + 1；text、revision 取载荷，updatedAt = at。
+ *  - workitem.revised：工作项必须存在，载荷 revision 必须等于当前 revision + 1；text、revision 取载荷，updatedAt = at；
+ *    P7（1.4.0）载荷带 path 时 path 也取载荷（决策记录落地 / 驳回时移动目录）。
  *    然后按插入顺序重定位该工作项的全部批注：r = relocateAnchor(新 text, 新 revision, thread.anchor)，
  *    thread.anchor = r.anchor，anchorStatus = r.status（已解决的也重定位）。
  *    再重定位该工作项 status 为 open 的建议：stale → status = 'stale'、resolvedAt = at（锚点不变）；否则 anchor = r.anchor。
@@ -221,6 +222,7 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
           ...current,
           revision: event.payload.revision,
           text: event.payload.text,
+          ...(event.payload.path === undefined ? {} : { path: event.payload.path }),
           updatedAt: event.at,
         }
         items.set(revised.workItemId, revised)

@@ -31,6 +31,8 @@
  * | workitem.created | asset | 资料 · 工作项 | item.title | 新工作项 | item.planId / item.taskId | work-item |
  * | suggestion.proposed、suggestion.elements_proposed | asset | 资料 · 建议 | `<工作项标题> 有新建议` | 截(rationale) | 工作项的 planId / taskId | work-item |
  * | workitem.confirmed | asset | 资料 · 确认 | `<工作项标题> 已确认，r<revision>` | '' | 工作项的 planId / taskId | work-item |
+ * | decision.proposed（P7，1.4.0） | rule | 决策 · 提案 | 截(decision.title) | 类别名（见下） | decision.planId / decision.taskId | work-item（decision.workItemId） |
+ * | decision.resolved（P7） | rule | 决策 · 落地（implemented）/ 决策 · 驳回（rejected） | 截(记录标题) | 类别名 | 记录的 planId / taskId | work-item |
  * | studio.asset_added | asset | 资料 · 输入（role input）/ 资料 · 输出（output） | asset.title | sessionId 为 null → 未绑定，否则 已关联会话 | null / asset.taskId | asset |
  *
  * 其余 task.status_changed、assignment.dispatched（route = reuse）、assignment 不在 ctx 里的都不生成。
@@ -38,6 +40,9 @@
  * 每条：seq、at 取事件；detail 按上面「记号」拼。
  * P7：interjection.classified 生成的条目在 revocableIds(events, ctx.plans.tasks)（interjection.ts）里时带 revoke { interjectionId }，
  * 其他条目不带 revoke 字段。interjection.revoked 找不到对应 classified 时不生成。
+ * P7（1.4.0）：决策记录正文的 workitem.created（workItemId 是某条 decision.proposed 的 workItemId）不生成，由 decision.proposed 那条代表；
+ * decision.resolved 找不到记录时不生成。类别名：feature 功能、bug-fix 缺陷修复、simplification 简化、architecture 架构、
+ * process 流程、testing 测试。
  */
 import type {
   ActivityCategory,
@@ -48,6 +53,7 @@ import type {
   InterjectionKind,
   PlanStatus,
 } from '../protocol/index.ts'
+import { DECISION_CLASS_NAMES, projectDecisions } from './decision.ts'
 import { revocableIds } from './interjection.ts'
 import type { Projection } from './plan-projection.ts'
 import type { WorkItemProjection } from './work-item.ts'
@@ -96,6 +102,8 @@ export function activityEntries(
   const entries: ActivityEntry[] = []
   const revocable = revocableIds(events, ctx.plans.tasks)
   const interjections = new Map<string, Interjection>()
+  const decisions = projectDecisions(events)
+  const decisionWorkItems = new Set([...decisions.values()].map((record) => record.workItemId))
   for (const event of events) {
     if (event.type === 'interjection.classified') {
       interjections.set(event.payload.interjection.interjectionId, event.payload.interjection)
@@ -286,8 +294,28 @@ export function activityEntries(
         })
         break
       }
+      case 'decision.proposed':
+      case 'decision.resolved': {
+        const record = decisions.get(event.type === 'decision.proposed' ? event.payload.decision.decisionId : event.payload.decisionId)
+        if (record === undefined) break
+        const label = event.type === 'decision.proposed'
+          ? '决策 · 提案'
+          : event.payload.status === 'implemented' ? '决策 · 落地' : '决策 · 驳回'
+        entries.push({
+          ...base,
+          category: 'rule',
+          label,
+          text: truncate(record.title),
+          detail: detail(event.actor, DECISION_CLASS_NAMES[record.class]),
+          planId: record.planId,
+          taskId: record.taskId,
+          target: { kind: 'work-item', workItemId: record.workItemId },
+        })
+        break
+      }
       case 'workitem.created': {
         const { item } = event.payload
+        if (decisionWorkItems.has(item.workItemId)) break
         entries.push({
           ...base,
           category: 'asset',

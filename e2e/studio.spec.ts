@@ -2,7 +2,7 @@
  * P6 Artifact 工作室（T-0044）：左侧主区 Cowork 标签里的卡片网格 / 列表。
  * 数据在 ?demo=live&main=cowork：W1 文档、W2 图表、W3 画布、W4 手动文档；一份重规划报告；
  * 三份资料（导出示例页、竞品导出流程.png、RFC 4180 链接）。
- * 截图基线：默认 / 筛选后 / 列表 / 空状态 / 编辑中（T-0048）× 亮 / 暗 × 宽 / 窄（darwin + linux）。
+ * 截图基线：默认 / 筛选后 / 列表 / 空状态 / 编辑中（T-0048）/ 决策记录（P7，&decisions=1）× 亮 / 暗 × 宽 / 窄（darwin + linux）。
  */
 import { expect, test, type Page } from '@playwright/test'
 
@@ -192,6 +192,31 @@ test('资料编辑：链接改成非 http 地址报错，取消收起', async ({
   await expect(page.getByTestId('studio-card-input:SA3')).toContainText('RFC 4180 CSV 规范')
 })
 
+test('工作室：决策记录类别（P7 第 8 项，&decisions=1）', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page, '&decisions=1')
+  await expect(page.getByTestId('studio-category-decision')).toContainText('3')
+  await expect(page.getByTestId('studio-category-work-item')).toContainText('4')
+  await page.getByTestId('studio-category-decision').click()
+  const cards = page.locator('[data-testid^="studio-card-"]')
+  await expect(cards).toHaveCount(3)
+  await expect(page.getByTestId('studio-card-decision:D1')).toContainText('决策记录 · 架构')
+  await expect(page.getByTestId('studio-card-decision:D1')).toContainText('已落地')
+  await expect(page.getByTestId('studio-card-decision:D2')).toContainText('已驳回')
+  await expect(page.getByTestId('studio-card-decision:D3')).toContainText('提案')
+
+  await page.getByTestId('studio-open-decision:D1').first().click()
+  await expect(page.getByTestId('sidebar-tab-work-item:DW1')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('host-sidebar')).toContainText('.agents/notes/implemented/architecture/')
+  await expect(page.getByTestId('host-sidebar')).toContainText('考虑过的替代方案')
+
+  await page.getByTestId('sidebar-tab-cowork').click()
+  await page.getByTestId('panel-tab-activity').click()
+  await page.getByTestId('activity-filter-rule').click()
+  await expect(page.locator('.cwl-act-row', { hasText: '决策 · 落地' })).toContainText('合并许可走模拟的合并锁与 git')
+  await expect(page.locator('.cwl-act-row', { hasText: '决策 · 驳回' })).toContainText('画布暗色逐元素换色')
+})
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     test(`截图基线：默认 / ${theme} / ${size}`, async ({ page }) => {
@@ -231,6 +256,16 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('studio-empty')).toBeVisible()
       await page.mouse.move(0, 0)
       await expect(page).toHaveScreenshot(`studio-empty-${theme}-${size}.png`, { fullPage: true })
+    })
+
+    test(`截图基线：决策记录 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.goto(`/?hb=0&demo=live&main=cowork&theme=${theme}&decisions=1`)
+      await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+      await page.getByTestId('studio-category-decision').click()
+      await expect(page.getByTestId('studio-card-decision:D3')).toBeVisible()
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`studio-decisions-${theme}-${size}.png`, { fullPage: true })
     })
 
     test(`截图基线：编辑中 / ${theme} / ${size}`, async ({ page }) => {
