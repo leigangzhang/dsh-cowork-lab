@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from 'react'
 import type { AnnotationThread, CanvasElement, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
@@ -73,6 +74,10 @@ function ensureExcalidrawAssets(): void {
   if (typeof window === 'undefined') return
   const target = window as Window & { EXCALIDRAW_ASSET_PATH?: string }
   target.EXCALIDRAW_ASSET_PATH = ASSET_PATH
+}
+
+function readDarkTheme(): boolean {
+  return typeof document !== 'undefined' && document.body.hasAttribute('data-ds-dark-theme')
 }
 
 function ensureExcalidrawStyles(): void {
@@ -156,6 +161,27 @@ function screenBox(element: CanvasElement, viewport: CanvasViewport): {
     width: width * viewport.zoom,
     height: height * viewport.zoom,
   }
+}
+
+/** 查看态的点击命中：场景坐标对元素包围盒，后画的元素优先。 */
+export function hitTestCanvasElement(
+  elements: readonly CanvasElement[],
+  sceneX: number,
+  sceneY: number,
+): CanvasElement | null {
+  for (let index = elements.length - 1; index >= 0; index -= 1) {
+    const element = elements[index]
+    if (element === undefined) continue
+    const x = numberField(element, 'x')
+    const y = numberField(element, 'y')
+    const width = numberField(element, 'width')
+    const height = numberField(element, 'height')
+    if (x === null || y === null || width === null || height === null) continue
+    if (sceneX >= x && sceneX <= x + Math.abs(width) && sceneY >= y && sceneY <= y + Math.abs(height)) {
+      return element
+    }
+  }
+  return null
 }
 
 /** 缩略图只画包围盒：矩形 / 椭圆 / 文字（文字额外画标签）。 */
@@ -308,6 +334,7 @@ export interface CanvasViewProps {
 
 export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps): ReactElement {
   const { item } = view
+  const [darkTheme, setDarkTheme] = useState(readDarkTheme)
   const [mode, setMode] = useState<'view' | 'edit'>('view')
   const modeRef = useRef(mode)
   modeRef.current = mode
@@ -331,6 +358,7 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
   const [saving, setSaving] = useState(false)
   const [hoveredSuggestionId, setHoveredSuggestionId] = useState<string | null>(null)
   const [busySuggestionId, setBusySuggestionId] = useState<string | null>(null)
+  const [pickedElementId, setPickedElementId] = useState<string | null>(null)
   const [openElementId, setOpenElementId] = useState<string | null>(null)
   const [annotationElement, setAnnotationElement] = useState<CanvasElement | null>(null)
   const [annotationBody, setAnnotationBody] = useState('')
@@ -362,6 +390,9 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
   viewTextRef.current = item.text
   const sceneTextRef = useRef(sceneText)
   sceneTextRef.current = sceneText
+  const elementsRef = useRef(elements)
+  elementsRef.current = elements
+  const pointerStartRef = useRef<{ readonly x: number; readonly y: number; readonly button: number } | null>(null)
 
   const parsed = useMemo(() => parseCanvasScene(sceneText), [sceneText])
   const thumbnail = useMemo(() => (parsed === null ? null : thumbnailModel(parsed)), [parsed])
@@ -393,9 +424,12 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
     thread.element !== null
     && (thread.anchorStatus === 'stale' || !elementsById.has(thread.element.elementId))
   ))
-  const selectedElement = selectedIds.length === 1
-    ? elementsById.get(selectedIds[0] ?? '') ?? null
-    : null
+  const pickedElement = pickedElementId === null ? null : elementsById.get(pickedElementId) ?? null
+  const selectedElement = mode === 'view'
+    ? pickedElement
+    : selectedIds.length === 1
+      ? elementsById.get(selectedIds[0] ?? '') ?? null
+      : null
   const openThreads = openElementId === null ? [] : threadGroups.get(openElementId) ?? []
   const hoveredSuggestion = hoveredSuggestionId === null
     ? null
@@ -408,6 +442,13 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(section)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined') return undefined
+    const observer = new MutationObserver(() => setDarkTheme(readDarkTheme()))
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
     return () => observer.disconnect()
   }, [])
 
@@ -438,6 +479,10 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current)
   }, [])
+
+  useEffect(() => {
+    if (pickedElementId !== null && !elementsById.has(pickedElementId)) setPickedElementId(null)
+  }, [elementsById, pickedElementId])
 
   // 首挂载后按舞台实际尺寸把场景缩放到可见范围；之后的重挂载沿用保存的视口。
   useEffect(() => {
@@ -585,7 +630,30 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
 
   const chooseMode = (next: 'view' | 'edit'): void => {
     interactedRef.current = false
+    setPickedElementId(null)
     setMode(next)
+  }
+
+  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    interactedRef.current = true
+    pointerStartRef.current = { x: event.clientX, y: event.clientY, button: event.button }
+  }
+
+  const handleStagePointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const start = pointerStartRef.current
+    pointerStartRef.current = null
+    if (modeRef.current !== 'view' || start === null || start.button !== 0 || event.button !== 0) return
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
+    if (!(event.target instanceof HTMLCanvasElement)) return
+    const stage = stageRef.current
+    if (stage === null) return
+    const rect = stage.getBoundingClientRect()
+    const current = viewportRef.current
+    const sceneX = (event.clientX - rect.left - current.offsetLeft) / current.zoom - current.scrollX
+    const sceneY = (event.clientY - rect.top - current.offsetTop) / current.zoom - current.scrollY
+    const hit = hitTestCanvasElement(elementsRef.current, sceneX, sceneY)
+    setPickedElementId(hit?.id ?? null)
+    if (hit !== null) setOpenElementId(null)
   }
 
   const handleScroll = useCallback((scrollX: number, scrollY: number, zoom: { readonly value: number }): void => {
@@ -656,6 +724,7 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
   }
 
   const ExcalidrawComponent = module?.Excalidraw ?? null
+  const pickedBox = selectedElement === null ? null : screenBox(selectedElement, viewport)
   const highlightBoxes = hoveredSuggestion === null
     ? []
     : hoveredSuggestion.changes.flatMap((change) => {
@@ -668,6 +737,7 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
       className="cwl-canvas"
       data-testid="canvas-view"
       data-mode={mode}
+      data-theme={darkTheme ? 'dark' : 'light'}
       data-ready={ready ? 'true' : 'false'}
       data-scene-hash={sceneHash(sceneText)}
       data-viewport={JSON.stringify(viewport)}
@@ -720,7 +790,8 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
               className="cwl-canvas-stage"
               data-testid="canvas-stage"
               ref={stageRef}
-              onPointerDownCapture={() => { interactedRef.current = true }}
+              onPointerDownCapture={handleStagePointerDown}
+              onPointerUpCapture={handleStagePointerUp}
               onKeyDownCapture={() => { interactedRef.current = true }}
             >
               {ExcalidrawComponent === null ? (
@@ -730,7 +801,7 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
                   key={mountKey}
                   initialData={initialData}
                   viewModeEnabled={mode === 'view'}
-                  theme="light"
+                  theme={darkTheme ? 'dark' : 'light'}
                   validateEmbeddable={false}
                   excalidrawAPI={handleApi}
                   onChange={handleSceneChange}
@@ -759,6 +830,13 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
                       style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
                     />
                   ))}
+                  {mode === 'view' && pickedBox !== null ? (
+                    <div
+                      className="cwl-canvas-highlight cwl-canvas-picked"
+                      data-testid="canvas-picked"
+                      style={{ left: pickedBox.left, top: pickedBox.top, width: pickedBox.width, height: pickedBox.height }}
+                    />
+                  ) : null}
                 </div>
               ) : null}
               {ready && ExcalidrawComponent !== null ? (
