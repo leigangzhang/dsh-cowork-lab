@@ -315,6 +315,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       case 'workitem.confirmed':
       case 'studio.asset_added':
       case 'studio.asset_removed':
+      case 'studio.asset_updated':
       case 'suggestion.resolved':
         break
       default:

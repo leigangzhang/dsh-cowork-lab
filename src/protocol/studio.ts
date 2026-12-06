@@ -42,6 +42,8 @@ export interface StudioAsset {
 export interface StudioEventPayloads {
   'studio.asset_added': { readonly asset: StudioAsset }
   'studio.asset_removed': { readonly assetId: string }
+  /** 用户在资料卡上点「编辑」后保存：整条替换（assetId、source、sessionId、taskId、createdAt 不变）。 */
+  'studio.asset_updated': { readonly asset: StudioAsset }
   /** 用户在工作项标签上点「确认」：确认的是这个版本；之后再改版就不再算已确认。 */
   'workitem.confirmed': { readonly workItemId: WorkItemId; readonly revision: number }
 }

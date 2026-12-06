@@ -159,6 +159,11 @@ export interface PanelRoutes {
     }
     readonly response: { readonly assetId: string }
   }
+  /** P6 补充：资料卡「编辑」——改角色、标题、地址。 */
+  'POST /studio/assets/:assetId/update': {
+    readonly body: { readonly sessionId: SessionId; readonly changes: Pick<StudioAsset, 'role' | 'title' | 'location'> }
+    readonly response: { readonly ok: boolean }
+  }
   'POST /studio/assets/:assetId/remove': {
     readonly body: { readonly sessionId: SessionId }
     readonly response: { readonly ok: boolean }
