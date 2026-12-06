@@ -3,13 +3,12 @@
  * 标签顺序按界面决定：计划（默认）、主题、工作项、项目记忆、活动。
  * 只拼共享控件（web/src/shared/ui），颜色只用 --cwk-*，字重 ≤ 500，圆角只用 4/8/12/16/20/28。
  */
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
-import type { HostContext, SimulatedEventStream } from '../host/host-sim.ts'
+import { coworkPanelNavigation, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
-import { ArtifactStudio } from './artifact-studio.tsx'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
 import { planViewData } from './plan-view-data.ts'
@@ -70,11 +69,24 @@ export function CoworkPanel({
     ? planViewData(liveState.projection, livePlan.planId, live.now())
     : null
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
-  const studioEmpty = typeof window !== 'undefined'
-    && new URLSearchParams(window.location.search).get('studio') === 'empty'
-  // live 的计划页、工作项与项目记忆有真实投影时不再显示通用空状态；演示数据保持现行基线。
+  const request = useSyncExternalStore(coworkPanelNavigation.subscribe, coworkPanelNavigation.getSnapshot)
+  useEffect(() => {
+    if (request.nonce === 0) return undefined
+    const target = PANEL_TABS.find((entry) => entry.id === request.tab)
+    if (target !== undefined) setActive(target.id)
+    if (request.focusInboxItemId === null) return undefined
+    const itemId = request.focusInboxItemId
+    const timer = window.setTimeout(() => {
+      const row = document.querySelector(`[data-testid="inbox-row-${CSS.escape(itemId)}"]`)
+      if (!(row instanceof HTMLElement)) return
+      row.scrollIntoView({ block: 'center' })
+      row.click()
+    }, 50)
+    return () => window.clearTimeout(timer)
+  }, [request])
+  // live 的计划页与项目记忆有真实投影时不再显示通用空状态；演示数据保持现行基线。
+  // 工作项标签在 T-0045 实现前先显示通用空状态。
   const emptyHidden = (tab.id === 'plan' && live !== null)
-    || (tab.id === 'work-items' && live !== null)
     || (tab.id === 'topics' && demo !== null)
     || (tab.id === 'memory' && live !== null)
   return (
@@ -125,15 +137,6 @@ export function CoworkPanel({
           </>
         ) : null}
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
-        {tab.id === 'work-items' && live !== null ? (
-          <ArtifactStudio
-            live={live}
-            seq={liveState.projection.seq}
-            plans={[...liveState.projection.plans.values()]}
-            tasks={[...liveState.projection.tasks.values()]}
-            forceEmpty={studioEmpty}
-          />
-        ) : null}
         {tab.id === 'memory' && live !== null && liveState.loaded ? (
           <ProjectMemory plans={[...liveState.projection.plans.values()]} emptyText={tab.empty} />
         ) : null}

@@ -27,6 +27,22 @@ test('Cowork 面板五个标签，默认计划，点击切换并显示空状态'
   await expect(page.getByTestId('panel-empty')).toContainText('还没有活动')
 })
 
+test('左侧主区：Chat 默认，切到 Cowork 显示空工作室', async ({ page }) => {
+  await page.goto('/?hb=0')
+  await expect(page.getByTestId('main-tab-chat')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('main-chat')).toContainText('主会话（宿主模拟）')
+  await page.getByTestId('main-tab-cowork').click()
+  await expect(page.getByTestId('main-tab-cowork')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('artifact-studio')).toBeVisible()
+  await expect(page.getByTestId('studio-empty')).toContainText('工作室里还没有条目')
+})
+
+test('左侧主区：?main=cowork 直接打开 Cowork', async ({ page }) => {
+  await page.goto('/?hb=0&main=cowork')
+  await expect(page.getByTestId('main-tab-cowork')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('artifact-studio')).toBeVisible()
+})
+
 test('sessionId 从宿主传入面板', async ({ page }) => {
   await page.goto('/?hb=0&session=abc-123')
   await expect(page.getByTestId('host-session')).toContainText('abc-123')

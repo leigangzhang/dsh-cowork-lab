@@ -28,21 +28,27 @@ import {
   createPlanStore,
   createReconciler,
   createRunParamsCommand,
+  createStudioCommands,
   createWorkItemCommands,
   effectiveRunParams,
   EMPTY_PROJECTION,
+  EMPTY_STUDIO_ASSETS,
   EMPTY_WORK_ITEMS,
   handleCoworkPlan,
   patchNotices,
   projectEvents,
+  projectStudioAssets,
   projectWorkItems,
   serializeCanvasScene,
+  studioEntries,
   workItemView,
   type InboxResolver,
   type PatchCommands,
   type PlanStore,
   type Projection,
   type SetRunParamsResult,
+  type StudioCommands,
+  type StudioAssetProjection,
   type SubmitPatchResult,
   type WorkItemCommands,
   type WorkItemProjection,
@@ -63,6 +69,7 @@ import {
   type ProjectId,
   type RunParams,
   type SessionId,
+  type StudioEntry,
   type Suggestion,
   type Task,
   type TaskDraft,
@@ -427,6 +434,13 @@ export interface LiveSnapshot {
   readonly plan: Plan | null
 }
 
+/** 工作室一次读取的快照：资料投影、条目，以及工作项缩略图要用的视图。 */
+export interface LiveStudioSnapshot {
+  readonly assets: StudioAssetProjection
+  readonly entries: readonly StudioEntry[]
+  readonly views: readonly WorkItemView[]
+}
+
 export interface LiveCore {
   /** 跑种子场景，返回开流时的快照 seq；重复调用返回同一个结果。 */
   start(): Promise<number>
@@ -441,12 +455,16 @@ export interface LiveCore {
   setRunParams(planId: string, patch: Partial<RunParams>): Promise<SetRunParamsResult>
   /** 工作项的七条命令：加批注、回复、解决、让主题修改、提建议、处理建议、改版。 */
   readonly workItems: WorkItemCommands
+  /** 工作室的资料增删命令（P6 补充）。 */
+  readonly studioCommands: StudioCommands
   /** 一个工作项的完整视图（从事件日志折叠）；不存在为 null。 */
   workItem(workItemId: WorkItemId): Promise<WorkItemView | null>
   /** 任务 → 工作项；计划列表用它判断哪些任务有文档。 */
   workItemsForTask(taskId: TaskId): Promise<readonly WorkItem[]>
   /** 全部工作项视图（Artifact 工作室用），按更新时间倒序。 */
   workItemViews(): Promise<readonly WorkItemView[]>
+  /** 工作室条目与资料投影（左侧主区 Cowork 用）。 */
+  studioSnapshot(): Promise<LiveStudioSnapshot>
 }
 
 /** 面板首屏快照 → 本地投影。 */
@@ -472,7 +490,7 @@ export function pickPlan(projection: Projection): Plan | null {
 
 export function createLiveCore(
   stream: SimulatedEventStream,
-  options: { readonly demoPatch?: boolean; readonly diagramError?: boolean } = {},
+  options: { readonly demoPatch?: boolean; readonly diagramError?: boolean; readonly studio?: boolean } = {},
 ): LiveCore {
   const diagramError = options.diagramError ?? demoFlag('diagramError')
   const ports = createMemoryPorts(START)
@@ -542,6 +560,7 @@ export function createLiveCore(
   let threadSeq = 0
   let commentSeq = 0
   let suggestionSeq = 0
+  let assetSeq = 0
   const readWorkItems = async (): Promise<WorkItemProjection> => projectWorkItems(
     EMPTY_WORK_ITEMS,
     await ports.events.read(),
@@ -570,6 +589,11 @@ export function createLiveCore(
     newCommentId: () => `C${++commentSeq}`,
     newSuggestionId: () => `SG${++suggestionSeq}`,
     resolveSession,
+  })
+  const studioCommands = createStudioCommands({
+    projectId: PROJECT_ID,
+    ports,
+    newAssetId: () => `SA${++assetSeq}`,
   })
 
   // 核心写完的每条领域事件都经模拟 SSE 推给面板；订阅放在种子之前，行为与真实 SSE 一致。
@@ -962,6 +986,44 @@ export function createLiveCore(
     }])
     for (const event of notesEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
+    // T-0044 的种子（仅左侧主区工作室演示）：一份输出、一份上传、一份链接资料；
+    // 再提交一份重规划提案，让报告卡也有内容。其他演示不开工作室，避免多出收件箱条目。
+    if (options.studio === true) {
+      await studioCommands.addAsset({
+        role: 'output',
+        source: 'file',
+        title: '导出示例页',
+        location: 'out/demo/export-demo.html',
+        sessionId: board.sessionId,
+        taskId: BOARD_TASK,
+      })
+      ports.clock.advance(1 * 60)
+      await studioCommands.addAsset({
+        role: 'input',
+        source: 'upload',
+        title: '竞品导出流程.png',
+        location: 'uploads/竞品导出流程.png',
+        sessionId: null,
+        taskId: null,
+      })
+      ports.clock.advance(1 * 60)
+      await studioCommands.addAsset({
+        role: 'input',
+        source: 'link',
+        title: 'RFC 4180 CSV 规范',
+        location: 'https://www.rfc-editor.org/rfc/rfc4180',
+        sessionId: null,
+        taskId: null,
+      })
+
+      const current = (await store.snapshot()).plans.get(PLAN_ID)
+      if (current === undefined) throw new Error(`live 工作室种子计划不存在：${PLAN_ID}`)
+      const submitted = await patches.submitPatch(seedPatch(current.rev), 'planner')
+      if (submitted.status !== 'proposed') {
+        throw new Error(`live 工作室重规划未成为提案：${submitted.status}`)
+      }
+    }
+
     // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。
     if (options.demoPatch === true) {
       const current = (await store.snapshot()).plans.get(PLAN_ID)
@@ -1051,6 +1113,8 @@ export function createLiveCore(
 
     workItems,
 
+    studioCommands,
+
     async workItem(workItemId) {
       return workItemView(await readWorkItems(), workItemId)
     },
@@ -1071,6 +1135,20 @@ export function createLiveCore(
         Date.parse(right.item.updatedAt) - Date.parse(left.item.updatedAt)
         || left.item.workItemId.localeCompare(right.item.workItemId)
       ))
+    },
+
+    async studioSnapshot() {
+      const events = await ports.events.read()
+      const plans = await store.snapshot()
+      const assets = projectStudioAssets(EMPTY_STUDIO_ASSETS, events)
+      const workItemProjection = projectWorkItems(EMPTY_WORK_ITEMS, events)
+      const entries = studioEntries({ plans, workItems: workItemProjection, assets })
+      const views: WorkItemView[] = []
+      for (const item of workItemProjection.items.values()) {
+        const view = workItemView(workItemProjection, item.workItemId)
+        if (view !== null) views.push(view)
+      }
+      return { assets, entries, views }
     },
   }
 }
