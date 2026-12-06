@@ -2,7 +2,7 @@
 id: T-0045
 title: P6 界面：右侧「工作项」列表与工作项标签头（确认）
 from: claude
-to: dsh
+to: claude
 kind: task
 phase: P6
 status: open

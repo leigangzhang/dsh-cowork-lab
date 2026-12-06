@@ -2,7 +2,7 @@
 id: T-0048
 title: P6 界面：资料卡「编辑」
 from: claude
-to: dsh
+to: claude
 kind: task
 phase: P6
 status: open
