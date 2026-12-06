@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: open
+status: claimed
 writeSet: [src/core/studio.ts, src/core/activity.ts, src/core/work-item.ts, tests/rules/studio.pending, tests/rules/activity.pending, tests/rules/work-item-confirm.pending, tests/core/]
 accept: [npm run check]
 dependsOn: []
