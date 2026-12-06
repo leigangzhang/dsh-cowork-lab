@@ -445,6 +445,8 @@ export interface LiveCore {
   workItem(workItemId: WorkItemId): Promise<WorkItemView | null>
   /** 任务 → 工作项；计划列表用它判断哪些任务有文档。 */
   workItemsForTask(taskId: TaskId): Promise<readonly WorkItem[]>
+  /** 全部工作项视图（Artifact 工作室用），按更新时间倒序。 */
+  workItemViews(): Promise<readonly WorkItemView[]>
 }
 
 /** 面板首屏快照 → 本地投影。 */
@@ -931,6 +933,35 @@ export function createLiveCore(
     }])
     for (const event of canvasThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
+    // 工作室的第二张文档卡：没有批注与建议，用来验证「只看有待处理的」筛选。
+    const notesItem: WorkItem = {
+      workItemId: 'W4',
+      planId: PLAN_ID,
+      taskId: null,
+      title: '收件箱验收记录',
+      path: 'docs/p6-inbox-notes.md',
+      kind: 'markdown',
+      text: [
+        '# 收件箱验收记录',
+        '',
+        '- 统一收件箱的三种来源已接入',
+        '- 窄栏只保留任务号、标题、状态',
+        '- 待确认：列表里是否显示来源计划',
+        '',
+      ].join('\n'),
+      revision: 1,
+      createdAt: itemNow,
+      updatedAt: itemNow,
+    }
+    const notesEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'workitem.created',
+      actor: 'topic',
+      payload: { item: notesItem },
+    }])
+    for (const event of notesEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
     // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。
     if (options.demoPatch === true) {
       const current = (await store.snapshot()).plans.get(PLAN_ID)
@@ -1027,6 +1058,19 @@ export function createLiveCore(
     async workItemsForTask(taskId) {
       const projection = await readWorkItems()
       return [...projection.items.values()].filter((item) => item.taskId === taskId)
+    },
+
+    async workItemViews() {
+      const projection = await readWorkItems()
+      const views: WorkItemView[] = []
+      for (const item of projection.items.values()) {
+        const view = workItemView(projection, item.workItemId)
+        if (view !== null) views.push(view)
+      }
+      return views.sort((left, right) => (
+        Date.parse(right.item.updatedAt) - Date.parse(left.item.updatedAt)
+        || left.item.workItemId.localeCompare(right.item.workItemId)
+      ))
     },
   }
 }
