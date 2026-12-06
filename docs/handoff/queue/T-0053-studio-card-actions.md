@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: delivered
+status: accepted
 writeSet: [web/src/panel/artifact-studio.tsx, web/src/panel/artifact-studio-styles.ts, e2e/studio.spec.ts, e2e/__screenshots__/studio.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
@@ -70,3 +70,7 @@ created: 2026-12-06
 `git revert e00be64`（代码与 4 张默认 darwin 基线一起回退）。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。check 663/663；全量 e2e 286 passed（darwin）；看过默认宽图，各类卡片动作符合设计稿。缺口 1（工作项「打开来源」需 `coworkPanelRequest` 带 taskId、计划视图接受外部选中）记入 Claude 待办；2、3 接受；linux 基线由 Claude 补。
