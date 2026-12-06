@@ -23,7 +23,10 @@
  *    summary = 每个计划一行 `<planId> <status> rev<rev>：完成 <done>/<任务总数>，待决 <pendingDecisions>`，用 `\n` 连接；
  *    没有计划时为 `没有计划`。ok true；给了 planId 时 planId / rev / status 取该计划，否则为 null。
  * 4b. replan（P5）：交给 replan.ts 的 replanAction，规则与用例在那里（tests/rules/replan.test.ts）。
- * 5. propose、policy：P1 不支持 → ok false，summary `P1 还不支持 <action>`。
+ * 5. propose：没传 proposals → ok false，summary `P1 还不支持 propose`；传了（P7，plan-propose.ts）→
+ *    r = proposals.propose({ goal, autonomy, approval })；{ ok: r.ok, planId: r.planId, rev: null, status: null, summary: r.summary,
+ *    issues: [] }，r.plannerBrief 非 null 时带 plannerBrief。
+ *    policy：仍不支持 → ok false，summary `P1 还不支持 policy`。
  * 6. 所有 summary 超过 600 字符时截到 599 个字符再加「…」。issues 除 import 外都是 []。
  */
 import {
@@ -42,6 +45,7 @@ import {
   type ToolCaller,
 } from '../protocol/index.ts'
 import type { PlanStore } from './plan-store.ts'
+import type { PlanProposals } from './plan-propose.ts'
 import { replanAction } from './replan.ts'
 
 export const PLAN_SUMMARY_MAX_CHARS = 600
@@ -239,7 +243,12 @@ async function planStatus(store: PlanStore, params: StatusParams): Promise<Cowor
   })
 }
 
-export async function handleCoworkPlan(store: PlanStore, caller: ToolCaller, params: CoworkPlanParams): Promise<CoworkPlanResult> {
+export async function handleCoworkPlan(
+  store: PlanStore,
+  caller: ToolCaller,
+  params: CoworkPlanParams,
+  proposals?: PlanProposals,
+): Promise<CoworkPlanResult> {
   const access = TOOL_ACCESS.cowork_plan
   if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
     return planResult({ ok: false, planId: null, rev: null, status: null, summary: '无权调用 cowork_plan' })
@@ -258,7 +267,18 @@ export async function handleCoworkPlan(store: PlanStore, caller: ToolCaller, par
       return planStatus(store, params)
     case 'replan':
       return replanAction(store, params)
-    case 'propose':
+    case 'propose': {
+      if (proposals === undefined) {
+        return planResult({ ok: false, planId: null, rev: null, status: null, summary: 'P1 还不支持 propose' })
+      }
+      const proposed = await proposals.propose({
+        goal: params.goal,
+        ...(params.autonomy === undefined ? {} : { autonomy: params.autonomy }),
+        ...(params.approval === undefined ? {} : { approval: params.approval }),
+      })
+      const result = planResult({ ok: proposed.ok, planId: proposed.planId, rev: null, status: null, summary: proposed.summary })
+      return proposed.plannerBrief === null ? result : { ...result, plannerBrief: proposed.plannerBrief }
+    }
     case 'policy':
       return planResult({ ok: false, planId: null, rev: null, status: null, summary: `P1 还不支持 ${params.action}` })
     default:

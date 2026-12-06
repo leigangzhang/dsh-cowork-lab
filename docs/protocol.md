@@ -1,4 +1,4 @@
-# 协议 v1.1.0
+# 协议 v1.2.0
 
 代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
 
@@ -128,5 +128,6 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 |---|---|---|
 | 1.0.0 | 2026-12-06 | 冻结 |
 | 1.1.0 | 2026-12-06 | 新增路由 `POST /work-items/:workItemId/convert-to-canvas`（转为画布） |
+| 1.2.0 | 2026-12-06 | 规划器出整份计划：事件 `plan.proposed`；`cowork_plan propose` 加 `approval`（`PlanApprovalMode` always / auto）；`cowork_plan_submit kind = plan` 的 planId 取 propose 预留的 id。规则见 `src/core/plan-propose.ts` |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。
