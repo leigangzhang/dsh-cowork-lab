@@ -2,11 +2,13 @@
  * 批注层调用的工作项命令（P4，Claude）。原型由 live 核心的 WorkItemCommands 提供；
  * 迁回时换成面板路由（POST /work-items/:id/annotations 等，见 src/protocol/panel.ts）。
  */
-import type { SessionId, TextAnchor, WorkItemId } from '../../../src/protocol/index.ts'
+import type { ElementAnchor, SessionId, TextAnchor, WorkItemId } from '../../../src/protocol/index.ts'
 import { WorkItemError, type WorkItemCommands, type WorkItemErrorCode } from '../../../src/core/index.ts'
 
 export interface WorkItemActions {
   addAnnotation(anchor: TextAnchor, body: string): Promise<{ readonly threadId: string }>
+  /** P6：图表或画布上点元素批注。 */
+  addElementAnnotation(element: ElementAnchor, body: string): Promise<{ readonly threadId: string }>
   reply(threadId: string, body: string): Promise<unknown>
   resolveThread(threadId: string, resolved: boolean): Promise<unknown>
   askTopic(threadId: string): Promise<{ readonly sessionId: SessionId }>
@@ -19,6 +21,8 @@ export interface WorkItemActions {
 export function workItemActions(commands: WorkItemCommands, workItemId: WorkItemId): WorkItemActions {
   return {
     addAnnotation: (anchor, body) => commands.addAnnotation({ workItemId, anchor, body, author: 'user' }),
+    addElementAnnotation: (element, body) =>
+      commands.addElementAnnotation({ workItemId, element, body, author: 'user' }),
     reply: (threadId, body) => commands.reply({ threadId, body, author: 'user' }),
     resolveThread: (threadId, resolved) => commands.resolveThread({ threadId, resolved }),
     askTopic: (threadId) => commands.askTopic({ threadId }),

@@ -8,7 +8,9 @@
  * 1. 导入一份 3 Feature / 4 任务的计划并批准，runRound 派发（T1、T3、T4 各占一个主题，T2 等 T1）；
  * 2. 主题 1 上报 blocked → 收件箱「受阻」；T4 的会话用量增长后上报 done（完成时间与 token 供观测视图用）；
  * 3. 时钟 +6 分钟对账 → 对没开工的 T3 发一条状态询问（不进收件箱）；
- * 4. 再 +10 分钟对账 → T3 疑似停滞，进收件箱「疑似停滞」。
+ * 4. 再 +10 分钟对账 → T3 疑似停滞，进收件箱「疑似停滞」；
+ * 5. T-0039：T3 产出一份图表工作项 W2（7 节点流程图 + 一条会把源码改坏的文字建议；
+ *    `?demo=live&diagramError=1` 时 W2 直接是错误源码，用于没有旧预览的错误态）。
  *
  * 推送：publisher 的每条 { type: 'event' } 经 SimulatedEventStream.emit 推给面板；hello 的 seq 取
  * 种子跑完后的快照 seq（协议第 6 节：先拉快照再续传）。面板用 {@link useLivePanel} 从快照建投影，
@@ -57,6 +59,7 @@ import {
   type ProjectId,
   type RunParams,
   type SessionId,
+  type Suggestion,
   type Task,
   type TaskDraft,
   type TaskId,
@@ -127,6 +130,34 @@ const BOARD_DOC = [
   '> 先按不带名称实现，等真宿主接入后再定。',
   '',
 ].join('\n')
+
+/** T-0039 的种子：T3 产出的图表工作项（7 节点、2 分组、带文字的连线）。 */
+const DIAGRAM_WORK_ITEM: WorkItemId = 'W2'
+const DIAGRAM_DOC_PATH = 'docs/p6-runtime-flow.md'
+const DIAGRAM_SUGGESTED_QUOTE = 'D[追加事件]'
+const DIAGRAM_TEXT = [
+  'flowchart TD',
+  '  subgraph 宿主',
+  '    A[用户操作] --> B[面板命令]',
+  '  end',
+  '  subgraph 核心',
+  '    B --> C{校验}',
+  '    C -->|通过| D[追加事件]',
+  '    C -->|拒绝| E[错误提示]',
+  '    D --> F[投影折叠]',
+  '  end',
+  '  F -->|SSE| G[面板刷新]',
+  '  E --> A',
+  '  G --> A',
+].join('\n')
+/** 接受下面那条建议后源码缺右括号；?demo=live&diagramError=1 直接用它做错误态。 */
+const DIAGRAM_BROKEN_TEXT = DIAGRAM_TEXT.replace(DIAGRAM_SUGGESTED_QUOTE, 'D[追加事件')
+
+/** 原型演示开关；Node 里跑 live 种子时没有 window，一律 false。 */
+function demoFlag(name: string): boolean {
+  if (typeof window === 'undefined') return false
+  return new URLSearchParams(window.location.search).get(name) === '1'
+}
 
 function taskContract(input: {
   readonly objective: string
@@ -316,8 +347,9 @@ export function pickPlan(projection: Projection): Plan | null {
 
 export function createLiveCore(
   stream: SimulatedEventStream,
-  options: { readonly demoPatch?: boolean } = {},
+  options: { readonly demoPatch?: boolean; readonly diagramError?: boolean } = {},
 ): LiveCore {
+  const diagramError = options.diagramError ?? demoFlag('diagramError')
   const ports = createMemoryPorts(START)
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
@@ -551,6 +583,58 @@ export function createLiveCore(
     }])
     for (const event of linkEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
+    // T-0039 的种子：T3 产出一份图表工作项，并挂到任务的 workItemId 上。
+    const diagramTask = (await store.snapshot()).tasks.get(STALE_TASK)
+    if (diagramTask === undefined) throw new Error(`live 种子任务不存在：${STALE_TASK}`)
+    const diagramItem: WorkItem = {
+      workItemId: DIAGRAM_WORK_ITEM,
+      planId: PLAN_ID,
+      taskId: STALE_TASK,
+      title: '实时推送流程',
+      path: DIAGRAM_DOC_PATH,
+      kind: 'diagram',
+      text: diagramError ? DIAGRAM_BROKEN_TEXT : DIAGRAM_TEXT,
+      revision: 1,
+      createdAt: itemNow,
+      updatedAt: itemNow,
+    }
+    const diagramEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'workitem.created',
+      actor: 'topic',
+      payload: { item: diagramItem },
+    }])
+    for (const event of diagramEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    const diagramPlan = (await store.snapshot()).plans.get(PLAN_ID)
+    if (diagramPlan === undefined) throw new Error(`live 种子计划不存在：${PLAN_ID}`)
+    const linkedDiagramTask: Task = {
+      ...diagramTask,
+      workItemId: diagramItem.workItemId,
+      planRev: diagramPlan.rev + 1,
+    }
+    const diagramLinkEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'plan.patched',
+      actor: 'topic',
+      payload: {
+        planId: PLAN_ID,
+        fromRev: diagramPlan.rev,
+        toRev: diagramPlan.rev + 1,
+        patch: {
+          planId: PLAN_ID,
+          baseRev: diagramPlan.rev,
+          reason: `关联工作项 ${diagramItem.workItemId}`,
+          ops: [],
+        },
+        features: [],
+        tasks: [linkedDiagramTask],
+      },
+    }])
+    for (const event of diagramLinkEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
     // 一条用户批注 + 主题回复 + 主题建议（回应批注）；第二处是主题主动建议。
     const annotatedAt = BOARD_DOC.indexOf(ANNOTATED_SENTENCE)
     const independentAt = BOARD_DOC.indexOf(INDEPENDENT_SENTENCE)
@@ -588,6 +672,39 @@ export function createLiveCore(
       threadId: null,
       rationale: '把「选择视图」说清楚，避免和切换计划混淆。',
     })
+
+    // 图表上的一条文字建议：接受后源码缺右括号，用来演示错误条与旧预览保留。
+    // diagramError=1 直接给错误源码（没有上一次成功的预览）。
+    // 固定 suggestionId，不占 newSuggestionId 的序号（W1 的运行时建议从 SG3 开始）。
+    if (!diagramError) {
+      const suggestedAt = DIAGRAM_TEXT.indexOf(DIAGRAM_SUGGESTED_QUOTE)
+      if (suggestedAt < 0) throw new Error('live 图表种子句子不在正文里')
+      const diagramSuggestion: Suggestion = {
+        suggestionId: 'SG-diagram-demo',
+        workItemId: diagramItem.workItemId,
+        threadId: null,
+        anchor: anchorFromRange(
+          DIAGRAM_TEXT,
+          suggestedAt,
+          suggestedAt + DIAGRAM_SUGGESTED_QUOTE.length,
+          1,
+        ),
+        replacement: 'D[追加事件',
+        author: 'topic',
+        rationale: '把节点文字收短一点（演示：接受后源码缺右括号）。',
+        status: 'open',
+        createdAt: itemNow,
+        resolvedAt: null,
+      }
+      const suggestionEvents = await ports.events.append([{
+        at: itemNow,
+        projectId: PROJECT_ID,
+        type: 'suggestion.proposed',
+        actor: 'topic',
+        payload: { suggestion: diagramSuggestion },
+      }])
+      for (const event of suggestionEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+    }
 
     // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。
     if (options.demoPatch === true) {
