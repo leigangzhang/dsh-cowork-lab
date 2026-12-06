@@ -5,7 +5,7 @@ from: claude
 to: claude
 kind: task
 phase: P6
-status: open
+status: accepted
 writeSet: [src/core/studio.ts, tests/rules/studio-update.pending]
 accept: [npm run check]
 dependsOn: [T-0043]
@@ -27,4 +27,14 @@ created: 2026-12-06
 
 ## 交付
 
+### 2026-12-06（Claude，云端）
+
+补 `src/core/studio.ts`：`projectStudioAssets` 折叠 `studio.asset_updated`（资料不存在抛 ProjectionError，整条替换）；`updateAsset` 按 unknown_asset → empty_field → invalid_link（按原资料 source）→ duplicate（排除自己）→ no_change 拒绝，写 `studio.asset_updated`。删 `tests/rules/studio-update.pending`。
+
+check：tests 618 / pass 618 / fail 0 / todo 0。未改协议、用例期望值。
+
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过（自写自验，P7 起全部由 Claude 写）。
