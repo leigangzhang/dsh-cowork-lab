@@ -1,16 +1,26 @@
 /**
- * 甘特视图（T-0028）：计划页「甘特」标签，数据来自核心 ganttLayout。
+ * 甘特视图（T-0028；T-0052 补头部 / 图例 / 依赖提示 / 受阻）：计划页「甘特」标签，数据来自核心 ganttLayout。
  *
+ * - 头部：左「预计完成 <layout.to>」，右侧「小时 / 天」刻度与「适应」按钮；天刻度在跨度不足一天时禁用，
+ *   适应把时间轴缩到面板宽度、不横向滚动（窄屏不再用 520px 最小宽度）。
  * - 左侧任务列按 Feature 分组（任务号 + 标题），右侧时间轴从 layout.from 到 layout.to；
- *   刻度按跨度取 15 分钟 / 30 分钟 / 1 小时 / 2 小时，文字用 formatClock。
+ *   小时刻度按跨度取 15 分钟 / 30 分钟 / 1 小时 / 2 小时，天刻度落在本地午夜并显示 M/D。
  * - 条按 bar.kind：done 实心（ok）、active 实心（accent）+ 到 expectedEnd 的虚线余量、
  *   estimated 只描边（muted）、cancelled 浅色并带删除线标签；bar 为 null 的行只留标题。
- * - 一条竖线标出现在（PlanViewData.now）；悬停条显示任务号、状态、开始–结束、活跃耗时。
+ *   blocked 的条加 danger 描边，条后写「受阻」；「待审核」需要 inbox 数据，见交付说明。
+ * - 一条竖线标出现在（PlanViewData.now）；悬停条显示任务号、状态、开始–结束、活跃耗时、前驱 / 后继。
+ * - 底部图例：实际运行 / 已完成 / 预计 / 取消。
  * - 窄面板：任务列收窄到任务号，时间轴横向滚动，标签列吸在左边。
  */
-import { Fragment, type CSSProperties, type ReactElement } from 'react'
-import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
-import { effectiveRunParams, ganttLayout, type GanttRow } from '../../../src/core/index.ts'
+import { Fragment, useState, type CSSProperties, type ReactElement } from 'react'
+import { DEFAULT_RUN_PARAMS, type TaskId } from '../../../src/protocol/index.ts'
+import {
+  effectiveRunParams,
+  ganttLayout,
+  taskPredecessors,
+  type GanttRow,
+} from '../../../src/core/index.ts'
+import { Button } from '../shared/ui/button.tsx'
 import { Tooltip } from '../shared/ui/tooltip.tsx'
 import {
   formatClock,
@@ -18,9 +28,20 @@ import {
   TASK_STATUS_LABEL,
   type PlanViewData,
 } from './plan-view-data.ts'
+import { ensurePlanGanttStyles } from './plan-gantt-styles.ts'
+
+ensurePlanGanttStyles()
 
 const MINUTE_MS = 60_000
+const DAY_MS = 24 * 60 * MINUTE_MS
 const TICK_STEPS_MINUTES = [15, 30, 60, 120] as const
+const LEGEND = [
+  { kind: 'active', label: '实际运行' },
+  { kind: 'done', label: '已完成' },
+  { kind: 'estimated', label: '预计' },
+  { kind: 'cancelled', label: '取消' },
+] as const
+type GanttScale = 'hour' | 'day'
 
 interface RowGroup {
   readonly featureId: string
@@ -67,6 +88,30 @@ function tickTimes(fromMs: number, toMs: number): readonly number[] {
   return ticks.length === 0 ? [fromMs] : ticks
 }
 
+/** 本地午夜的刻度；utcOffsetMinutes 与 formatClock 一致。 */
+function dayTicks(fromMs: number, toMs: number, utcOffsetMinutes: number): readonly number[] {
+  const offset = utcOffsetMinutes * MINUTE_MS
+  const first = Math.ceil((fromMs + offset) / DAY_MS) * DAY_MS - offset
+  const ticks: number[] = []
+  for (let at = first; at <= toMs && ticks.length < 200; at += DAY_MS) ticks.push(at)
+  return ticks.length === 0 ? [fromMs] : ticks
+}
+
+/** 天的刻度文字：M/D（按运行参数时区）。 */
+function formatDay(at: number, utcOffsetMinutes: number): string {
+  const local = new Date(at + utcOffsetMinutes * MINUTE_MS)
+  return `${local.getUTCMonth() + 1}/${local.getUTCDate()}`
+}
+
+/** 预计完成：同一天只写 HH:MM，跨天补 M/D。 */
+function formatEta(fromIso: string, toIso: string, utcOffsetMinutes: number): string {
+  const offset = utcOffsetMinutes * MINUTE_MS
+  const fromDay = Math.floor((Date.parse(fromIso) + offset) / DAY_MS)
+  const toDay = Math.floor((Date.parse(toIso) + offset) / DAY_MS)
+  const clock = formatClock(toIso, utcOffsetMinutes)
+  return fromDay === toDay ? clock : `${formatDay(Date.parse(toIso), utcOffsetMinutes)} ${clock}`
+}
+
 function percentOf(at: number, fromMs: number, span: number): number {
   return ((at - fromMs) / span) * 100
 }
@@ -77,12 +122,22 @@ function borderStyle(start: number, end: number, fromMs: number, span: number): 
   return { left: `${left}%`, width: `${width}%` }
 }
 
+/** 条后状态文字：靠近右边时改成右对齐，避免「受阻」被图表边缘裁掉。 */
+function noteStyle(endPercent: number): CSSProperties {
+  return {
+    left: `${Math.min(98, endPercent)}%`,
+    transform: endPercent > 80 ? 'translateX(-100%)' : undefined,
+  }
+}
+
 export interface PlanGanttProps {
   readonly data: PlanViewData
 }
 
 export function PlanGantt({ data }: PlanGanttProps): ReactElement {
   const utcOffset = effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params.utcOffsetMinutes
+  const [scale, setScale] = useState<GanttScale>('hour')
+  const [fit, setFit] = useState(false)
   const layout = ganttLayout({
     now: data.now,
     features: data.features,
@@ -92,14 +147,69 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
   const fromMs = Date.parse(layout.from)
   const toMs = Date.parse(layout.to)
   const span = Math.max(1, toMs - fromMs)
-  const ticks = tickTimes(fromMs, toMs)
+  const dayEnabled = span >= DAY_MS
+  const activeScale: GanttScale = scale === 'day' && dayEnabled ? 'day' : 'hour'
+  const ticks = activeScale === 'day' ? dayTicks(fromMs, toMs, utcOffset) : tickTimes(fromMs, toMs)
   const groups = groupRows(data, layout.rows)
   const observations = new Map(data.observation.tasks.map((observation) => [observation.taskId, observation]))
   const nowPercent = percentOf(Date.parse(data.now), fromMs, span)
+  const predecessors = taskPredecessors({ features: data.features, tasks: data.tasks })
+  const successors = new Map<TaskId, TaskId[]>()
+  for (const task of data.tasks) {
+    for (const predecessor of predecessors.get(task.taskId) ?? []) {
+      const list = successors.get(predecessor.taskId) ?? []
+      list.push(task.taskId)
+      successors.set(predecessor.taskId, list)
+    }
+  }
+  const eta = formatEta(layout.from, layout.to, utcOffset)
 
   return (
-    <div className="cwl-gantt" data-testid="plan-gantt">
-      <div className="cwl-gantt-scroll">
+    <div
+      className="cwl-gantt"
+      data-testid="plan-gantt"
+      data-scale={activeScale}
+      data-fit={fit ? 'true' : undefined}
+    >
+      <div className="cwl-gantt-head">
+        <span className="cwl-gantt-eta">
+          预计完成 <span className="cwl-gantt-eta-value" data-testid="gantt-eta">{eta}</span>
+        </span>
+        <div className="cwl-gantt-controls">
+          <div className="cwl-gantt-scale" role="group" aria-label="时间刻度">
+            <Button
+              variant="secondary"
+              className="cwl-btn cwl-gantt-scale-btn"
+              testId="gantt-scale-hour"
+              ariaPressed={activeScale === 'hour'}
+              onClick={() => setScale('hour')}
+            >
+              小时
+            </Button>
+            <Button
+              variant="secondary"
+              className="cwl-btn cwl-gantt-scale-btn"
+              testId="gantt-scale-day"
+              ariaPressed={activeScale === 'day'}
+              disabled={!dayEnabled}
+              title={dayEnabled ? '按天刻度' : '跨度不足一天，不能按天'}
+              onClick={() => setScale('day')}
+            >
+              天
+            </Button>
+          </div>
+          <Button
+            variant="secondary"
+            className="cwl-btn cwl-gantt-fit"
+            testId="gantt-fit"
+            ariaPressed={fit}
+            onClick={() => setFit((value) => !value)}
+          >
+            适应
+          </Button>
+        </div>
+      </div>
+      <div className="cwl-gantt-scroll" data-testid="gantt-scroll">
         <div className="cwl-gantt-inner" data-testid="gantt-inner">
           <div className="cwl-gantt-labels">
             <div className="cwl-gantt-axis-spacer" />
@@ -126,7 +236,9 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
                     key={tick}
                     style={{ left: `${left}%`, transform: anchor }}
                   >
-                    {formatClock(new Date(tick).toISOString(), utcOffset)}
+                    {activeScale === 'day'
+                      ? formatDay(tick, utcOffset)
+                      : formatClock(new Date(tick).toISOString(), utcOffset)}
                   </span>
                 )
               })}
@@ -137,11 +249,20 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
                 {group.rows.map((row) => {
                   const observation = observations.get(row.taskId)
                   const active = observation === undefined ? null : observation.activeMinutes
+                  const predecessorsText = (predecessors.get(row.taskId) ?? [])
+                    .map((predecessor) => predecessor.taskId)
+                    .join('、') || '—'
+                  const successorsText = (successors.get(row.taskId) ?? []).join('、') || '—'
                   const tip = row.bar === null
                     ? `${row.taskId} · ${TASK_STATUS_LABEL[row.status]}`
                     : `${row.taskId} · ${TASK_STATUS_LABEL[row.status]} · `
                       + `${formatClock(row.bar.start, utcOffset)}–${formatClock(row.bar.end, utcOffset)}`
                       + ` · 活跃 ${formatMinutes(active)}`
+                      + ` · 前驱 ${predecessorsText} · 后继 ${successorsText}`
+                  const barEndPercent = row.bar === null
+                    ? 0
+                    : percentOf(Date.parse(row.bar.end), fromMs, span)
+                  const alignNote = barEndPercent > 80 ? 'end' : undefined
                   return (
                     <div className="cwl-gantt-track" data-testid={`gantt-row-${row.taskId}`} key={row.taskId}>
                       {row.bar === null ? null : (
@@ -162,6 +283,7 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
                               data-start={row.bar.start}
                               data-end={row.bar.end}
                               data-expected-end={row.expectedEnd ?? undefined}
+                              data-blocked={row.status === 'blocked' ? 'true' : undefined}
                             />
                           </Tooltip>
                         </span>
@@ -178,10 +300,22 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
                           aria-hidden="true"
                         />
                       ) : null}
+                      {row.status === 'blocked' && row.bar !== null ? (
+                        <span
+                          className="cwl-gantt-note cwl-gantt-note-danger"
+                          data-testid={`gantt-note-${row.taskId}`}
+                          data-align={alignNote}
+                          style={noteStyle(barEndPercent)}
+                        >
+                          受阻
+                        </span>
+                      ) : null}
                       {row.bar?.kind === 'cancelled' ? (
                         <span
                           className="cwl-gantt-note"
-                          style={{ left: `${Math.min(92, percentOf(Date.parse(row.bar.end), fromMs, span) + 0.5)}%` }}
+                          data-testid={`gantt-note-${row.taskId}`}
+                          data-align={alignNote}
+                          style={noteStyle(barEndPercent)}
                         >
                           已取消
                         </span>
@@ -199,6 +333,14 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
             />
           </div>
         </div>
+      </div>
+      <div className="cwl-gantt-legend" data-testid="gantt-legend">
+        {LEGEND.map((item) => (
+          <span className="cwl-gantt-legend-item" key={item.kind}>
+            <span className="cwl-gantt-legend-swatch" data-kind={item.kind} aria-hidden="true" />
+            {item.label}
+          </span>
+        ))}
       </div>
     </div>
   )
