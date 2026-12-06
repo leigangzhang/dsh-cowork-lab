@@ -41,7 +41,7 @@
 2. reported 可以直接 done（只读任务或 reviewPolicy=none 的验收）；
 3. ready → pending（依赖被重新打开）。
 
-## 4. 四个工具
+## 4. 工具（P0 四个，P5 加 cowork_work_item）
 
 | 工具 | 调用者 | 门禁 |
 |---|---|---|
@@ -49,11 +49,13 @@
 | `cowork_plan_submit` | planner 子代理 | role=subagent，delegationDepth ≤ 1 |
 | `cowork_task_report` | topic | role=topic，delegationDepth=0 |
 | `cowork_message` | master | role=master，delegationDepth=0 |
+| `cowork_work_item` | topic | role=topic，delegationDepth=0；另按工作项检查权限（P5） |
 
 门禁表在 `TOOL_ACCESS`。子代理只能调 `cowork_plan_submit`，这条同时用来堵「子代理经 cowork_project_init takeOver 抢走 master」的漏洞：迁回时现有 cowork 工具入口也按同一个 `ToolCaller.delegationDepth` 加门禁。
 
 - `cowork_plan` 用 `action` 合并 9 个动作（P5 加 replan）；结果只回 id、版本、≤ 600 字的摘要，不回计划全文。
 - `cowork_task_report` 统一上报；`kind=done` 必带 `handoff`（摘要、HEAD、改动路径、命令与退出码、未决问题、产物引用），写进 `.dsh-cowork/handoffs/`。上报类型 `blocked` 对应消息总线的 `blocker`。
+- `cowork_work_item`（P5，2026-12-06 用户定）：主题对工作项的操作单独成工具，不借 `cowork_task_report`（上报说任务状态、驱动状态机与看门狗；建议说文档内容，常在任务完成后或没有任务的文档上发生）。action：`suggest`（≤ 20 条 SuggestionDraft，逐条入库，被拒的不影响其他）、`reply`（回复批注）。权限：工作项任务所属 Feature 绑定本主题，或这份文档上有批注「让主题修改」投给了本会话。lab 不受 dsh-cowork KI-49「新增 ≤ 5 个」限制，迁回时再调整那条规则。
 - `cowork_message` 的 `verbatimUserQuote` 用于用户授权或决定的原话转发，正文前加「【用户原话转发】」，插件不改写。
 
 ## 5. 事件

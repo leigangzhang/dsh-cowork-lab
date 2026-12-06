@@ -287,7 +287,7 @@ test('工作项命令：让主题修改先排队投递，再记事件', opts, as
   assert.deepEqual(inbox[inbox.length - 1], {
     hostMessageId: inbox[inbox.length - 1]!.hostMessageId,
     mode: 'queue',
-    text: '【批注】方案 第 3 行「苹果」：顺便统一标点\n请用建议模式修改：只提建议，不要直接改文件。',
+    text: '【批注】方案 第 3 行「苹果」：顺便统一标点\n请用 cowork_work_item 的 suggest 提交建议：只提建议，不要直接改文件。',
   })
   assert.deepEqual(events.map((e) => [e.type, e.payload]), [['annotation.asked', { threadId, sessionId: 'mem-session-1' }]])
 
