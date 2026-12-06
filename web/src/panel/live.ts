@@ -88,7 +88,7 @@ import {
   type AnnotationThread,
   type CanvasElement,
 } from '../../../src/protocol/index.ts'
-import type { ActivityEntry } from '../../../src/protocol/index.ts'
+import type { ActivityEntry, DecisionRecord } from '../../../src/protocol/index.ts'
 import type { SimulatedEventStream } from '../host/host-sim.ts'
 import { MemoryTopicDirectory } from '../host/memory-topics.ts'
 import { SEED_DECISIONS } from './live-decisions.ts'
@@ -476,6 +476,8 @@ export interface LiveCore {
   studioSnapshot(): Promise<LiveStudioSnapshot>
   /** 活动流（T-0046，GET /activity 的原型）：全部事件 → activityEntries，新的在前。 */
   activity(): Promise<readonly ActivityEntry[]>
+  /** 决策记录（P7 第 8 项），按 updatedAt 倒序；项目记忆标签用。 */
+  decisions(): Promise<readonly DecisionRecord[]>
   /** 撤回一条插话（P7，POST /interjections/:id/revoke 的原型）；不能撤回时返回原因文本，成功为 null。 */
   revokeInterjection(interjectionId: string): Promise<string | null>
 }
@@ -1266,6 +1268,11 @@ export function createLiveCore(
       const events = await ports.events.read()
       const plans = await store.snapshot()
       return activityEntries(events, { plans, workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) })
+    },
+
+    async decisions() {
+      const records = [...projectDecisions(await ports.events.read()).values()]
+      return records.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt) || left.decisionId.localeCompare(right.decisionId))
     },
 
     async revokeInterjection(interjectionId) {

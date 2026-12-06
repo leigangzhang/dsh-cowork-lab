@@ -75,7 +75,7 @@ test('活动流：合并演示里五类都有，合并条目来自合并流程',
   }
   await page.getByTestId('activity-filter-merge').click()
   await expect(rows(page)).toHaveCount(1)
-  await expect(rows(page).first()).toContainText('T1 收件箱统一来源 已合并')
+  await expect(rows(page).first()).toContainText('T1 收件箱统一来源 合入 main · merge-1')
 })
 
 for (const theme of ['light', 'dark'] as const) {

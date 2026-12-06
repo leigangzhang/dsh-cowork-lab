@@ -23,7 +23,7 @@
  * | plan.patch_proposed | plan | 计划 · 重规划 | `补丁 r<patch.baseRev + 1> 已生成，等你审核` | 收件箱 | proposal.planId / null | inbox（inboxItemId） |
  * | plan.patch_resolved | plan | 计划 · 裁决 | applied `补丁已应用，计划到 r<toRev>`；rejected `补丁已拒绝`；stale `补丁已失效` | '' | 提案的 planId（提案不在 ctx 里则不生成） / null | plan |
  * | plan.policy_changed | rule | 规则 | added 非 null：`新规则 r<policiesRev>：截(added.text)`；否则 `移除规则，r<policiesRev>` | '' | planId / null | plan |
- * | task.status_changed，to = done 且 cause = merged | merge | 合并 | `任务(taskId) 已合并` | '' | task.planId / taskId | null |
+ * | task.status_changed，to = done 且 cause = merged | merge | 合并 | note 形如 `合并 <commit>`（merge-flow 写的）时 `任务(taskId) 合入 main · <commit>`（P7）；否则 `任务(taskId) 已合并` | '' | task.planId / taskId | null |
  * | task.status_changed，to = done（其他原因） | topic | 主题 | `任务(taskId) 完成` | '' | 同上 | null |
  * | task.status_changed，to = blocked | topic | 主题 | `任务(taskId) 受阻` | note ?? '' | 同上 | null |
  * | assignment.dispatched，route = rotate | topic | 主题 | `任务(assignment.taskId) 轮换到新会话` | '' | 同上 | null |
@@ -254,11 +254,12 @@ export function activityEntries(
         const { taskId, to, cause, note } = event.payload
         if (to === 'done') {
           const merged = cause === 'merged'
+          const commit = merged && note !== null ? /^合并 (\S+)$/.exec(note)?.[1] : undefined
           entries.push({
             ...base,
             category: merged ? 'merge' : 'topic',
             label: merged ? '合并' : '主题',
-            text: `${taskLabel(ctx.plans, taskId)} ${merged ? '已合并' : '完成'}`,
+            text: `${taskLabel(ctx.plans, taskId)} ${merged ? (commit === undefined ? '已合并' : `合入 main · ${commit}`) : '完成'}`,
             detail: detail(event.actor, ''),
             planId: ctx.plans.tasks.get(taskId)?.planId ?? null,
             taskId,

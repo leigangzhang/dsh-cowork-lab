@@ -144,6 +144,11 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-memory-text { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--cwk-ink); overflow-wrap: anywhere; }
 .cwl-memory-meta { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .cwl-memory-time { color: var(--cwk-soft); font-size: 11.5px; }
+.cwl-btn.cwl-memory-link {
+  height: auto; padding: 0; border: 0; background: transparent; color: var(--cwk-ink);
+  font: inherit; font-size: 12.5px; line-height: 1.6; text-align: left; cursor: pointer;
+}
+.cwl-btn.cwl-memory-link:hover:not(:disabled) { background: transparent; color: var(--cwk-accent); text-decoration: underline; }
 
 /* 计划视图（T-0027）：标题 + 运行观测条 + 下划线标签；列表按 Feature 分组。 */
 .cwl-plan-card { container-type: inline-size; padding: 14px 16px; margin-bottom: 12px; }

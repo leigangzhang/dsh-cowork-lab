@@ -89,6 +89,11 @@ function TaskNodeView({ data, selected }: NodeProps<TaskNode>): ReactElement {
 
 const NODE_TYPES = { task: TaskNodeView }
 
+const NODE_HANDLES = [
+  { type: 'target' as const, position: Position.Left, x: 0, y: NODE_H / 2, width: 1, height: 1 },
+  { type: 'source' as const, position: Position.Right, x: NODE_W - 1, y: NODE_H / 2, width: 1, height: 1 },
+]
+
 export function PlanDag({ data, onResolveInbox }: PlanDagProps): ReactElement {
   const [selected, setSelected] = useState<string | null>(null)
   const [previewOn, setPreviewOn] = useState(true)
@@ -156,6 +161,8 @@ export function PlanDag({ data, onResolveInbox }: PlanDagProps): ReactElement {
       data: { obs, dim: linked !== null && !linked.has(node.taskId), diff: shown?.nodes.get(node.taskId) ?? null },
       width: NODE_W,
       height: NODE_H,
+      // 手柄位置直接给出（左中、右中），边不再依赖节点被测量；测量与投影更新赛跑时边会偶尔画不出来（P7 修偶发失败）。
+      handles: NODE_HANDLES,
       selected: node.taskId === selected,
       draggable: false,
       connectable: false,
