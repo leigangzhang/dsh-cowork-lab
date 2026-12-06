@@ -3,11 +3,11 @@
  *
  * - 标签头：左边 `<path> · 工作项 · <任务标题> <taskId>`；右边 markdown 的模式分段（阅读 / 编辑 / 源码 / 修订），
  *   「批注 N」开关批注栏，主按钮「确认」（POST /work-items/:id/confirm），当前版本已确认时显示「已确认」并禁用。
- *   「修订」保留为第四段（有待处理建议时带数字）：把建议叠进阅读态要重写批注层的锚点布局，成本高，见 T-0045 交付说明。
- * - markdown「阅读」：宿主 MarkdownText 渲染 + 批注层（AnnotatedDocument）。
+ *   P7 按设计稿把「修订」并进阅读（用户 2026-12-06 定），只剩三段。
+ * - markdown「阅读」：宿主 MarkdownText 渲染 + 批注层（AnnotatedDocument）；待处理建议直接画在正文上，
+ *   卡片栏顶部「建议 N 处」汇总卡（逐处查看 / 全部接受）。
  * - markdown「编辑」：块内就地编辑（EditableDocument + T-0031 的 BlockEditor），保存版本 + 1。
  * - markdown「源码」：只读源码，带行号。
- * - markdown「修订」：建议模式，待处理建议叠在源码上，接受 / 拒绝（SuggestionView）。
  * - diagram（P6，T-0039）/ canvas（T-0040）：交给 DiagramView / CanvasView，它们有自己的视图切换。
  * - 状态行：`实时 · r<revision>`。
  * 正文容器带 `data-testid="work-item-body"`。
@@ -19,14 +19,12 @@ import { AnnotatedDocument } from './annotation-layer.tsx'
 import { CanvasView } from './canvas-view.tsx'
 import { DiagramView } from './diagram-view.tsx'
 import { EditableDocument } from './editable-document.tsx'
-import { SuggestionView } from './suggestion-view.tsx'
 import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
 
 export const WORK_ITEM_MODES = [
   { id: 'read', label: '阅读' },
   { id: 'edit', label: '编辑' },
   { id: 'source', label: '源码' },
-  { id: 'review', label: '修订' },
 ] as const
 export type WorkItemMode = (typeof WORK_ITEM_MODES)[number]['id']
 
@@ -105,7 +103,7 @@ export function WorkItemTab({
                     ariaSelected={mode === entry.id}
                     onClick={() => setMode(entry.id)}
                   >
-                    {entry.id === 'review' && pendingSuggestions > 0 ? `${entry.label} ${pendingSuggestions}` : entry.label}
+                    {entry.label}
                   </Button>
                 ))}
             </div>
@@ -143,8 +141,6 @@ export function WorkItemTab({
         <div className="cwl-work-item-body" data-testid="work-item-body">
           {mode === 'read' ? (
             <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
-          ) : mode === 'review' ? (
-            <SuggestionView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
           ) : mode === 'source' ? (
             <SourceView text={view.item.text} />
           ) : (

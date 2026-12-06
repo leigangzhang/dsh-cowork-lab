@@ -94,7 +94,8 @@ test('工作项标签：标签头面包屑、模式分段、批注开关与源�
   await openList(page)
   await page.getByTestId('work-item-row-W1').click()
   await expect(page.getByTestId('work-item-crumb')).toHaveText('docs/p2-board.md · 工作项 · 列表视图 T4')
-  await expect(page.getByTestId('work-item-mode-review')).toHaveText('修订 2')
+  await expect(page.getByTestId('work-item-mode-review')).toHaveCount(0)
+  await expect(page.getByTestId('suggestion-summary')).toContainText('建议 2 处')
   await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
 
   await page.getByTestId('work-item-thread-count').click()

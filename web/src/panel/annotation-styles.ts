@@ -16,7 +16,41 @@ export const ANNOTATION_CSS = `
 
 ::highlight(cwl-anno) { background-color: color-mix(in srgb, var(--cwk-warn) 16%, transparent); }
 ::highlight(cwl-anno-active) { background-color: color-mix(in srgb, var(--cwk-warn) 32%, transparent); }
-::highlight(cwl-anno-sugg) { text-decoration: underline; text-decoration-color: var(--cwk-accent); text-decoration-thickness: 2px; }
+::highlight(cwl-anno-sugg) {
+  color: var(--cwk-danger);
+  background-color: var(--cwk-dangerSoft);
+  text-decoration: line-through;
+  text-decoration-color: var(--cwk-danger);
+}
+.cwl-anno-ins-inline {
+  position: absolute;
+  z-index: 1;
+  transform: translateY(-100%);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 0 4px;
+  border-radius: var(--cwk-radius-xs);
+  background: var(--cwk-successSoft);
+  color: var(--cwk-success);
+  font-size: 11.5px;
+  line-height: 16px;
+  text-decoration: underline;
+  pointer-events: none;
+}
+.cwl-anno-doc[data-suggestions] .cwl-work-item-md p,
+.cwl-anno-doc[data-suggestions] .cwl-work-item-md li { line-height: 2.2; }
+.cwl-anno-summary {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: var(--cwk-radius-sm);
+  background: var(--cwk-surface);
+  box-shadow: 0 0 0 0.5px var(--cwk-border);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.cwl-anno-gutter .cwl-anno-summary { position: absolute; left: 0; right: 0; margin: 0; box-sizing: border-box; transition: top 120ms ease-out; }
+.cwl-anno-summary-text { margin: 2px 0 6px; color: var(--cwk-ink); overflow-wrap: anywhere; }
 
 .cwl-anno-gutter { position: relative; }
 .cwl-anno-card {
