@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: open
+status: claimed
 writeSet: [web/src/panel/project-memory.tsx, web/src/panel/project-memory-styles.ts, e2e/params-memory.spec.ts, e2e/__screenshots__/params-memory.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
