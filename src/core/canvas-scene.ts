@@ -42,7 +42,6 @@
  *    conflicts：冲突元素 id，按字符串升序。appState 取 ours；files = { ...theirs.files, ...ours.files }。
  */
 import type { CanvasElement, ElementChange, JsonValue } from '../protocol/index.ts'
-import { NotImplementedError } from './errors.ts'
 
 export interface CanvasScene {
   readonly elements: readonly CanvasElement[]
@@ -66,26 +65,234 @@ export interface CanvasMerge {
   readonly conflicts: readonly string[]
 }
 
-export function parseCanvasScene(_text: string): CanvasScene | null {
-  throw new NotImplementedError('parseCanvasScene（P6）')
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function serializeCanvasScene(_scene: CanvasScene): string {
-  throw new NotImplementedError('serializeCanvasScene（P6）')
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null) return true
+  const kind = typeof value
+  if (kind === 'string' || kind === 'boolean') return true
+  if (kind === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(isJsonValue)
+  if (isRecord(value)) return Object.values(value).every(isJsonValue)
+  return false
 }
 
-export function canvasElementLabel(_element: CanvasElement): string {
-  throw new NotImplementedError('canvasElementLabel（P6）')
+function toJsonObject(value: unknown): { readonly [key: string]: JsonValue } | null {
+  if (!isRecord(value)) return null
+  const result: { [key: string]: JsonValue } = {}
+  for (const [key, field] of Object.entries(value)) {
+    if (!isJsonValue(field)) return null
+    result[key] = field
+  }
+  return result
 }
 
-export function checkElementChanges(_scene: CanvasScene, _changes: readonly ElementChange[]): ElementChangeCheck {
-  throw new NotImplementedError('checkElementChanges（P6）')
+function toCanvasElement(value: Record<string, unknown>): CanvasElement | null {
+  const id = value['id']
+  const version = value['version']
+  if (typeof id !== 'string' || id === '') return null
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) return null
+  const fields: { [key: string]: JsonValue } = {}
+  for (const [key, field] of Object.entries(value)) {
+    if (!isJsonValue(field)) return null
+    fields[key] = field
+  }
+  return { ...fields, id, version }
 }
 
-export function applyElementChanges(_scene: CanvasScene, _changes: readonly ElementChange[]): ElementChangeApply {
-  throw new NotImplementedError('applyElementChanges（P6）')
+function byId(elements: readonly CanvasElement[]): Map<string, CanvasElement> {
+  const map = new Map<string, CanvasElement>()
+  for (const element of elements) map.set(element.id, element)
+  return map
 }
 
-export function mergeCanvasScenes(_base: CanvasScene, _ours: CanvasScene, _theirs: CanvasScene): CanvasMerge {
-  throw new NotImplementedError('mergeCanvasScenes（P6）')
+/** 改了没有：这一边和 base 相比，元素在不在或 version 是否不同。 */
+function changedFromBase(
+  side: ReadonlyMap<string, CanvasElement>,
+  base: ReadonlyMap<string, CanvasElement>,
+  id: string,
+): boolean {
+  const current = side.get(id)
+  const original = base.get(id)
+  if (current === undefined || original === undefined) {
+    return (current === undefined) !== (original === undefined)
+  }
+  return current.version !== original.version
+}
+
+/** JSON 结构相等，对象键顺序无关。 */
+function sameJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (Array.isArray(left) && Array.isArray(right)) {
+    if (left.length !== right.length) return false
+    return left.every((value, index) => sameJson(value, right[index]))
+  }
+  if (isRecord(left) && isRecord(right)) {
+    const leftKeys = Object.keys(left)
+    if (leftKeys.length !== Object.keys(right).length) return false
+    return leftKeys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]))
+  }
+  return false
+}
+
+export function parseCanvasScene(text: string): CanvasScene | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isRecord(parsed)) return null
+  if (parsed['type'] !== 'excalidraw') return null
+  const rawElements = parsed['elements']
+  if (!Array.isArray(rawElements)) return null
+  const elements: CanvasElement[] = []
+  const seen = new Set<string>()
+  for (const raw of rawElements) {
+    if (!isRecord(raw)) return null
+    const element = toCanvasElement(raw)
+    if (element === null) return null
+    if (seen.has(element.id)) return null
+    seen.add(element.id)
+    if (raw['isDeleted'] === true) continue
+    elements.push(element)
+  }
+  const rawAppState = parsed['appState']
+  const appState = rawAppState === undefined ? {} : toJsonObject(rawAppState)
+  if (appState === null) return null
+  const rawFiles = parsed['files']
+  const files = rawFiles === undefined ? {} : toJsonObject(rawFiles)
+  if (files === null) return null
+  return { elements, appState, files }
+}
+
+export function serializeCanvasScene(scene: CanvasScene): string {
+  return `${JSON.stringify(
+    {
+      type: 'excalidraw',
+      version: 2,
+      source: 'dsh-cowork',
+      elements: scene.elements,
+      appState: scene.appState,
+      files: scene.files,
+    },
+    null,
+    2,
+  )}\n`
+}
+
+export function canvasElementLabel(element: CanvasElement): string {
+  const text = element['text']
+  return typeof text === 'string' ? text : ''
+}
+
+export function checkElementChanges(scene: CanvasScene, changes: readonly ElementChange[]): ElementChangeCheck {
+  const current = byId(scene.elements)
+  const seen = new Set<string>()
+  for (const change of changes) {
+    if (seen.has(change.elementId)) {
+      return { ok: false, error: 'duplicate_element', elementId: change.elementId }
+    }
+    seen.add(change.elementId)
+    if (change.element !== null && change.element.id !== change.elementId) {
+      return { ok: false, error: 'invalid_element', elementId: change.elementId }
+    }
+    if (change.element === null && change.baseVersion === null) {
+      return { ok: false, error: 'invalid_element', elementId: change.elementId }
+    }
+    const existing = current.get(change.elementId)
+    if (change.baseVersion === null) {
+      if (existing !== undefined) return { ok: false, error: 'stale_element', elementId: change.elementId }
+    } else if (existing === undefined || existing.version !== change.baseVersion) {
+      return { ok: false, error: 'stale_element', elementId: change.elementId }
+    }
+  }
+  return { ok: true }
+}
+
+export function applyElementChanges(scene: CanvasScene, changes: readonly ElementChange[]): ElementChangeApply {
+  const check = checkElementChanges(scene, changes)
+  if (!check.ok) return check
+  const elements = [...scene.elements]
+  for (const change of changes) {
+    if (change.element === null) {
+      const index = elements.findIndex((element) => element.id === change.elementId)
+      if (index >= 0) elements.splice(index, 1)
+      continue
+    }
+    if (change.baseVersion === null) {
+      elements.push({ ...change.element, id: change.elementId, version: 1 })
+      continue
+    }
+    const index = elements.findIndex((element) => element.id === change.elementId)
+    if (index >= 0) {
+      elements[index] = { ...change.element, id: change.elementId, version: elements[index].version + 1 }
+    }
+  }
+  return { ok: true, scene: { elements, appState: scene.appState, files: scene.files } }
+}
+
+export function mergeCanvasScenes(base: CanvasScene, ours: CanvasScene, theirs: CanvasScene): CanvasMerge {
+  const baseById = byId(base.elements)
+  const oursById = byId(ours.elements)
+  const theirsById = byId(theirs.elements)
+  const merged = new Map<string, CanvasElement>()
+  const conflicts: string[] = []
+  const ids = new Set<string>([...baseById.keys(), ...oursById.keys(), ...theirsById.keys()])
+
+  for (const id of ids) {
+    const oursChanged = changedFromBase(oursById, baseById, id)
+    const theirsChanged = changedFromBase(theirsById, baseById, id)
+    if (!oursChanged) {
+      const theirsElement = theirsById.get(id)
+      if (theirsElement !== undefined) merged.set(id, theirsElement)
+      continue
+    }
+    if (!theirsChanged) {
+      const oursElement = oursById.get(id)
+      if (oursElement !== undefined) merged.set(id, oursElement)
+      continue
+    }
+    const oursElement = oursById.get(id)
+    const theirsElement = theirsById.get(id)
+    if (oursElement === undefined && theirsElement === undefined) continue
+    if (oursElement !== undefined && theirsElement !== undefined) {
+      if (sameJson(oursElement, theirsElement)) {
+        merged.set(id, oursElement)
+      } else {
+        merged.set(id, {
+          ...oursElement,
+          version: Math.max(oursElement.version, theirsElement.version) + 1,
+        })
+        conflicts.push(id)
+      }
+      continue
+    }
+    if (oursElement !== undefined) merged.set(id, oursElement)
+    conflicts.push(id)
+  }
+
+  const elements: CanvasElement[] = []
+  const emitted = new Set<string>()
+  for (const element of theirs.elements) {
+    const result = merged.get(element.id)
+    if (result !== undefined && !emitted.has(element.id)) {
+      elements.push(result)
+      emitted.add(element.id)
+    }
+  }
+  for (const element of ours.elements) {
+    const result = merged.get(element.id)
+    if (result !== undefined && !emitted.has(element.id)) {
+      elements.push(result)
+      emitted.add(element.id)
+    }
+  }
+
+  return {
+    scene: { elements, appState: ours.appState, files: { ...theirs.files, ...ours.files } },
+    conflicts: conflicts.sort(),
+  }
 }

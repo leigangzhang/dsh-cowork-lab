@@ -58,8 +58,6 @@
  * 四、elementDefinitionRange(source, map, elementId) → { start, end } | null：元素 defineLine 那一行去掉首尾空白后的
  *    范围（UTF-16 下标，end 不含；行尾 '\r' 不算）。元素不存在为 null。工作项用它给图上点出的批注生成文字锚点。
  */
-import { NotImplementedError } from './errors.ts'
-
 export const DIAGRAM_TYPES = ['flowchart', 'sequence', 'unsupported'] as const
 export type DiagramType = (typeof DIAGRAM_TYPES)[number]
 
@@ -80,22 +78,455 @@ export interface DiagramSourceMap {
   readonly elements: readonly DiagramElement[]
 }
 
-export function diagramSourceMap(_source: string): DiagramSourceMap {
-  throw new NotImplementedError('diagramSourceMap（P6）')
+/** ID 记号：Unicode 字母、数字、下划线。 */
+const ID_TOKEN = /[\p{L}\p{N}_]+/uy
+
+/** 节点形状定界符，按规则里的顺序逐个尝试，第一组左右都对上的生效。 */
+const SHAPE_DELIMITERS: readonly (readonly [string, string])[] = [
+  ['(((', ')))'],
+  ['((', '))'],
+  ['([', '])'],
+  ['[[', ']]'],
+  ['[(', ')]'],
+  ['{{', '}}'],
+  ['[/', '/]'],
+  ['[\\', '\\]'],
+  ['[/', '\\]'],
+  ['[\\', '/]'],
+  ['[', ']'],
+  ['(', ')'],
+  ['{', '}'],
+  ['>', ']'],
+]
+
+/** 不参与映射的语句。 */
+const SKIPPED_STATEMENT = /^(?:classDef|class|style|linkStyle|click|direction|accTitle|accDescr)(?=\s|:|$)/u
+
+/** 带文字的连线：文字两侧至少一个空白。 */
+const EDGE_TEXT_FORMS: readonly RegExp[] = [/^--\s+(.+?)\s+-->/u, /^==\s+(.+?)\s+==>/u, /^-\.\s+(.+?)\s+\.->/u]
+
+/** 箭头 /<?(?:-{2,}>?|={2,}>?|-\.+->?)/。 */
+const EDGE_ARROW = /^(?:<?(?:-{2,}>?|={2,}>?|-\.+->?))/u
+
+const SEQUENCE_PARTICIPANT =
+  /^(?:create\s+)?(?:participant|actor)\s+([\p{L}\p{N}_]+)(?:\s+as\s+(.+))?$/u
+
+/** 消息：箭头按从长到短排列，避免 '-->>' 被 '-->' 抢先匹配。 */
+const SEQUENCE_MESSAGE =
+  /^([\p{L}\p{N}_]+)\s*(<<-->>|<<->>|-->>|->>|-->|->|--x|-x|--\)|-\))\s*[+-]?\s*([\p{L}\p{N}_]+)\s*:(.*)$/u
+
+interface MutableElement {
+  readonly elementId: string
+  kind: DiagramElementKind
+  label: string
+  defineLine: number
+  /** 是否已由带形状的出现定过标签。 */
+  shaped: boolean
+  readonly lines: Set<number>
 }
 
-export function elementsAtLine(_map: DiagramSourceMap, _line: number): string[] {
-  throw new NotImplementedError('elementsAtLine（P6）')
+interface NodeRef {
+  readonly id: string
+  readonly label: string | null
+  readonly end: number
 }
 
-export function resolveDiagramElement(_map: DiagramSourceMap, _svgId: string): DiagramElement | null {
-  throw new NotImplementedError('resolveDiagramElement（P6）')
+interface NodeGroup {
+  readonly nodes: readonly NodeRef[]
+  readonly end: number
+}
+
+interface EdgeToken {
+  readonly label: string | null
+  readonly end: number
+}
+
+interface ChainStep {
+  readonly right: readonly NodeRef[]
+  readonly label: string | null
+}
+
+interface Chain {
+  readonly first: readonly NodeRef[]
+  readonly steps: readonly ChainStep[]
+}
+
+function splitLines(source: string): string[] {
+  return source.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
+}
+
+function skipSpaces(text: string, pos: number): number {
+  let cursor = pos
+  while (cursor < text.length && /\s/u.test(text[cursor])) cursor += 1
+  return cursor
+}
+
+function matchId(text: string, pos: number): { readonly id: string; readonly end: number } | null {
+  ID_TOKEN.lastIndex = pos
+  const match = ID_TOKEN.exec(text)
+  if (match === null) return null
+  return { id: match[0], end: pos + match[0].length }
+}
+
+/** 标签：去首尾空白；整段被一对双引号包住时去掉引号再 trim。 */
+function cleanLabel(raw: string): string {
+  let label = raw.trim()
+  if (label.length >= 2 && label.startsWith('"') && label.endsWith('"')) label = label.slice(1, -1).trim()
+  return label
+}
+
+function parseNodeRef(text: string, pos: number): NodeRef | null {
+  const token = matchId(text, pos)
+  if (token === null) return null
+  let end = token.end
+  let label: string | null = null
+  for (const [left, right] of SHAPE_DELIMITERS) {
+    if (!text.startsWith(left, end)) continue
+    const close = text.indexOf(right, end + left.length)
+    if (close < 0) continue
+    label = cleanLabel(text.slice(end + left.length, close))
+    end = close + right.length
+    break
+  }
+  if (label !== null) {
+    const className = /^:::[^\s;&|]+/u.exec(text.slice(end))
+    if (className !== null) end += className[0].length
+  }
+  return { id: token.id, label, end }
+}
+
+function parseNodeGroup(text: string, pos: number): NodeGroup | null {
+  let cursor = skipSpaces(text, pos)
+  const first = parseNodeRef(text, cursor)
+  if (first === null) return null
+  const nodes: NodeRef[] = [first]
+  cursor = first.end
+  for (;;) {
+    const amp = skipSpaces(text, cursor)
+    if (text[amp] !== '&') break
+    const next = parseNodeRef(text, skipSpaces(text, amp + 1))
+    if (next === null) return null
+    nodes.push(next)
+    cursor = next.end
+  }
+  return { nodes, end: cursor }
+}
+
+function parseEdge(text: string, pos: number): EdgeToken | null {
+  const rest = text.slice(pos)
+  for (const form of EDGE_TEXT_FORMS) {
+    const match = form.exec(rest)
+    if (match !== null) {
+      const label = match[1].trim()
+      return { label: label === '' ? null : label, end: pos + match[0].length }
+    }
+  }
+  const arrow = EDGE_ARROW.exec(rest)
+  if (arrow === null) return null
+  const token = arrow[0]
+  let end = pos + token.length
+  // '--x'、'--o' 是不支持的箭头结尾，整条语句按解析不完处理。
+  const next = text[end]
+  if (!token.endsWith('>') && (next === 'x' || next === 'o')) return null
+  let label: string | null = null
+  if (text[end] === '|') {
+    const close = text.indexOf('|', end + 1)
+    if (close < 0) return null
+    const raw = text.slice(end + 1, close).trim()
+    label = raw === '' ? null : raw
+    end = close + 1
+  }
+  return { label, end }
+}
+
+function parseChain(text: string): Chain | null {
+  const first = parseNodeGroup(text, 0)
+  if (first === null) return null
+  let cursor = first.end
+  const steps: ChainStep[] = []
+  for (;;) {
+    cursor = skipSpaces(text, cursor)
+    if (cursor >= text.length) break
+    const edge = parseEdge(text, cursor)
+    if (edge === null) return null
+    const right = parseNodeGroup(text, edge.end)
+    if (right === null) return null
+    steps.push({ right: right.nodes, label: edge.label })
+    cursor = right.end
+  }
+  return { first: first.nodes, steps }
+}
+
+/** 按不在 [] () {} 或双引号里的 ';' 切语句，去首尾空白、丢掉空语句。 */
+function splitStatements(text: string): string[] {
+  const parts: string[] = []
+  let start = 0
+  let depth = 0
+  let quoted = false
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (quoted && char === '\\') {
+      index += 1
+      continue
+    }
+    if (char === '"') {
+      quoted = !quoted
+      continue
+    }
+    if (quoted) continue
+    if (char === '[' || char === '(' || char === '{') depth += 1
+    else if (char === ']' || char === ')' || char === '}') {
+      if (depth > 0) depth -= 1
+    } else if (char === ';' && depth === 0) {
+      parts.push(text.slice(start, index))
+      start = index + 1
+    }
+  }
+  parts.push(text.slice(start))
+  return parts.map((part) => part.trim()).filter((part) => part !== '')
+}
+
+function parseSubgraph(statement: string): { readonly id: string; readonly label: string | null } | null {
+  const rest = statement.slice('subgraph'.length)
+  const start = skipSpaces(rest, 0)
+  const token = matchId(rest, start)
+  if (token === null) return null
+  const labelStart = skipSpaces(rest, token.end)
+  if (labelStart >= rest.length) return { id: token.id, label: null }
+  if (rest[labelStart] !== '[') return null
+  const close = rest.indexOf(']', labelStart + 1)
+  if (close < 0) return null
+  if (rest.slice(close + 1).trim() !== '') return null
+  return { id: token.id, label: cleanLabel(rest.slice(labelStart + 1, close)) }
+}
+
+function toDiagramElement(element: MutableElement): DiagramElement {
+  return {
+    elementId: element.elementId,
+    kind: element.kind,
+    label: element.label,
+    defineLine: element.defineLine,
+    lines: [...element.lines].sort((a, b) => a - b),
+  }
+}
+
+function parseFlowchart(lines: readonly string[], headerIndex: number): readonly DiagramElement[] {
+  const elements = new Map<string, MutableElement>()
+  const order: string[] = []
+  /** 未关闭的 subgraph；null 表示形式不认识、只为配对 end 而压栈。 */
+  const stack: (string | null)[] = []
+
+  const touchNode = (node: NodeRef, line: number): void => {
+    const existing = elements.get(node.id)
+    if (existing !== undefined) {
+      if (existing.kind === 'cluster') {
+        existing.lines.add(line)
+        return
+      }
+      if (existing.kind !== 'node') return
+      existing.lines.add(line)
+      if (node.label !== null && !existing.shaped) {
+        existing.label = node.label
+        existing.defineLine = line
+        existing.shaped = true
+      }
+      return
+    }
+    elements.set(node.id, {
+      elementId: node.id,
+      kind: 'node',
+      label: node.label ?? node.id,
+      defineLine: line,
+      shaped: node.label !== null,
+      lines: new Set([line]),
+    })
+    order.push(node.id)
+  }
+
+  const openSubgraph = (id: string | null, label: string | null, line: number): void => {
+    stack.push(id)
+    if (id === null) return
+    const existing = elements.get(id)
+    if (existing !== undefined) {
+      if (existing.kind === 'node') {
+        existing.kind = 'cluster'
+        existing.label = label ?? id
+        existing.defineLine = line
+        existing.shaped = true
+      }
+      existing.lines.add(line)
+      return
+    }
+    elements.set(id, {
+      elementId: id,
+      kind: 'cluster',
+      label: label ?? id,
+      defineLine: line,
+      shaped: true,
+      lines: new Set([line]),
+    })
+    order.push(id)
+  }
+
+  const closeSubgraph = (line: number): void => {
+    const id = stack.pop()
+    if (id === undefined || id === null) return
+    elements.get(id)?.lines.add(line)
+  }
+
+  const touchEdge = (left: string, right: string, label: string | null, line: number): void => {
+    const elementId = `L_${left}_${right}`
+    const existing = elements.get(elementId)
+    if (existing !== undefined) {
+      existing.lines.add(line)
+      if (existing.kind === 'edge' && existing.label === '' && label !== null) existing.label = label
+      return
+    }
+    elements.set(elementId, {
+      elementId,
+      kind: 'edge',
+      label: label ?? '',
+      defineLine: line,
+      shaped: true,
+      lines: new Set([line]),
+    })
+    order.push(elementId)
+  }
+
+  const processStatement = (statement: string, line: number): void => {
+    if (SKIPPED_STATEMENT.test(statement)) return
+    if (statement === 'end') {
+      closeSubgraph(line)
+      return
+    }
+    if (/^subgraph(?:\s|$)/u.test(statement)) {
+      const subgraph = parseSubgraph(statement)
+      if (subgraph === null) stack.push(null)
+      else openSubgraph(subgraph.id, subgraph.label, line)
+      return
+    }
+    const chain = parseChain(statement)
+    if (chain === null) return
+    for (const node of chain.first) touchNode(node, line)
+    let left = chain.first
+    for (const step of chain.steps) {
+      for (const node of step.right) touchNode(node, line)
+      for (const from of left) {
+        for (const to of step.right) touchEdge(from.id, to.id, step.label, line)
+      }
+      left = step.right
+    }
+  }
+
+  const emit = (text: string, line: number): void => {
+    for (const statement of splitStatements(text)) processStatement(statement, line)
+  }
+
+  const header = lines[headerIndex]
+  const headerSemicolon = header.indexOf(';')
+  if (headerSemicolon >= 0) emit(header.slice(headerSemicolon + 1), headerIndex + 1)
+  for (let index = headerIndex + 1; index < lines.length; index += 1) emit(lines[index], index + 1)
+
+  const result: DiagramElement[] = []
+  for (const id of order) {
+    const element = elements.get(id)
+    if (element !== undefined) result.push(toDiagramElement(element))
+  }
+  return result
+}
+
+function parseSequence(lines: readonly string[], start: number): readonly DiagramElement[] {
+  const elements = new Map<string, MutableElement>()
+  const order: string[] = []
+
+  const touch = (id: string, label: string | null, line: number, declared: boolean): void => {
+    const existing = elements.get(id)
+    if (existing === undefined) {
+      elements.set(id, {
+        elementId: id,
+        kind: 'participant',
+        label: label ?? id,
+        defineLine: line,
+        shaped: true,
+        lines: new Set([line]),
+      })
+      order.push(id)
+      return
+    }
+    existing.lines.add(line)
+    // 后面再声明不改 defineLine 和顺序；带别名时更新 label。
+    if (declared && label !== null) existing.label = label
+  }
+
+  for (let index = start; index < lines.length; index += 1) {
+    const statement = lines[index].trim()
+    if (statement === '') continue
+    const participant = SEQUENCE_PARTICIPANT.exec(statement)
+    if (participant !== null) {
+      const alias = participant[2] === undefined ? null : participant[2].trim()
+      touch(participant[1], alias === '' ? null : alias, index + 1, true)
+      continue
+    }
+    const message = SEQUENCE_MESSAGE.exec(statement)
+    if (message !== null) {
+      touch(message[1], null, index + 1, false)
+      touch(message[3], null, index + 1, false)
+    }
+  }
+
+  const result: DiagramElement[] = []
+  for (const id of order) {
+    const element = elements.get(id)
+    if (element !== undefined) result.push(toDiagramElement(element))
+  }
+  return result
+}
+
+export function diagramSourceMap(source: string): DiagramSourceMap {
+  const lines = splitLines(source)
+  let headerIndex = -1
+  for (let index = 0; index < lines.length; index += 1) {
+    const trimmed = lines[index].trim()
+    if (trimmed === '' || trimmed.startsWith('%%')) continue
+    headerIndex = index
+    break
+  }
+  if (headerIndex < 0) return { type: 'unsupported', elements: [] }
+  const header = lines[headerIndex].trim()
+  if (/^sequenceDiagram(?=\s|;|$)/u.test(header)) {
+    return { type: 'sequence', elements: parseSequence(lines, headerIndex + 1) }
+  }
+  if (!/^(?:flowchart|graph)(?=\s|;|$)/u.test(header)) return { type: 'unsupported', elements: [] }
+  return { type: 'flowchart', elements: parseFlowchart(lines, headerIndex) }
+}
+
+export function elementsAtLine(map: DiagramSourceMap, line: number): string[] {
+  return map.elements.filter((element) => element.lines.includes(line)).map((element) => element.elementId)
+}
+
+export function resolveDiagramElement(map: DiagramSourceMap, svgId: string): DiagramElement | null {
+  const exact = map.elements.find((element) => element.elementId === svgId)
+  if (exact !== undefined) return exact
+  const match = /^(L_.+)_\d+$/u.exec(svgId)
+  if (match === null) return null
+  return map.elements.find((element) => element.kind === 'edge' && element.elementId === match[1]) ?? null
 }
 
 export function elementDefinitionRange(
-  _source: string,
-  _map: DiagramSourceMap,
-  _elementId: string,
+  source: string,
+  map: DiagramSourceMap,
+  elementId: string,
 ): { readonly start: number; readonly end: number } | null {
-  throw new NotImplementedError('elementDefinitionRange（P6）')
+  const element = map.elements.find((candidate) => candidate.elementId === elementId)
+  if (element === undefined) return null
+  const lines = source.split('\n')
+  const index = element.defineLine - 1
+  const raw = lines[index]
+  if (raw === undefined) return null
+  const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+  const start = line.length - line.trimStart().length
+  const end = line.trimEnd().length
+  let offset = 0
+  for (let previous = 0; previous < index; previous += 1) offset += lines[previous].length + 1
+  return { start: offset + start, end: offset + end }
 }
