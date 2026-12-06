@@ -23,7 +23,7 @@
 - 合并下放：主题在 R5 合并锁内按合并许可自行合并（改动在 ownedScope 内、门禁全绿、head 评审 pass、低敏感）；跨主题交叉修改上报 master，二选一：排序或集成任务。
 - 不自动重启宿主或中止回合；无响应先自动询问一次，仍无回应才上报。
 - 用户中途插话分三类：授权/决定原话转发；长期规则写成 policies（rev+1）、能用配置强制就改配置、同步在跑会话；新需求交规划器出补丁。
-- 新增工具：cowork_plan（propose/import/replan/policy/approve/pause/resume/cancel/status；replan 为 P5 加）、cowork_plan_submit、cowork_task_report、cowork_message。支持导入外部计划。
+- 新增工具：cowork_plan（propose/import/replan/policy/approve/pause/resume/cancel/status；replan 为 P5 加）、cowork_plan_submit、cowork_task_report、cowork_message、cowork_work_item（P5 加，主题对工作项 suggest / reply）。lab 里工具数不卡 5 个（2026-12-06 用户定），迁回时再改 dsh-cowork 的 KI-49。支持导入外部计划。
 - 已知现有漏洞：子代理可经 cowork_project_init takeOver 抢走 master，工具入口要按 delegationDepth 加门禁。
 
 ## 已定的界面决定
@@ -94,7 +94,7 @@ Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/qu
 | P2 看门狗与消息总线 | [docs/handoff/P2.md](handoff/P2.md) | 完成（2026-12-05）：看门狗、对账、消息总线、统一收件箱、运行参数、项目记忆、浏览器内实时推送；check 367/367，e2e 52/52 |
 | P3 计划可视化 | [docs/handoff/P3.md](handoff/P3.md) | 完成（2026-12-05）：列表、甘特、DAG（默认）与运行观测；check 399/399，e2e 85/85（darwin；linux 基线待补） |
 | P4 工作项迁右侧栏 | [docs/handoff/P4.md](handoff/P4.md) | 完成（2026-12-05）：右侧栏标签、批注层、建议模式（修订视图）、CodeMirror 块内编辑；Crepe 试做后不采用；check 447/447，e2e 117（darwin；linux 基线待补） |
-| P5 规划器与重规划 | [docs/handoff/P5.md](handoff/P5.md) | 完成（2026-12-05）：补丁计算与提案、合并许可、cowork_plan replan、DAG 补丁预览；check 525/525，e2e 125（darwin）；建议入口待用户定 |
+| P5 规划器与重规划 | [docs/handoff/P5.md](handoff/P5.md) | 完成（2026-12-05）：补丁计算与提案、合并许可、cowork_plan replan、DAG 补丁预览；check 531/531，e2e 125（darwin + linux）；第五个工具 cowork_work_item（2026-12-06 用户定） |
 | P6 增强 | [docs/handoff/P6.md](handoff/P6.md) | 未开始：开工起点已写 |
 
 写法：
