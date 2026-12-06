@@ -6,6 +6,7 @@ export type { Ticker } from './ticker.ts'
 export type { KvStore } from './kv-store.ts'
 export type { PanelPublisher } from './publisher.ts'
 export type { TopicDirectory } from './topic-directory.ts'
+export type { MergeHost } from './merge-host.ts'
 
 import type { Clock } from './clock.ts'
 import type { EventLog } from './event-log.ts'

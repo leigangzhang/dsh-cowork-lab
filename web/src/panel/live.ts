@@ -19,11 +19,12 @@
  * 再用 projectEvents 折叠后续事件，不另写一套状态。
  */
 import { useEffect, useState } from 'react'
-import { createMemoryPorts } from '../../../src/adapters/memory/index.ts'
+import { createMemoryPorts, MemoryMergeHost } from '../../../src/adapters/memory/index.ts'
 import {
   activityEntries,
   anchorFromRange,
   createInboxResolver,
+  createMergeFlow,
   createOrchestrator,
   createPatchCommands,
   createPlanStore,
@@ -497,6 +498,8 @@ export function createLiveCore(
   options: { readonly demoPatch?: boolean; readonly diagramError?: boolean; readonly studio?: boolean } = {},
 ): LiveCore {
   const diagramError = options.diagramError ?? demoFlag('diagramError')
+  // P7：?merge=1 时评审通过后停在 merge_ready，由模拟的合并锁与 git 合并（T1 走完整条合并流程）。
+  const mergeDemo = demoFlag('merge')
   const ports = createMemoryPorts(START)
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
@@ -523,7 +526,9 @@ export function createLiveCore(
     newAssignmentId: () => `A${++assignmentSeq}`,
     newMsgId: () => `M${++messageSeq}`,
     newInboxItemId,
+    deferMerge: mergeDemo,
   })
+  const mergeFlow = createMergeFlow({ projectId: PROJECT_ID, ports, store, mergeHost: new MemoryMergeHost(), newInboxItemId })
   const reconciler = createReconciler({ projectId: PROJECT_ID, ports, store, newInboxItemId })
   const resolver: InboxResolver = createInboxResolver({ projectId: PROJECT_ID, ports, store })
   const patches: PatchCommands = createPatchCommands({
@@ -1026,6 +1031,51 @@ export function createLiveCore(
       if (submitted.status !== 'proposed') {
         throw new Error(`live 工作室重规划未成为提案：${submitted.status}`)
       }
+    }
+
+    // P7 合并演示（?merge=1）：T1 收到回答后完成、评审通过、经合并锁合并。
+    if (mergeDemo) {
+      const before = await store.snapshot()
+      const blockedItem = [...before.inbox.values()].find((item) => item.taskId === BLOCKED_TASK && item.resolvedAt === null)
+      if (blockedItem === undefined) throw new Error('live 合并演示：找不到 T1 的受阻条目')
+      ports.clock.advance(2 * 60)
+      await resolver.resolve({ itemId: blockedItem.itemId, actionId: 'answer', note: '标题带来源计划的名称' })
+      ports.clock.advance(3 * 60)
+      await orchestrator.taskReport(
+        { topicId: blocked.topicId, sessionId: blocked.sessionId },
+        {
+          kind: 'done',
+          taskId: BLOCKED_TASK,
+          planRev: imported.rev ?? 1,
+          body: '收件箱统一来源完成',
+          handoff: {
+            summary: '三种来源合进同一个收件箱',
+            head: 'lab-inbox-head',
+            changedPaths: ['web/src/panel/inbox.tsx'],
+            commands: [{ command: 'npm run check', exitCode: 0 }],
+            openQuestions: [],
+            outputs: [],
+          },
+        },
+      )
+      ports.clock.advance(1 * 60)
+      await orchestrator.recordReview(BLOCKED_TASK, 'pass', '')
+      const ready = await store.snapshot()
+      const task = ready.tasks.get(BLOCKED_TASK)
+      const feature = task === undefined ? undefined : ready.features.get(task.featureId)
+      if (task === undefined || feature === undefined) throw new Error('live 合并演示：T1 不在快照里')
+      const merged = await mergeFlow.merge({
+        task,
+        feature,
+        head: 'lab-inbox-head',
+        changedPaths: ['web/src/panel/inbox.tsx'],
+        gates: [{ command: 'npm run check', exitCode: 0 }],
+        requiredGates: ['npm run check'],
+        review: { head: 'lab-inbox-head', verdict: 'pass' },
+        otherFeatures: [...ready.features.values()],
+        inFlight: [],
+      })
+      if (merged.status !== 'merged') throw new Error(`live 合并演示未合并：${merged.status}`)
     }
 
     // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。

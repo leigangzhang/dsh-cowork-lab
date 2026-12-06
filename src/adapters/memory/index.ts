@@ -2,8 +2,8 @@
  * 内存适配器：原型与单测用。全部状态在进程内，可以丢弃，不迁回 dsh-cowork。
  * 时钟手动推进；ticker 由测试或宿主模拟显式触发。
  */
-import type { DomainEvent, IsoTime, NewDomainEvent, PanelStreamEvent, ProjectId, SessionId, TopicId } from '../../protocol/index.ts'
-import type { Clock, EventLog, KvStore, ObservedSession, PanelPublisher, Ports, SessionHost, Ticker } from '../../ports/index.ts'
+import type { DomainEvent, IsoTime, NewDomainEvent, PanelStreamEvent, ProjectId, RepoPath, SessionId, TaskId, TopicId } from '../../protocol/index.ts'
+import type { Clock, EventLog, KvStore, MergeHost, ObservedSession, PanelPublisher, Ports, SessionHost, Ticker } from '../../ports/index.ts'
 
 export class ManualClock implements Clock {
   #now: number
@@ -175,5 +175,33 @@ export function createMemoryPorts(start?: IsoTime): MemoryPorts {
     ticker: new ManualTicker(),
     kv: new MemoryKvStore(),
     publisher: new MemoryPublisher(),
+  }
+}
+
+/** 合并端口的内存模拟（P7）：项目级锁；conflicts 里登记的 head 合并时报冲突，其余成功，提交号 merge-1、merge-2…。 */
+export class MemoryMergeHost implements MergeHost {
+  holder: TaskId | null = null
+  readonly conflicts = new Map<string, readonly RepoPath[]>()
+  readonly merged: Array<{ readonly taskId: TaskId; readonly head: string; readonly commit: string }> = []
+
+  async acquire(taskId: TaskId): Promise<boolean> {
+    if (this.holder !== null && this.holder !== taskId) return false
+    this.holder = taskId
+    return true
+  }
+
+  async release(taskId: TaskId): Promise<void> {
+    if (this.holder === taskId) this.holder = null
+  }
+
+  async merge(input: { readonly taskId: TaskId; readonly head: string }): Promise<
+    { readonly ok: true; readonly commit: string } | { readonly ok: false; readonly conflicts: readonly RepoPath[] }
+  > {
+    if (this.holder !== input.taskId) throw new Error(`合并前要先拿锁：${input.taskId}`)
+    const conflicts = this.conflicts.get(input.head)
+    if (conflicts !== undefined) return { ok: false, conflicts }
+    const commit = `merge-${this.merged.length + 1}`
+    this.merged.push({ taskId: input.taskId, head: input.head, commit })
+    return { ok: true, commit }
   }
 }
