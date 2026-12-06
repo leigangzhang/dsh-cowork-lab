@@ -11,6 +11,8 @@
  * 4. 再 +10 分钟对账 → T3 疑似停滞，进收件箱「疑似停滞」；
  * 5. T-0039：T3 产出一份图表工作项 W2（7 节点流程图 + 一条会把源码改坏的文字建议；
  *    `?demo=live&diagramError=1` 时 W2 直接是错误源码，用于没有旧预览的错误态）。
+ * 6. T-0040：T2 产出一份画布工作项 W3（9 个元素，一条按元素建议 + 一条元素批注；
+ *    `?demo=live&canvasThumbnail=1` 停在缩略图态，供截图基线使用）。
  *
  * 推送：publisher 的每条 { type: 'event' } 经 SimulatedEventStream.emit 推给面板；hello 的 seq 取
  * 种子跑完后的快照 seq（协议第 6 节：先拉快照再续传）。面板用 {@link useLivePanel} 从快照建投影，
@@ -34,6 +36,7 @@ import {
   patchNotices,
   projectEvents,
   projectWorkItems,
+  serializeCanvasScene,
   workItemView,
   type InboxResolver,
   type PatchCommands,
@@ -48,6 +51,7 @@ import {
   DEFAULT_RUN_PARAMS,
   PROTOCOL_VERSION,
   type DomainEvent,
+  type ElementSuggestion,
   type FeatureDraft,
   type InboxItemId,
   type IsoTime,
@@ -67,6 +71,8 @@ import {
   type WorkItem,
   type WorkItemId,
   type WorkItemView,
+  type AnnotationThread,
+  type CanvasElement,
 } from '../../../src/protocol/index.ts'
 import type { SimulatedEventStream } from '../host/host-sim.ts'
 import { MemoryTopicDirectory } from '../host/memory-topics.ts'
@@ -133,7 +139,7 @@ const BOARD_DOC = [
 
 /** T-0039 的种子：T3 产出的图表工作项（7 节点、2 分组、带文字的连线）。 */
 const DIAGRAM_WORK_ITEM: WorkItemId = 'W2'
-const DIAGRAM_DOC_PATH = 'docs/p6-runtime-flow.md'
+const DIAGRAM_DOC_PATH = 'docs/p6-runtime-flow.mmd'
 const DIAGRAM_SUGGESTED_QUOTE = 'D[追加事件]'
 const DIAGRAM_TEXT = [
   'flowchart TD',
@@ -158,6 +164,123 @@ function demoFlag(name: string): boolean {
   if (typeof window === 'undefined') return false
   return new URLSearchParams(window.location.search).get(name) === '1'
 }
+
+function canvasSeed(id: string): number {
+  let hash = 0
+  for (let index = 0; index < id.length; index++) hash = (Math.imul(hash, 31) + id.charCodeAt(index)) >>> 0
+  return hash
+}
+
+function canvasBase(
+  id: string,
+  type: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): CanvasElement {
+  const seed = canvasSeed(id)
+  return {
+    id,
+    type,
+    x,
+    y,
+    width,
+    height,
+    angle: 0,
+    strokeColor: '#1f2329',
+    backgroundColor: '#eef1f5',
+    fillStyle: 'solid',
+    strokeWidth: 2,
+    strokeStyle: 'solid',
+    roughness: 1,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: { type: 3 },
+    seed,
+    version: 1,
+    versionNonce: seed,
+    isDeleted: false,
+    boundElements: [],
+    updated: 1,
+    link: null,
+    locked: false,
+  }
+}
+
+function canvasRect(id: string, x: number, y: number, width: number, height: number): CanvasElement {
+  return canvasBase(id, 'rectangle', x, y, width, height)
+}
+
+function canvasText(
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  text: string,
+): CanvasElement {
+  return {
+    ...canvasBase(id, 'text', x, y, width, height),
+    backgroundColor: 'transparent',
+    roundness: null,
+    text,
+    originalText: text,
+    fontSize: 18,
+    fontFamily: 2,
+    textAlign: 'left',
+    verticalAlign: 'top',
+    containerId: null,
+    lineHeight: 1.25,
+  }
+}
+
+function canvasArrow(
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  points: readonly (readonly number[])[],
+): CanvasElement {
+  return {
+    ...canvasBase(id, 'arrow', x, y, width, height),
+    backgroundColor: 'transparent',
+    roundness: { type: 2 },
+    points,
+    lastCommittedPoint: null,
+    startBinding: null,
+    endBinding: null,
+    startArrowhead: null,
+    endArrowhead: 'arrow',
+  }
+}
+
+/** T-0040 的种子：T2 产出的画布工作项（9 个元素，含文字、两个箭头）。 */
+const CANVAS_WORK_ITEM: WorkItemId = 'W3'
+const CANVAS_DOC_PATH = 'docs/p6-inbox-sketch.excalidraw'
+const CANVAS_BOX_A = canvasRect('box-a', 40, 80, 160, 80)
+const CANVAS_TEXT_A = canvasText('text-a', 60, 105, 120, 30, '主题上报')
+const CANVAS_BOX_B = canvasRect('box-b', 280, 80, 160, 80)
+const CANVAS_TEXT_B = canvasText('text-b', 300, 105, 120, 30, '统一收件箱')
+const CANVAS_BOX_C = canvasRect('box-c', 520, 80, 160, 80)
+const CANVAS_TEXT_C = canvasText('text-c', 540, 105, 120, 30, '用户处置')
+const CANVAS_TEXT = serializeCanvasScene({
+  elements: [
+    canvasText('title', 40, 20, 200, 30, '收件箱流程'),
+    CANVAS_BOX_A,
+    CANVAS_TEXT_A,
+    CANVAS_BOX_B,
+    CANVAS_TEXT_B,
+    CANVAS_BOX_C,
+    CANVAS_TEXT_C,
+    canvasArrow('arrow-1', 200, 120, 80, 0, [[0, 0], [80, 0]]),
+    canvasArrow('arrow-2', 440, 120, 80, 0, [[0, 0], [80, 0]]),
+  ],
+  appState: {},
+  files: {},
+})
 
 function taskContract(input: {
   readonly objective: string
@@ -705,6 +828,108 @@ export function createLiveCore(
       }])
       for (const event of suggestionEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     }
+
+    // T-0040 的种子：T2 产出一份画布工作项，并挂到任务的 workItemId 上。
+    const canvasTask = (await store.snapshot()).tasks.get('T2')
+    if (canvasTask === undefined) throw new Error('live 种子任务不存在：T2')
+    const canvasItem: WorkItem = {
+      workItemId: CANVAS_WORK_ITEM,
+      planId: PLAN_ID,
+      taskId: 'T2',
+      title: '收件箱草图',
+      path: CANVAS_DOC_PATH,
+      kind: 'canvas',
+      text: CANVAS_TEXT,
+      revision: 1,
+      createdAt: itemNow,
+      updatedAt: itemNow,
+    }
+    const canvasEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'workitem.created',
+      actor: 'topic',
+      payload: { item: canvasItem },
+    }])
+    for (const event of canvasEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    const canvasPlan = (await store.snapshot()).plans.get(PLAN_ID)
+    if (canvasPlan === undefined) throw new Error(`live 种子计划不存在：${PLAN_ID}`)
+    const linkedCanvasTask: Task = {
+      ...canvasTask,
+      workItemId: canvasItem.workItemId,
+      planRev: canvasPlan.rev + 1,
+    }
+    const canvasLinkEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'plan.patched',
+      actor: 'topic',
+      payload: {
+        planId: PLAN_ID,
+        fromRev: canvasPlan.rev,
+        toRev: canvasPlan.rev + 1,
+        patch: {
+          planId: PLAN_ID,
+          baseRev: canvasPlan.rev,
+          reason: `关联工作项 ${canvasItem.workItemId}`,
+          ops: [],
+        },
+        features: [],
+        tasks: [linkedCanvasTask],
+      },
+    }])
+    for (const event of canvasLinkEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    // 固定建议 / 批注 id，不占 newSuggestionId / newThreadId 的序号（W1 的运行时建议从 SG3 开始，批注从 TH2 开始）。
+    const canvasSuggestion: ElementSuggestion = {
+      suggestionId: 'SG-canvas-demo',
+      workItemId: canvasItem.workItemId,
+      threadId: null,
+      changes: [
+        { elementId: 'box-a', baseVersion: 1, element: { ...CANVAS_BOX_A, x: 60 } },
+        { elementId: 'text-a', baseVersion: 1, element: { ...CANVAS_TEXT_A, x: 80 } },
+      ],
+      author: 'topic',
+      rationale: '把入口框和文字一起右移，和后面的箭头对齐。',
+      status: 'open',
+      createdAt: itemNow,
+      resolvedAt: null,
+    }
+    const canvasSuggestionEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'suggestion.elements_proposed',
+      actor: 'topic',
+      payload: { suggestion: canvasSuggestion },
+    }])
+    for (const event of canvasSuggestionEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    const canvasThread: AnnotationThread = {
+      threadId: 'TH-canvas-demo',
+      workItemId: canvasItem.workItemId,
+      anchor: null,
+      element: { elementId: 'box-b', label: '统一收件箱', revision: 1 },
+      anchorStatus: 'exact',
+      comments: [{
+        commentId: 'C-canvas-demo',
+        author: 'user',
+        body: '这个框能再宽一点吗？',
+        createdAt: itemNow,
+      }],
+      resolved: false,
+      askedAt: null,
+      askedSessionId: null,
+      createdAt: itemNow,
+    }
+    const canvasThreadEvents = await ports.events.append([{
+      at: itemNow,
+      projectId: PROJECT_ID,
+      type: 'annotation.added',
+      actor: 'user',
+      payload: { thread: canvasThread },
+    }])
+    for (const event of canvasThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
     // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。
     if (options.demoPatch === true) {

@@ -15,6 +15,11 @@ export interface WorkItemActions {
   propose(anchor: TextAnchor, replacement: string, threadId: string | null): Promise<{ readonly suggestionId: string }>
   resolveSuggestion(suggestionId: string, accept: boolean): Promise<{ readonly revision: number }>
   revise(baseRevision: number, text: string): Promise<{ readonly revision: number }>
+  /** P6：画布保存；版本落后时由核心按元素三方合并。 */
+  reviseCanvas(
+    baseRevision: number,
+    text: string,
+  ): Promise<{ readonly revision: number; readonly mergedFrom: number | null; readonly conflicts: readonly string[] }>
 }
 
 /** 面板里的操作都以用户身份发出。 */
@@ -30,6 +35,7 @@ export function workItemActions(commands: WorkItemCommands, workItemId: WorkItem
       commands.propose({ workItemId, anchor, replacement, author: 'user', threadId, rationale: '' }),
     resolveSuggestion: (suggestionId, accept) => commands.resolveSuggestion({ suggestionId, accept }),
     revise: (baseRevision, text) => commands.revise({ workItemId, baseRevision, text, source: 'user' }),
+    reviseCanvas: (baseRevision, text) => commands.reviseCanvas({ workItemId, baseRevision, text }),
   }
 }
 

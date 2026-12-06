@@ -1,0 +1,1073 @@
+/**
+ * 画布工作项（P6，T-0040）：Excalidraw 查看 / 编辑、缩略图秒开、按元素建议、元素批注。
+ *
+ * - 查看 / 编辑两态：查看用 viewModeEnabled；编辑时用户改动经 800ms 防抖调用
+ *   reviseCanvas({ baseRevision: 打开时的版本, text: serializeAsJSON(...) })，只有真的动过元素才保存。
+ * - 缩略图：Excalidraw 懒加载，加载完成前先用场景元素的包围盒画轻量 SVG；`?canvasThumbnail=1`
+ *   停在缩略图态，供截图基线使用。
+ * - 按元素建议：列出 open / stale 的 ElementSuggestion；悬停用覆盖层框出涉及元素；接受 / 拒绝走
+ *   resolveSuggestion。stale 显示「已失效」且不可操作。
+ * - 元素批注：选中元素后「批注」→ addElementAnnotation；圆点画在元素右上角，随平移缩放更新。
+ *   元素已删除的批注收在「元素已删除」分组。
+ * - 字体：EXCALIDRAW_ASSET_PATH 指向本地 /excalidraw-assets/（scripts/build.mjs 从包里复制字体），
+ *   e2e 拦截并断言没有外网请求。
+ */
+import type {
+  AppState,
+  BinaryFiles,
+  ExcalidrawImperativeAPI,
+  ExcalidrawInitialDataState,
+  NormalizedZoomValue,
+} from '@excalidraw/excalidraw/types'
+import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
+// Excalidraw 的 CSS 没有类型声明；esbuild 以 text 载入，运行时挂一次 <style>。
+import excalidrawCssText from '@excalidraw/excalidraw/index.css'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react'
+import type { AnnotationThread, CanvasElement, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
+import { canvasElementLabel, parseCanvasScene, WorkItemError, type CanvasScene } from '../../../src/core/index.ts'
+import { Button } from '../shared/ui/button.tsx'
+import { Chip } from '../shared/ui/chip.tsx'
+import { EmptyState } from '../shared/ui/empty-state.tsx'
+import { Input } from '../shared/ui/field.tsx'
+import { formatClock } from './plan-view-data.ts'
+import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
+
+type ExcalidrawModule = typeof import('@excalidraw/excalidraw')
+
+const ASSET_PATH = typeof window === 'undefined'
+  ? '/excalidraw-assets/'
+  : new URL('excalidraw-assets/', window.location.href).toString()
+const THUMBNAIL_MIN_MS = 450
+const SAVE_DEBOUNCE_MS = 800
+const SIDE_BY_SIDE_MIN_WIDTH = 900
+const STYLE_SELECTOR = 'style[data-cwl-css="excalidraw"]'
+
+const AUTHOR_LABEL: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
+
+interface CanvasViewport {
+  readonly scrollX: number
+  readonly scrollY: number
+  readonly zoom: number
+  readonly offsetLeft: number
+  readonly offsetTop: number
+}
+
+const DEFAULT_VIEWPORT: CanvasViewport = { scrollX: 24, scrollY: 24, zoom: 1, offsetLeft: 0, offsetTop: 0 }
+
+function thumbnailOnly(): boolean {
+  return typeof window !== 'undefined'
+    && new URLSearchParams(window.location.search).get('canvasThumbnail') === '1'
+}
+
+/** 把 Excalidraw 的字体请求固定到本地；esm.sh 兜底地址在 e2e 里会被拦截。 */
+function ensureExcalidrawAssets(): void {
+  if (typeof window === 'undefined') return
+  const target = window as Window & { EXCALIDRAW_ASSET_PATH?: string }
+  target.EXCALIDRAW_ASSET_PATH = ASSET_PATH
+}
+
+function ensureExcalidrawStyles(): void {
+  if (typeof document === 'undefined') return
+  if (document.head.querySelector(STYLE_SELECTOR) !== null) return
+  const tag = document.createElement('style')
+  tag.dataset.cwlCss = 'excalidraw'
+  // CSS 里的 @font-face 是相对 index.css 的 ./fonts/；样式内联后必须改成本地绝对路径。
+  tag.textContent = excalidrawCssText.replaceAll('./fonts/', '/excalidraw-assets/fonts/')
+  document.head.appendChild(tag)
+}
+
+ensureExcalidrawAssets()
+
+function viewportOf(state: AppState, stage: HTMLElement | null): CanvasViewport {
+  const rect = stage?.getBoundingClientRect()
+  return {
+    scrollX: state.scrollX,
+    scrollY: state.scrollY,
+    zoom: state.zoom.value,
+    // appState.offsetLeft/Top 是页面坐标；覆盖层相对舞台，减掉舞台原点。
+    offsetLeft: state.offsetLeft - (rect?.left ?? 0),
+    offsetTop: state.offsetTop - (rect?.top ?? 0),
+  }
+}
+
+/** 首挂载时按舞台尺寸把场景缩放到可见范围（只缩不放）。 */
+function fitViewport(scene: CanvasScene, width: number, height: number): CanvasViewport {
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const element of scene.elements) {
+    const x = numberField(element, 'x')
+    const y = numberField(element, 'y')
+    const elementWidth = numberField(element, 'width')
+    const elementHeight = numberField(element, 'height')
+    if (x === null || y === null || elementWidth === null || elementHeight === null) continue
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    maxX = Math.max(maxX, x + Math.abs(elementWidth))
+    maxY = Math.max(maxY, y + Math.abs(elementHeight))
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return DEFAULT_VIEWPORT
+  const padding = 24
+  const contentWidth = Math.max(1, maxX - minX)
+  const contentHeight = Math.max(1, maxY - minY)
+  const zoom = Math.min(1, (width - padding * 2) / contentWidth, (height - padding * 2) / contentHeight)
+  const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+  return {
+    scrollX: (width / safeZoom - contentWidth) / 2 - minX,
+    scrollY: (height / safeZoom - contentHeight) / 2 - minY,
+    zoom: safeZoom,
+    offsetLeft: 0,
+    offsetTop: 0,
+  }
+}
+
+function sameViewport(left: CanvasViewport, right: CanvasViewport): boolean {
+  return left.scrollX === right.scrollX
+    && left.scrollY === right.scrollY
+    && left.zoom === right.zoom
+    && left.offsetLeft === right.offsetLeft
+    && left.offsetTop === right.offsetTop
+}
+
+/** 场景坐标 → 舞台内像素坐标；平移缩放变化时圆点与高亮都靠它重算。 */
+function screenBox(element: CanvasElement, viewport: CanvasViewport): {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+} {
+  const x = typeof element['x'] === 'number' ? element['x'] : 0
+  const y = typeof element['y'] === 'number' ? element['y'] : 0
+  const width = typeof element['width'] === 'number' ? element['width'] : 0
+  const height = typeof element['height'] === 'number' ? element['height'] : 0
+  return {
+    left: (x + viewport.scrollX) * viewport.zoom + viewport.offsetLeft,
+    top: (y + viewport.scrollY) * viewport.zoom + viewport.offsetTop,
+    width: width * viewport.zoom,
+    height: height * viewport.zoom,
+  }
+}
+
+/** 缩略图只画包围盒：矩形 / 椭圆 / 文字（文字额外画标签）。 */
+interface ThumbShape {
+  readonly kind: 'rect' | 'ellipse'
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+interface ThumbLabel {
+  readonly x: number
+  readonly y: number
+  readonly text: string
+}
+
+interface ThumbnailModel {
+  readonly viewBox: string
+  readonly shapes: readonly ThumbShape[]
+  readonly labels: readonly ThumbLabel[]
+}
+
+function numberField(element: CanvasElement, key: string): number | null {
+  const value = element[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function thumbnailModel(scene: CanvasScene): ThumbnailModel {
+  const shapes: ThumbShape[] = []
+  const labels: ThumbLabel[] = []
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const element of scene.elements) {
+    const x = numberField(element, 'x')
+    const y = numberField(element, 'y')
+    const width = numberField(element, 'width')
+    const height = numberField(element, 'height')
+    if (x === null || y === null || width === null || height === null) continue
+    const box = { x, y, width: Math.abs(width), height: Math.abs(height) }
+    shapes.push({ kind: element['type'] === 'ellipse' ? 'ellipse' : 'rect', ...box })
+    minX = Math.min(minX, box.x)
+    minY = Math.min(minY, box.y)
+    maxX = Math.max(maxX, box.x + box.width)
+    maxY = Math.max(maxY, box.y + box.height)
+    const text = element['text']
+    if (typeof text === 'string' && text !== '') {
+      labels.push({ x: box.x + 4, y: box.y + Math.min(box.height, 20), text: text.slice(0, 30) })
+    }
+  }
+  if (shapes.length === 0) {
+    return { viewBox: '0 0 320 200', shapes: [], labels: [] }
+  }
+  const padding = 16
+  return {
+    viewBox: `${minX - padding} ${minY - padding} ${Math.max(1, maxX - minX + padding * 2)} ${Math.max(1, maxY - minY + padding * 2)}`,
+    shapes,
+    labels,
+  }
+}
+
+function CanvasThumbnail({ model }: { readonly model: ThumbnailModel }): ReactElement {
+  return (
+    <div className="cwl-canvas-thumb" data-testid="canvas-thumbnail">
+      <svg viewBox={model.viewBox} preserveAspectRatio="xMidYMid meet" role="img" aria-label="画布缩略图">
+        {model.shapes.map((shape, index) => shape.kind === 'ellipse' ? (
+          <ellipse
+            key={`shape-${index}`}
+            cx={shape.x + shape.width / 2}
+            cy={shape.y + shape.height / 2}
+            rx={shape.width / 2}
+            ry={shape.height / 2}
+            fill="var(--cwk-surfaceMuted)"
+            stroke="var(--cwk-soft)"
+            strokeWidth={2}
+          />
+        ) : (
+          <rect
+            key={`shape-${index}`}
+            x={shape.x}
+            y={shape.y}
+            width={shape.width}
+            height={shape.height}
+            rx={8}
+            fill="var(--cwk-surfaceMuted)"
+            stroke="var(--cwk-soft)"
+            strokeWidth={2}
+          />
+        ))}
+        {model.labels.map((label, index) => (
+          <text
+            key={`label-${index}`}
+            x={label.x}
+            y={label.y}
+            fill="var(--cwk-ink)"
+            fontSize={20}
+          >
+            {label.text}
+          </text>
+        ))}
+      </svg>
+      {model.shapes.length === 0 ? <span className="cwl-canvas-thumb-empty">空白画布</span> : null}
+    </div>
+  )
+}
+
+function sceneHash(text: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16)
+}
+
+function toCanvasElement(element: ExcalidrawElement): CanvasElement {
+  const base: CanvasElement = {
+    id: element.id,
+    version: element.version,
+    type: element.type,
+    x: element.x,
+    y: element.y,
+    width: element.width,
+    height: element.height,
+    angle: element.angle,
+  }
+  return 'text' in element && typeof element.text === 'string' ? { ...base, text: element.text } : base
+}
+
+function initialDataFor(scene: CanvasScene, viewport: CanvasViewport): ExcalidrawInitialDataState {
+  return {
+    // 协议只约束 id / version，其余字段保持原样；Excalidraw 的 restore 会补齐缺省字段。
+    elements: scene.elements as unknown as ExcalidrawInitialDataState['elements'],
+    appState: {
+      scrollX: viewport.scrollX,
+      scrollY: viewport.scrollY,
+      zoom: { value: viewport.zoom as NormalizedZoomValue },
+    },
+    files: scene.files as unknown as BinaryFiles,
+  }
+}
+
+export interface CanvasViewProps {
+  readonly view: WorkItemView
+  readonly actions: WorkItemActions | null
+  readonly utcOffsetMinutes: number
+}
+
+export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps): ReactElement {
+  const { item } = view
+  const [mode, setMode] = useState<'view' | 'edit'>('view')
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const [sceneText, setSceneText] = useState(item.text)
+  const [sceneRevision, setSceneRevision] = useState(item.revision)
+  const [mountKey, setMountKey] = useState(0)
+  const [module, setModule] = useState<ExcalidrawModule | null>(null)
+  const moduleRef = useRef<ExcalidrawModule | null>(null)
+  const [ready, setReady] = useState(false)
+  const [viewport, setViewport] = useState<CanvasViewport>(DEFAULT_VIEWPORT)
+  const viewportRef = useRef(viewport)
+  viewportRef.current = viewport
+  const [elements, setElements] = useState<readonly CanvasElement[]>(
+    () => parseCanvasScene(item.text)?.elements ?? [],
+  )
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>([])
+  const [conflicts, setConflicts] = useState<readonly string[]>([])
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [hoveredSuggestionId, setHoveredSuggestionId] = useState<string | null>(null)
+  const [busySuggestionId, setBusySuggestionId] = useState<string | null>(null)
+  const [openElementId, setOpenElementId] = useState<string | null>(null)
+  const [annotationElement, setAnnotationElement] = useState<CanvasElement | null>(null)
+  const [annotationBody, setAnnotationBody] = useState('')
+  const [annotationBusy, setAnnotationBusy] = useState(false)
+  const [annotationError, setAnnotationError] = useState<string | null>(null)
+  const [wide, setWide] = useState(false)
+
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const interactedRef = useRef(false)
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const savingRef = useRef(saving)
+  savingRef.current = saving
+  const sceneRevisionRef = useRef(sceneRevision)
+  sceneRevisionRef.current = sceneRevision
+  const baseRevisionRef = useRef(item.revision)
+  const selfSavedRevisionRef = useRef<number | null>(null)
+  const mergeReloadRef = useRef<CanvasViewport | null>(null)
+  const mountViewportRef = useRef<CanvasViewport>(DEFAULT_VIEWPORT)
+  const lastSignatureRef = useRef<string | null>(null)
+  const pendingTextRef = useRef<string | null>(null)
+  const timerRef = useRef<number | null>(null)
+  const queuedRef = useRef(false)
+  const viewRevisionRef = useRef(item.revision)
+  viewRevisionRef.current = item.revision
+  const viewTextRef = useRef(item.text)
+  viewTextRef.current = item.text
+  const sceneTextRef = useRef(sceneText)
+  sceneTextRef.current = sceneText
+
+  const parsed = useMemo(() => parseCanvasScene(sceneText), [sceneText])
+  const thumbnail = useMemo(() => (parsed === null ? null : thumbnailModel(parsed)), [parsed])
+  const elementsById = useMemo(() => {
+    const map = new Map<string, CanvasElement>()
+    for (const element of elements) map.set(element.id, element)
+    return map
+  }, [elements])
+  const initialData = useMemo(
+    () => (parsed === null ? null : initialDataFor(parsed, mountViewportRef.current)),
+    [parsed, mountKey],
+  )
+
+  const threadGroups = useMemo(() => {
+    const grouped = new Map<string, AnnotationThread[]>()
+    for (const thread of view.threads) {
+      const elementId = thread.element?.elementId
+      if (elementId === undefined || thread.anchorStatus === 'stale') continue
+      const list = grouped.get(elementId)
+      if (list === undefined) grouped.set(elementId, [thread])
+      else list.push(thread)
+    }
+    return grouped
+  }, [view.threads])
+
+  const openSuggestions = view.elementSuggestions.filter((suggestion) => suggestion.status === 'open')
+  const staleSuggestions = view.elementSuggestions.filter((suggestion) => suggestion.status === 'stale')
+  const staleThreads = view.threads.filter((thread) => (
+    thread.element !== null
+    && (thread.anchorStatus === 'stale' || !elementsById.has(thread.element.elementId))
+  ))
+  const selectedElement = selectedIds.length === 1
+    ? elementsById.get(selectedIds[0] ?? '') ?? null
+    : null
+  const openThreads = openElementId === null ? [] : threadGroups.get(openElementId) ?? []
+  const hoveredSuggestion = hoveredSuggestionId === null
+    ? null
+    : view.elementSuggestions.find((suggestion) => suggestion.suggestionId === hoveredSuggestionId) ?? null
+
+  useLayoutEffect(() => {
+    const section = sectionRef.current
+    if (section === null) return undefined
+    const measure = (): void => setWide(section.clientWidth >= SIDE_BY_SIDE_MIN_WIDTH)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(section)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (thumbnailOnly()) return undefined
+    let alive = true
+    const started = Date.now()
+    ensureExcalidrawAssets()
+    void import('@excalidraw/excalidraw').then(
+      (loaded) => {
+        if (!alive) return
+        ensureExcalidrawStyles()
+        moduleRef.current = loaded
+        const wait = Math.max(0, THUMBNAIL_MIN_MS - (Date.now() - started))
+        window.setTimeout(() => {
+          if (alive) setModule(loaded)
+        }, wait)
+      },
+      (reason: unknown) => {
+        if (alive) setLoadError(reason instanceof Error ? reason.message : String(reason))
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+  }, [])
+
+  // 首挂载后按舞台实际尺寸把场景缩放到可见范围；之后的重挂载沿用保存的视口。
+  useEffect(() => {
+    if (!ready || fitAppliedRef.current) return
+    const api = apiRef.current
+    const stage = stageRef.current
+    const scene = parseCanvasScene(sceneTextRef.current)
+    if (api === null || stage === null || scene === null) return
+    fitAppliedRef.current = true
+    const fit = fitViewport(scene, stage.clientWidth, stage.clientHeight)
+    setViewport(fit)
+    api.updateScene({
+      appState: {
+        scrollX: fit.scrollX,
+        scrollY: fit.scrollY,
+        zoom: { value: fit.zoom as NormalizedZoomValue },
+      },
+    })
+  }, [ready])
+
+  const applyViewRevision = (revision: number, text: string, reloadViewport: CanvasViewport | null): void => {
+    sceneRevisionRef.current = revision
+    setSceneRevision(revision)
+    baseRevisionRef.current = revision
+    setSceneText(text)
+    setElements(parseCanvasScene(text)?.elements ?? [])
+    if (reloadViewport !== null) {
+      mountViewportRef.current = reloadViewport
+      // 重挂载后的第一次 onChange 不算用户编辑。
+      interactedRef.current = false
+      lastSignatureRef.current = null
+      setMountKey((key) => key + 1)
+    }
+  }
+
+  // 外部改版（接受建议、主题修改）或自己的保存落库后同步场景；本地有未保存改动时不动。
+  useEffect(() => {
+    if (item.revision === sceneRevisionRef.current) return
+    if (item.revision === selfSavedRevisionRef.current) {
+      const mergeViewport = mergeReloadRef.current
+      mergeReloadRef.current = null
+      if (mergeViewport !== null) {
+        applyViewRevision(item.revision, item.text, mergeViewport)
+      } else {
+        sceneRevisionRef.current = item.revision
+        setSceneRevision(item.revision)
+        baseRevisionRef.current = item.revision
+        setSceneText(item.text)
+      }
+      return
+    }
+    if (dirtyRef.current) return
+    applyViewRevision(item.revision, item.text, viewportRef.current)
+  }, [item.revision, item.text])
+
+  async function saveNow(): Promise<void> {
+    if (actions === null) return
+    if (savingRef.current) {
+      queuedRef.current = true
+      return
+    }
+    const text = pendingTextRef.current
+    if (text === null) return
+    pendingTextRef.current = null
+    savingRef.current = true
+    setSaving(true)
+    setSaveError(null)
+    try {
+      const result = await actions.reviseCanvas(baseRevisionRef.current, text)
+      selfSavedRevisionRef.current = result.revision
+      baseRevisionRef.current = result.revision
+      dirtyRef.current = false
+      setDirty(false)
+      setConflicts(result.conflicts)
+      if (result.mergedFrom !== null) mergeReloadRef.current = viewportRef.current
+      // SSE 可能先于响应到达：这里直接补一次同步。
+      if (viewRevisionRef.current === result.revision) {
+        const mergeViewport = mergeReloadRef.current
+        mergeReloadRef.current = null
+        if (mergeViewport !== null) applyViewRevision(result.revision, viewTextRef.current, mergeViewport)
+        else {
+          sceneRevisionRef.current = result.revision
+          setSceneRevision(result.revision)
+          setSceneText(viewTextRef.current)
+        }
+      }
+    } catch (reason) {
+      if (reason instanceof WorkItemError && reason.code === 'no_change') {
+        dirtyRef.current = false
+        setDirty(false)
+      } else {
+        setSaveError(workItemErrorText(reason))
+      }
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+      if (queuedRef.current) {
+        queuedRef.current = false
+        await saveNow()
+      }
+    }
+  }
+
+  const scheduleSave = (text: string): void => {
+    pendingTextRef.current = text
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
+      void saveNow()
+    }, SAVE_DEBOUNCE_MS)
+  }
+
+  const scheduleSaveRef = useRef(scheduleSave)
+  scheduleSaveRef.current = scheduleSave
+
+  const handleSceneChange = useCallback((
+    next: readonly ExcalidrawElement[],
+    appState: AppState,
+    files: BinaryFiles,
+  ): void => {
+    const nextViewport = viewportOf(appState, stageRef.current)
+    setViewport((previous) => (sameViewport(previous, nextViewport) ? previous : nextViewport))
+    const selected = Object.keys(appState.selectedElementIds ?? {})
+    setSelectedIds((previous) => (
+      previous.length === selected.length && previous.every((id, index) => id === selected[index])
+        ? previous
+        : selected
+    ))
+
+    const signature = JSON.stringify(next)
+    const changed = signature !== lastSignatureRef.current
+    if (changed) {
+      lastSignatureRef.current = signature
+      setElements(next.map(toCanvasElement))
+    }
+    if (!changed) return
+    if (modeRef.current !== 'edit' || !interactedRef.current) return
+    const loaded = moduleRef.current
+    if (loaded === null) return
+    dirtyRef.current = true
+    setDirty(true)
+    setSaveError(null)
+    scheduleSaveRef.current(loaded.serializeAsJSON(next, appState, files, 'local'))
+  }, [])
+
+  const chooseMode = (next: 'view' | 'edit'): void => {
+    interactedRef.current = false
+    setMode(next)
+  }
+
+  const handleScroll = useCallback((scrollX: number, scrollY: number, zoom: { readonly value: number }): void => {
+    setViewport((previous) => (
+      previous.scrollX === scrollX && previous.scrollY === scrollY && previous.zoom === zoom.value
+        ? previous
+        : { ...previous, scrollX, scrollY, zoom: zoom.value }
+    ))
+  }, [])
+
+  const lastApiRef = useRef<ExcalidrawImperativeAPI | null>(null)
+  const fitAppliedRef = useRef(false)
+  const handleApi = useCallback((api: ExcalidrawImperativeAPI): void => {
+    if (lastApiRef.current === api) return
+    lastApiRef.current = api
+    apiRef.current = api
+    setReady(true)
+    const mount = mountViewportRef.current
+    api.updateScene({
+      appState: {
+        scrollX: mount.scrollX,
+        scrollY: mount.scrollY,
+        zoom: { value: mount.zoom as NormalizedZoomValue },
+      },
+    })
+  }, [])
+
+  const submitAnnotation = (): void => {
+    if (annotationElement === null || actions === null) return
+    const body = annotationBody.trim()
+    if (body === '') return
+    setAnnotationBusy(true)
+    setAnnotationError(null)
+    actions.addElementAnnotation(
+      {
+        elementId: annotationElement.id,
+        label: canvasElementLabel(annotationElement),
+        revision: sceneRevision,
+      },
+      body,
+    ).then(
+      () => {
+        setAnnotationBusy(false)
+        setAnnotationElement(null)
+        setAnnotationBody('')
+      },
+      (reason: unknown) => {
+        setAnnotationBusy(false)
+        setAnnotationError(workItemErrorText(reason))
+      },
+    )
+  }
+
+  const resolveElementSuggestion = (suggestionId: string, accept: boolean): void => {
+    if (actions === null) return
+    setBusySuggestionId(suggestionId)
+    setSaveError(null)
+    actions.resolveSuggestion(suggestionId, accept).then(
+      () => {
+        setBusySuggestionId(null)
+        setHoveredSuggestionId(null)
+      },
+      (reason: unknown) => {
+        setBusySuggestionId(null)
+        setSaveError(workItemErrorText(reason))
+      },
+    )
+  }
+
+  const ExcalidrawComponent = module?.Excalidraw ?? null
+  const highlightBoxes = hoveredSuggestion === null
+    ? []
+    : hoveredSuggestion.changes.flatMap((change) => {
+        const element = elementsById.get(change.elementId)
+        return element === undefined ? [] : [{ elementId: change.elementId, box: screenBox(element, viewport) }]
+      })
+
+  return (
+    <section
+      className="cwl-canvas"
+      data-testid="canvas-view"
+      data-mode={mode}
+      data-ready={ready ? 'true' : 'false'}
+      data-scene-hash={sceneHash(sceneText)}
+      data-viewport={JSON.stringify(viewport)}
+      ref={sectionRef}
+    >
+      <div className="cwl-panel-tabs cwl-canvas-modes" role="tablist" aria-label="画布视图">
+        <Button
+          role="tab"
+          variant="ghost"
+          className="cwl-panel-tab"
+          testId="canvas-mode-view"
+          ariaSelected={mode === 'view'}
+          onClick={() => chooseMode('view')}
+        >
+          查看
+        </Button>
+        <Button
+          role="tab"
+          variant="ghost"
+          className="cwl-panel-tab"
+          testId="canvas-mode-edit"
+          ariaSelected={mode === 'edit'}
+          onClick={() => chooseMode('edit')}
+        >
+          编辑
+        </Button>
+      </div>
+
+      <div className="cwl-canvas-body">
+        {conflicts.length > 0 ? (
+          <div className="cwl-canvas-banner" data-testid="canvas-conflicts" role="status">
+            {conflicts.length} 个元素两边都改了，用了你的版本
+          </div>
+        ) : null}
+        {saveError === null ? null : (
+          <div className="cwl-canvas-banner" data-tone="danger" data-testid="canvas-save-error" role="alert">
+            {saveError}
+          </div>
+        )}
+
+        {parsed === null ? (
+          <div className="cwl-canvas-error" data-testid="canvas-error" role="alert">
+            <div className="cwl-canvas-error-title">画布无法打开</div>
+            <div className="cwl-canvas-error-message">场景 JSON 不能解析成 Excalidraw 画布。</div>
+            <div className="cwl-canvas-hint">损坏的文件不会被覆盖，除非你主动修改并保存。</div>
+          </div>
+        ) : (
+          <div className="cwl-canvas-layout" data-layout={wide ? 'right' : 'bottom'}>
+            <div
+              className="cwl-canvas-stage"
+              data-testid="canvas-stage"
+              ref={stageRef}
+              onPointerDownCapture={() => { interactedRef.current = true }}
+              onKeyDownCapture={() => { interactedRef.current = true }}
+            >
+              {ExcalidrawComponent === null ? (
+                thumbnail === null ? null : <CanvasThumbnail model={thumbnail} />
+              ) : (
+                <ExcalidrawComponent
+                  key={mountKey}
+                  initialData={initialData}
+                  viewModeEnabled={mode === 'view'}
+                  theme="light"
+                  validateEmbeddable={false}
+                  excalidrawAPI={handleApi}
+                  onChange={handleSceneChange}
+                  onScrollChange={handleScroll}
+                  UIOptions={{
+                    canvasActions: {
+                      loadScene: false,
+                      saveToActiveFile: false,
+                      export: false,
+                      saveAsImage: false,
+                      clearCanvas: false,
+                      changeViewBackgroundColor: false,
+                      toggleTheme: false,
+                    },
+                    tools: { image: false },
+                  }}
+                />
+              )}
+              {ready && ExcalidrawComponent !== null ? (
+                <div className="cwl-canvas-highlights" aria-hidden="true">
+                  {highlightBoxes.map(({ elementId, box }) => (
+                    <div
+                      key={elementId}
+                      className="cwl-canvas-highlight"
+                      data-testid={`canvas-highlight-${elementId}`}
+                      style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              {ready && ExcalidrawComponent !== null ? (
+                <div className="cwl-canvas-dots">
+                  {[...threadGroups.entries()].map(([elementId, threads]) => {
+                    const element = elementsById.get(elementId)
+                    if (element === undefined) return null
+                    const box = screenBox(element, viewport)
+                    const unresolved = threads.some((thread) => !thread.resolved)
+                    return (
+                      <span
+                        key={elementId}
+                        className="cwl-canvas-dot-slot"
+                        style={{ left: box.left + box.width, top: box.top }}
+                      >
+                        <Button
+                          variant="ghost"
+                          className="cwl-canvas-dot"
+                          testId={`canvas-dot-${elementId}`}
+                          ariaLabel={`元素 ${elementId} 的 ${threads.length} 条批注`}
+                          ariaPressed={openElementId === elementId}
+                          data={{ 'data-element': elementId, 'data-resolved': unresolved ? undefined : 'true' }}
+                          onClick={() => setOpenElementId(openElementId === elementId ? null : elementId)}
+                        >
+                          {threads.length}
+                        </Button>
+                      </span>
+                    )
+                  })}
+                </div>
+              ) : null}
+
+              {selectedElement === null ? null : (
+                <div className="cwl-canvas-detail" data-testid="canvas-detail" data-element={selectedElement.id}>
+                  <span className="cwl-canvas-detail-id">{selectedElement.id}</span>
+                  <span className="cwl-canvas-detail-label">
+                    {canvasElementLabel(selectedElement) === '' ? '（无文字）' : canvasElementLabel(selectedElement)}
+                  </span>
+                  <Button
+                    variant="primary"
+                    className="cwl-btn"
+                    testId="canvas-annotate"
+                    disabled={actions === null}
+                    onClick={() => {
+                      setAnnotationElement(selectedElement)
+                      setAnnotationBody('')
+                      setAnnotationError(null)
+                      setOpenElementId(null)
+                    }}
+                  >
+                    批注
+                  </Button>
+                </div>
+              )}
+
+              {annotationElement === null ? null : (
+                <div className="cwl-canvas-compose" data-testid="canvas-compose">
+                  <p className="cwl-canvas-compose-title">
+                    在元素 {annotationElement.id}
+                    {canvasElementLabel(annotationElement) === '' ? '' : `「${canvasElementLabel(annotationElement)}」`}
+                    上写批注
+                  </p>
+                  <Input
+                    label="批注内容"
+                    className="cwl-input"
+                    testId="canvas-annotation-input"
+                    placeholder="写下批注…"
+                    value={annotationBody}
+                    disabled={annotationBusy}
+                    onValue={setAnnotationBody}
+                    onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitAnnotation()
+                    }}
+                  />
+                  <div className="cwl-canvas-compose-actions">
+                    <Button
+                      variant="primary"
+                      className="cwl-btn"
+                      testId="canvas-annotation-save"
+                      disabled={annotationBusy || annotationBody.trim() === ''}
+                      onClick={submitAnnotation}
+                    >
+                      提交批注
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="cwl-btn"
+                      testId="canvas-annotation-cancel"
+                      disabled={annotationBusy}
+                      onClick={() => {
+                        setAnnotationElement(null)
+                        setAnnotationBody('')
+                        setAnnotationError(null)
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                  {annotationError === null ? null : (
+                    <p className="cwl-canvas-error-text" role="alert">{annotationError}</p>
+                  )}
+                </div>
+              )}
+
+              {openElementId === null ? null : (
+                <div className="cwl-canvas-threads" data-testid="canvas-threads">
+                  <header className="cwl-canvas-threads-h">
+                    <span className="cwl-canvas-threads-title">元素 {openElementId} 的批注</span>
+                    <Button
+                      variant="ghost"
+                      className="cwl-btn cwl-canvas-threads-close"
+                      testId="canvas-threads-close"
+                      onClick={() => setOpenElementId(null)}
+                    >
+                      关闭
+                    </Button>
+                  </header>
+                  {openThreads.map((thread) => (
+                    <CanvasThread
+                      key={thread.threadId}
+                      thread={thread}
+                      actions={actions}
+                      utcOffsetMinutes={utcOffsetMinutes}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {loadError === null ? null : (
+                <div className="cwl-canvas-error" data-testid="canvas-load-error" role="alert">
+                  <div className="cwl-canvas-error-title">画布组件加载失败</div>
+                  <div className="cwl-canvas-error-message">{loadError}</div>
+                </div>
+              )}
+            </div>
+
+            <aside className="cwl-canvas-suggestions" data-testid="canvas-suggestions">
+              <h3 className="cwl-canvas-suggestions-h">
+                按元素建议
+                <span className="cwl-canvas-suggestions-count">{openSuggestions.length}</span>
+              </h3>
+              {openSuggestions.length === 0 && staleSuggestions.length === 0 && staleThreads.length === 0 ? (
+                <EmptyState className="cwl-empty" testId="canvas-suggestions-empty" role="status">
+                  没有待处理的建议。
+                </EmptyState>
+              ) : null}
+              {[...openSuggestions, ...staleSuggestions].map((suggestion) => {
+                const stale = suggestion.status === 'stale'
+                return (
+                  <article
+                    key={suggestion.suggestionId}
+                    className="cwl-canvas-sugg"
+                    data-testid={`canvas-suggestion-${suggestion.suggestionId}`}
+                    data-hover={hoveredSuggestionId === suggestion.suggestionId ? 'true' : undefined}
+                    onMouseEnter={() => setHoveredSuggestionId(suggestion.suggestionId)}
+                    onMouseLeave={() => setHoveredSuggestionId(null)}
+                  >
+                    <p className="cwl-canvas-sugg-head">
+                      <span className="cwl-canvas-sugg-title">{AUTHOR_LABEL[suggestion.author]}的建议</span>
+                      <span className="cwl-canvas-sugg-meta">改 {suggestion.changes.length} 处</span>
+                    </p>
+                    {suggestion.rationale === '' ? null : (
+                      <p className="cwl-canvas-sugg-rationale">{suggestion.rationale}</p>
+                    )}
+                    {stale ? (
+                      <Chip className="cwl-chip cwl-canvas-sugg-stale" tone="warn" testId={`canvas-suggestion-stale-${suggestion.suggestionId}`}>
+                        已失效
+                      </Chip>
+                    ) : (
+                      <div className="cwl-canvas-sugg-actions">
+                        <Button
+                          variant="primary"
+                          className="cwl-btn"
+                          testId={`canvas-accept-${suggestion.suggestionId}`}
+                          disabled={actions === null || busySuggestionId !== null || dirty || saving}
+                          onClick={() => resolveElementSuggestion(suggestion.suggestionId, true)}
+                        >
+                          接受
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          className="cwl-btn"
+                          testId={`canvas-reject-${suggestion.suggestionId}`}
+                          disabled={actions === null || busySuggestionId !== null || dirty || saving}
+                          onClick={() => resolveElementSuggestion(suggestion.suggestionId, false)}
+                        >
+                          拒绝
+                        </Button>
+                      </div>
+                    )}
+                  </article>
+                )
+              })}
+              {staleThreads.length === 0 ? null : (
+                <section data-testid="canvas-stale-threads">
+                  <h3 className="cwl-canvas-suggestions-h">元素已删除</h3>
+                  {staleThreads.map((thread) => (
+                    <CanvasThread
+                      key={thread.threadId}
+                      thread={thread}
+                      actions={actions}
+                      utcOffsetMinutes={utcOffsetMinutes}
+                    />
+                  ))}
+                </section>
+              )}
+            </aside>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function CanvasThread({
+  thread,
+  actions,
+  utcOffsetMinutes,
+}: {
+  readonly thread: AnnotationThread
+  readonly actions: WorkItemActions | null
+  readonly utcOffsetMinutes: number
+}): ReactElement {
+  const [reply, setReply] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const run = (task: () => Promise<unknown>): void => {
+    setBusy(true)
+    setError(null)
+    task().then(
+      () => setBusy(false),
+      (reason: unknown) => {
+        setBusy(false)
+        setError(workItemErrorText(reason))
+      },
+    )
+  }
+
+  const sendReply = (): void => {
+    const body = reply.trim()
+    if (body === '' || actions === null) return
+    run(async () => {
+      await actions.reply(thread.threadId, body)
+      setReply('')
+    })
+  }
+
+  return (
+    <article className="cwl-canvas-thread" data-testid={`canvas-thread-${thread.threadId}`}>
+      {thread.comments.map((comment) => (
+        <div className="cwl-anno-comment" key={comment.commentId}>
+          <p className="cwl-anno-comment-head">
+            <span className="cwl-anno-author" data-author={comment.author}>{AUTHOR_LABEL[comment.author]}</span>
+            <span className="cwl-anno-time">{formatClock(comment.createdAt, utcOffsetMinutes)}</span>
+          </p>
+          <p className="cwl-anno-body">{comment.body}</p>
+        </div>
+      ))}
+      <div className="cwl-canvas-thread-tags">
+        {thread.resolved ? <Chip className="cwl-chip" tone="ok">已解决</Chip> : null}
+        {thread.anchorStatus === 'stale' ? <Chip className="cwl-chip" tone="warn">元素已改动</Chip> : null}
+      </div>
+      {actions === null || thread.resolved ? null : (
+        <div className="cwl-anno-compose">
+          <Input
+            label="回复批注"
+            className="cwl-input"
+            testId={`canvas-reply-${thread.threadId}`}
+            placeholder="回复…"
+            value={reply}
+            disabled={busy}
+            onValue={setReply}
+            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
+            }}
+          />
+          <div className="cwl-anno-actions">
+            <Button
+              variant="primary"
+              className="cwl-btn"
+              testId={`canvas-reply-send-${thread.threadId}`}
+              disabled={busy || reply.trim() === ''}
+              onClick={sendReply}
+            >
+              回复
+            </Button>
+            <Button
+              variant="secondary"
+              className="cwl-btn"
+              testId={`canvas-ask-${thread.threadId}`}
+              disabled={busy}
+              onClick={() => run(() => actions.askTopic(thread.threadId))}
+            >
+              让主题修改
+            </Button>
+            <Button
+              variant="ghost"
+              className="cwl-btn"
+              testId={`canvas-resolve-${thread.threadId}`}
+              disabled={busy}
+              onClick={() => run(() => actions.resolveThread(thread.threadId, true))}
+            >
+              解决
+            </Button>
+          </div>
+        </div>
+      )}
+      {error === null ? null : <p className="cwl-canvas-error-text" role="alert">{error}</p>}
+    </article>
+  )
+}
