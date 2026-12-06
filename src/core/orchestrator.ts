@@ -35,6 +35,8 @@
  * recordReview(taskId, verdict, note)（P1 简化：评审通过即视为已合并）：
  *    任务不存在或不是 in_review → 抛 IllegalTransitionError(当前状态或 'missing', 目标状态)，不写事件。
  *    pass：in_review → merge_ready（review_pass）、merge_ready → done（merged）、assignment.released { reason: 'done' }（该任务未释放的那条）。
+ *      P7：deps.deferMerge 为 true 时只写 in_review → merge_ready（review_pass），任务留在 merge_ready 等 merge-flow.ts 合并，
+ *      assignment 不释放（合并成功时由合并流程释放）。
  *    needs_revision：in_review → running（needs_revision，note）；再 sessions.prompt({ sessionId: 该 assignment 的 sessionId,
  *      text: `【评审退回】<taskId>：<note>`, mode: 'queue' })。
  */
@@ -70,6 +72,8 @@ export interface OrchestratorDeps {
   readonly newAssignmentId: () => AssignmentId
   readonly newMsgId: () => MessageId
   readonly newInboxItemId: () => InboxItemId
+  /** P7：评审通过后停在 merge_ready，交给合并流程（merge-flow.ts）。缺省 false（P1 简化：通过即合并）。 */
+  readonly deferMerge?: boolean
 }
 
 export interface RoundReport {
@@ -305,16 +309,18 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     const now = ports.clock.now()
     const events: NewDomainEvent[] = []
     if (verdict === 'pass') {
-      // P1 简化：评审通过即视为已合并，两次状态转换一次写完。
+      // P1 简化：评审通过即视为已合并，两次状态转换一次写完；P7 deferMerge 时停在 merge_ready。
       events.push(statusChanged(now, taskId, 'in_review', 'merge_ready', 'review_pass'))
-      events.push(statusChanged(now, taskId, 'merge_ready', 'done', 'merged'))
-      events.push({
-        at: now,
-        projectId,
-        type: 'assignment.released',
-        actor: 'plugin',
-        payload: { assignmentId: assignment.assignmentId, reason: 'done' },
-      })
+      if (deps.deferMerge !== true) {
+        events.push(statusChanged(now, taskId, 'merge_ready', 'done', 'merged'))
+        events.push({
+          at: now,
+          projectId,
+          type: 'assignment.released',
+          actor: 'plugin',
+          payload: { assignmentId: assignment.assignmentId, reason: 'done' },
+        })
+      }
     } else {
       events.push(statusChanged(now, taskId, 'in_review', 'running', 'needs_revision', note))
     }

@@ -1,6 +1,6 @@
 /**
  * P6 补充：右侧 Cowork 面板「活动」标签（T-0046）。数据在 ?demo=live：计划、主题、资料、规则四类
- * （合并类在 P7 第 6 项模拟合并锁后进种子）。默认显示最近 7 条，其余收进「更早 N 条」。
+ * 合并类在 `&merge=1`（P7 第 6 项：模拟合并锁与 git，T1 走完 merge_ready → done）。默认显示最近 7 条，其余收进「更早 N 条」。
  * 截图基线：默认 / 筛选后 / 展开 × 亮 / 暗 × 宽 / 窄。
  */
 import { expect, test, type Page } from '@playwright/test'
@@ -62,6 +62,20 @@ test('活动流：链接跳转到工作项、计划与左侧工作室', async ({
   await page.getByTestId('panel-tab-activity').click()
   await page.getByTestId('activity-open-studio').click()
   await expect(page.getByTestId('artifact-studio')).toBeVisible()
+})
+
+test('活动流：合并演示里五类都有，合并条目来自合并流程', async ({ page }) => {
+  await page.goto('/?hb=0&demo=live&merge=1')
+  await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+  await expect(page.getByTestId('plan-views')).toBeVisible()
+  await page.getByTestId('panel-tab-activity').click()
+  await page.getByTestId('activity-more').click()
+  for (const category of ['plan', 'topic', 'merge', 'asset', 'rule']) {
+    await expect(page.locator(`.cwl-act-row[data-category="${category}"]`).first()).toBeVisible()
+  }
+  await page.getByTestId('activity-filter-merge').click()
+  await expect(rows(page)).toHaveCount(1)
+  await expect(rows(page).first()).toContainText('T1 收件箱统一来源 已合并')
 })
 
 for (const theme of ['light', 'dark'] as const) {
