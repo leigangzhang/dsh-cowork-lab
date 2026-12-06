@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: open
+status: claimed
 writeSet: [web/src/panel/diagram-view.tsx, web/src/panel/diagram-view-styles.ts, e2e/diagram.spec.ts, e2e/__screenshots__/diagram.spec.ts, package.json, package-lock.json, scripts/build.mjs, web/src/panel/canvas-view.tsx, web/src/panel/canvas-view-styles.ts, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-actions.ts, web/src/panel/live.ts, web/src/styles.ts, web/index.html, e2e/canvas.spec.ts, e2e/__screenshots__/canvas.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0039]
