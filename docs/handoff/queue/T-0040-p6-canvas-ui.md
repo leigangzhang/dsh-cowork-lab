@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P6
-status: delivered
+status: accepted
 writeSet: [web/src/panel/diagram-view.tsx, web/src/panel/diagram-view-styles.ts, e2e/diagram.spec.ts, e2e/__screenshots__/diagram.spec.ts, package.json, package-lock.json, scripts/build.mjs, web/src/panel/canvas-view.tsx, web/src/panel/canvas-view-styles.ts, web/src/panel/work-item-tab.tsx, web/src/panel/work-item-actions.ts, web/src/panel/live.ts, web/src/styles.ts, web/index.html, e2e/canvas.spec.ts, e2e/__screenshots__/canvas.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: [T-0039]
@@ -111,3 +111,7 @@ created: 2026-12-06
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。独立复跑 check 591 / 591、e2e 160 全过；改动都在 writeSet；看了查看态（亮宽）与编辑态（暗宽）截图：缩略图、两态、按元素建议列表、批注圆点都在。遗留另开工单：Excalidraw 跟随暗色主题（现在暗色壳里仍是白底）；查看态点元素也能批注（不必先切编辑）。bundle 涨到约 16 MB，原型可接受，迁回时按宿主的懒加载处理。
