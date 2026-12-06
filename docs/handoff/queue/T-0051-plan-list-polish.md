@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P7
-status: open
+status: claimed
 writeSet: [web/src/panel/plan-list.tsx, web/src/panel/plan-list-styles.ts, e2e/plan-list.spec.ts, e2e/__screenshots__/plan-list.spec.ts]
 accept: [npm run check, npm run e2e]
 dependsOn: []
