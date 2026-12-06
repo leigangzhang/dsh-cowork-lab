@@ -113,8 +113,17 @@ import type {
   WorkItemView,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError, ProjectionError } from './errors.ts'
-import { applySuggestion, relocateAnchor } from './text-anchor.ts'
+import {
+  applyElementChanges,
+  canvasElementLabel,
+  checkElementChanges,
+  mergeCanvasScenes,
+  parseCanvasScene,
+  serializeCanvasScene,
+} from './canvas-scene.ts'
+import { diagramSourceMap, elementDefinitionRange } from './diagram-map.ts'
+import { ProjectionError } from './errors.ts'
+import { anchorFromRange, applySuggestion, relocateAnchor } from './text-anchor.ts'
 
 export interface WorkItemProjection {
   readonly seq: number
@@ -151,16 +160,6 @@ function projectedThread(
   const thread = threads.get(threadId)
   if (thread === undefined) throw new ProjectionError(seq, `批注不存在：${threadId}`)
   return thread
-}
-
-function projectedSuggestion(
-  suggestions: ReadonlyMap<string, Suggestion>,
-  seq: number,
-  suggestionId: string,
-): Suggestion {
-  const suggestion = suggestions.get(suggestionId)
-  if (suggestion === undefined) throw new ProjectionError(seq, `建议不存在：${suggestionId}`)
-  return suggestion
 }
 
 export function projectWorkItems(base: WorkItemProjection, events: readonly DomainEvent[]): WorkItemProjection {
@@ -203,6 +202,36 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
           updatedAt: event.at,
         }
         items.set(revised.workItemId, revised)
+
+        if (revised.kind === 'canvas') {
+          const scene = parseCanvasScene(revised.text)
+          for (const thread of threads.values()) {
+            if (thread.workItemId !== revised.workItemId || thread.element === null) continue
+            const elementId = thread.element.elementId
+            const sceneElement = scene?.elements.find((candidate) => candidate.id === elementId)
+            if (scene === null || sceneElement === undefined) {
+              threads.set(thread.threadId, { ...thread, anchorStatus: 'stale' })
+              continue
+            }
+            threads.set(thread.threadId, {
+              ...thread,
+              anchorStatus: 'exact',
+              element: { elementId, label: canvasElementLabel(sceneElement), revision: revised.revision },
+            })
+          }
+          for (const suggestion of elementSuggestions.values()) {
+            if (suggestion.workItemId !== revised.workItemId || suggestion.status !== 'open') continue
+            if (scene === null || !checkElementChanges(scene, suggestion.changes).ok) {
+              elementSuggestions.set(suggestion.suggestionId, {
+                ...suggestion,
+                status: 'stale',
+                resolvedAt: event.at,
+              })
+            }
+          }
+          break
+        }
+
         for (const thread of threads.values()) {
           if (thread.workItemId !== revised.workItemId || thread.anchor === null) continue
           const relocated = relocateAnchor(revised.text, revised.revision, thread.anchor)
@@ -210,6 +239,10 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
             ...thread,
             anchor: relocated.anchor,
             anchorStatus: relocated.status,
+            // 图表元素批注跟着文字锚点走：原文还在才更新元素锚点的版本。
+            element: relocated.status !== 'stale' && thread.element !== null
+              ? { ...thread.element, revision: revised.revision }
+              : thread.element,
           })
         }
         for (const suggestion of suggestions.values()) {
@@ -264,13 +297,38 @@ export function projectWorkItems(base: WorkItemProjection, events: readonly Doma
         suggestions.set(suggestion.suggestionId, suggestion)
         break
       }
-      case 'suggestion.resolved': {
-        const suggestion = projectedSuggestion(suggestions, event.seq, event.payload.suggestionId)
-        if (suggestion.status !== 'open') {
-          throw new ProjectionError(event.seq, `建议状态是 ${suggestion.status}，不是 open`)
+      case 'suggestion.elements_proposed': {
+        const suggestion = event.payload.suggestion
+        projectedItem(items, event.seq, suggestion.workItemId)
+        if (suggestions.has(suggestion.suggestionId) || elementSuggestions.has(suggestion.suggestionId)) {
+          throw new ProjectionError(event.seq, `建议已存在：${suggestion.suggestionId}`)
         }
-        suggestions.set(suggestion.suggestionId, {
-          ...suggestion,
+        elementSuggestions.set(suggestion.suggestionId, suggestion)
+        break
+      }
+      case 'suggestion.resolved': {
+        const suggestionId = event.payload.suggestionId
+        const suggestion = suggestions.get(suggestionId)
+        if (suggestion !== undefined) {
+          if (suggestion.status !== 'open') {
+            throw new ProjectionError(event.seq, `建议状态是 ${suggestion.status}，不是 open`)
+          }
+          suggestions.set(suggestionId, {
+            ...suggestion,
+            status: event.payload.status,
+            resolvedAt: event.at,
+          })
+          break
+        }
+        const elementSuggestion = elementSuggestions.get(suggestionId)
+        if (elementSuggestion === undefined) {
+          throw new ProjectionError(event.seq, `建议不存在：${suggestionId}`)
+        }
+        if (elementSuggestion.status !== 'open') {
+          throw new ProjectionError(event.seq, `建议状态是 ${elementSuggestion.status}，不是 open`)
+        }
+        elementSuggestions.set(suggestionId, {
+          ...elementSuggestion,
           status: event.payload.status,
           resolvedAt: event.at,
         })
@@ -396,6 +454,7 @@ export interface WorkItemCommands {
 }
 
 const ASK_TOPIC_SUFFIX = '\n请用 cowork_work_item 的 suggest 提交建议：只提建议，不要直接改文件。'
+const ASK_TOPIC_ELEMENTS_SUFFIX = '\n请用 cowork_work_item 的 suggest_elements 按元素提交建议：只提建议，不要直接改文件。'
 const ASK_TOPIC_QUOTE_CHARS = 40
 
 export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemCommands {
@@ -423,16 +482,13 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
     return thread
   }
 
-  const suggestionOrThrow = (projection: WorkItemProjection, suggestionId: string): Suggestion => {
-    const suggestion = projection.suggestions.get(suggestionId)
-    if (suggestion === undefined) throw new WorkItemError('unknown_suggestion', `建议不存在：${suggestionId}`)
-    return suggestion
-  }
-
   return {
     async addAnnotation(input) {
       const projection = await snapshot()
       const item = itemOrThrow(projection, input.workItemId)
+      if (item.kind === 'canvas') {
+        throw new WorkItemError('wrong_kind', '画布工作项不能加文字批注')
+      }
       const body = input.body.trim()
       if (body === '') throw new WorkItemError('empty_body', '批注正文不能为空')
       if (input.anchor.revision !== item.revision) {
@@ -512,11 +568,20 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       if (sessionId === null) throw new WorkItemError('no_session', `工作项没有可投递的主题会话：${item.workItemId}`)
 
       const lastBody = thread.comments.at(-1)?.body ?? ''
-      if (thread.anchor === null) throw new NotImplementedError('askTopic 画布批注（P6）')
-      const quote = Array.from(thread.anchor.quote.replace(/\r\n|\r|\n/g, ' '))
-        .slice(0, ASK_TOPIC_QUOTE_CHARS)
-        .join('')
-      const text = `【批注】${item.title} 第 ${thread.anchor.startLine} 行「${quote}」：${lastBody}${ASK_TOPIC_SUFFIX}`
+      let text: string
+      if (thread.anchor === null) {
+        const element = thread.element
+        const elementId = element?.elementId ?? ''
+        const label = Array.from((element?.label ?? '').replace(/\r\n|\r|\n/g, ' '))
+          .slice(0, ASK_TOPIC_QUOTE_CHARS)
+          .join('')
+        text = `【批注】${item.title} 元素 ${elementId}「${label}」：${lastBody}${ASK_TOPIC_ELEMENTS_SUFFIX}`
+      } else {
+        const quote = Array.from(thread.anchor.quote.replace(/\r\n|\r|\n/g, ' '))
+          .slice(0, ASK_TOPIC_QUOTE_CHARS)
+          .join('')
+        text = `【批注】${item.title} 第 ${thread.anchor.startLine} 行「${quote}」：${lastBody}${ASK_TOPIC_SUFFIX}`
+      }
 
       // prompt 抛错原样抛出：投递没发生就不记 asked。
       await ports.sessions.prompt({ sessionId, mode: 'queue', text })
@@ -534,6 +599,9 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       const projection = await snapshot()
       const item = itemOrThrow(projection, input.workItemId)
       if (input.threadId !== null) threadOrThrow(projection, input.threadId)
+      if (item.kind === 'canvas') {
+        throw new WorkItemError('wrong_kind', '画布工作项不能提文字建议')
+      }
       if (input.anchor.revision !== item.revision) {
         throw new WorkItemError(
           'stale_revision',
@@ -574,11 +642,60 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
 
     async resolveSuggestion(input) {
       const projection = await snapshot()
-      const suggestion = suggestionOrThrow(projection, input.suggestionId)
-      if (suggestion.status !== 'open') {
-        throw new WorkItemError('not_open', `建议状态是 ${suggestion.status}，不是 open`)
+      const suggestion = projection.suggestions.get(input.suggestionId)
+      if (suggestion !== undefined) {
+        if (suggestion.status !== 'open') {
+          throw new WorkItemError('not_open', `建议状态是 ${suggestion.status}，不是 open`)
+        }
+        const item = itemOrThrow(projection, suggestion.workItemId)
+        const now = ports.clock.now()
+
+        if (!input.accept) {
+          await append([{
+            at: now,
+            projectId,
+            type: 'suggestion.resolved',
+            actor: 'user',
+            payload: { suggestionId: suggestion.suggestionId, status: 'rejected' },
+          }])
+          return { revision: item.revision }
+        }
+
+        const applied = applySuggestion(item.text, item.revision, {
+          anchor: suggestion.anchor,
+          replacement: suggestion.replacement,
+        })
+        if (!applied.ok) throw new WorkItemError('anchor_not_found', '建议的原文不在当前文档里')
+
+        const revision = item.revision + 1
+        // 同一次 append 先 resolved 再 revised：被接受的建议不会在重定位里被标 stale。
+        await append([
+          {
+            at: now,
+            projectId,
+            type: 'suggestion.resolved',
+            actor: 'user',
+            payload: { suggestionId: suggestion.suggestionId, status: 'accepted' },
+          },
+          {
+            at: now,
+            projectId,
+            type: 'workitem.revised',
+            actor: 'user',
+            payload: { workItemId: item.workItemId, revision, text: applied.text, source: 'suggestion' },
+          },
+        ])
+        return { revision }
       }
-      const item = itemOrThrow(projection, suggestion.workItemId)
+
+      const elementSuggestion = projection.elementSuggestions.get(input.suggestionId)
+      if (elementSuggestion === undefined) {
+        throw new WorkItemError('unknown_suggestion', `建议不存在：${input.suggestionId}`)
+      }
+      if (elementSuggestion.status !== 'open') {
+        throw new WorkItemError('not_open', `建议状态是 ${elementSuggestion.status}，不是 open`)
+      }
+      const item = itemOrThrow(projection, elementSuggestion.workItemId)
       const now = ports.clock.now()
 
       if (!input.accept) {
@@ -587,33 +704,36 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
           projectId,
           type: 'suggestion.resolved',
           actor: 'user',
-          payload: { suggestionId: suggestion.suggestionId, status: 'rejected' },
+          payload: { suggestionId: elementSuggestion.suggestionId, status: 'rejected' },
         }])
         return { revision: item.revision }
       }
 
-      const applied = applySuggestion(item.text, item.revision, {
-        anchor: suggestion.anchor,
-        replacement: suggestion.replacement,
-      })
-      if (!applied.ok) throw new WorkItemError('anchor_not_found', '建议的原文不在当前文档里')
+      const scene = parseCanvasScene(item.text)
+      if (scene === null) throw new WorkItemError('invalid_scene', '画布场景不能解析')
+      const applied = applyElementChanges(scene, elementSuggestion.changes)
+      if (!applied.ok) throw new WorkItemError(applied.error, `元素修改被拒：${applied.elementId}`)
 
       const revision = item.revision + 1
-      // 同一次 append 先 resolved 再 revised：被接受的建议不会在重定位里被标 stale。
       await append([
         {
           at: now,
           projectId,
           type: 'suggestion.resolved',
           actor: 'user',
-          payload: { suggestionId: suggestion.suggestionId, status: 'accepted' },
+          payload: { suggestionId: elementSuggestion.suggestionId, status: 'accepted' },
         },
         {
           at: now,
           projectId,
           type: 'workitem.revised',
           actor: 'user',
-          payload: { workItemId: item.workItemId, revision, text: applied.text, source: 'suggestion' },
+          payload: {
+            workItemId: item.workItemId,
+            revision,
+            text: serializeCanvasScene(applied.scene),
+            source: 'suggestion',
+          },
         },
       ])
       return { revision }
@@ -622,6 +742,9 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
     async revise(input) {
       const projection = await snapshot()
       const item = itemOrThrow(projection, input.workItemId)
+      if (item.kind === 'canvas') {
+        throw new WorkItemError('wrong_kind', '画布工作项走 reviseCanvas')
+      }
       if (input.baseRevision !== item.revision) {
         throw new WorkItemError(
           'stale_revision',
@@ -641,16 +764,173 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       return { revision }
     },
 
-    async addElementAnnotation(_input) {
-      throw new NotImplementedError('addElementAnnotation（P6）')
+    async addElementAnnotation(input) {
+      const projection = await snapshot()
+      const item = itemOrThrow(projection, input.workItemId)
+      if (item.kind === 'markdown') {
+        throw new WorkItemError('wrong_kind', 'markdown 工作项不能加元素批注')
+      }
+      const body = input.body.trim()
+      if (body === '') throw new WorkItemError('empty_body', '批注正文不能为空')
+      if (input.element.revision !== item.revision) {
+        throw new WorkItemError(
+          'stale_revision',
+          `元素锚点版本是 ${input.element.revision}，工作项是 ${item.revision}`,
+        )
+      }
+
+      let anchor: TextAnchor | null = null
+      let element: ElementAnchor
+      if (item.kind === 'diagram') {
+        const map = diagramSourceMap(item.text)
+        const range = elementDefinitionRange(item.text, map, input.element.elementId)
+        const diagramElement = map.elements.find((candidate) => candidate.elementId === input.element.elementId)
+        if (range === null || diagramElement === undefined) {
+          throw new WorkItemError('anchor_not_found', `图表里没有元素：${input.element.elementId}`)
+        }
+        anchor = anchorFromRange(item.text, range.start, range.end, item.revision)
+        element = {
+          elementId: diagramElement.elementId,
+          label: diagramElement.label,
+          revision: item.revision,
+        }
+      } else {
+        const scene = parseCanvasScene(item.text)
+        if (scene === null) throw new WorkItemError('invalid_scene', '画布场景不能解析')
+        const sceneElement = scene.elements.find((candidate) => candidate.id === input.element.elementId)
+        if (sceneElement === undefined) {
+          throw new WorkItemError('anchor_not_found', `画布上没有元素：${input.element.elementId}`)
+        }
+        element = {
+          elementId: sceneElement.id,
+          label: canvasElementLabel(sceneElement),
+          revision: item.revision,
+        }
+      }
+
+      const now = ports.clock.now()
+      const threadId = deps.newThreadId()
+      const thread: AnnotationThread = {
+        threadId,
+        workItemId: item.workItemId,
+        anchor,
+        element,
+        anchorStatus: 'exact',
+        comments: [{
+          commentId: deps.newCommentId(),
+          author: input.author,
+          body,
+          createdAt: now,
+        }],
+        resolved: false,
+        askedAt: null,
+        askedSessionId: null,
+        createdAt: now,
+      }
+      await append([{ at: now, projectId, type: 'annotation.added', actor: input.author, payload: { thread } }])
+      return { threadId }
     },
 
-    async proposeElements(_input) {
-      throw new NotImplementedError('proposeElements（P6）')
+    async proposeElements(input) {
+      const projection = await snapshot()
+      const item = itemOrThrow(projection, input.workItemId)
+      if (input.threadId !== null) threadOrThrow(projection, input.threadId)
+      if (item.kind !== 'canvas') {
+        throw new WorkItemError('wrong_kind', '按元素建议只能用在画布上')
+      }
+      if (input.changes.length === 0) throw new WorkItemError('no_change', '没有元素修改')
+      const scene = parseCanvasScene(item.text)
+      if (scene === null) throw new WorkItemError('invalid_scene', '画布场景不能解析')
+      const check = checkElementChanges(scene, input.changes)
+      if (!check.ok) throw new WorkItemError(check.error, `元素修改被拒：${check.elementId}`)
+
+      const now = ports.clock.now()
+      const suggestionId = deps.newSuggestionId()
+      const suggestion: ElementSuggestion = {
+        suggestionId,
+        workItemId: item.workItemId,
+        threadId: input.threadId,
+        changes: input.changes,
+        author: input.author,
+        rationale: input.rationale,
+        status: 'open',
+        createdAt: now,
+        resolvedAt: null,
+      }
+      await append([{
+        at: now,
+        projectId,
+        type: 'suggestion.elements_proposed',
+        actor: input.author,
+        payload: { suggestion },
+      }])
+      return { suggestionId }
     },
 
-    async reviseCanvas(_input) {
-      throw new NotImplementedError('reviseCanvas（P6）')
+    async reviseCanvas(input) {
+      const events = await ports.events.read()
+      const projection = projectWorkItems(EMPTY_WORK_ITEMS, events)
+      const item = itemOrThrow(projection, input.workItemId)
+      if (item.kind !== 'canvas') {
+        throw new WorkItemError('wrong_kind', '只有画布工作项走 reviseCanvas')
+      }
+      if (input.baseRevision < 1 || input.baseRevision > item.revision) {
+        throw new WorkItemError(
+          'stale_revision',
+          `基准版本是 ${input.baseRevision}，工作项是 ${item.revision}`,
+        )
+      }
+      const ours = parseCanvasScene(input.text)
+      if (ours === null) throw new WorkItemError('invalid_scene', '画布场景不能解析')
+
+      const now = ports.clock.now()
+      const revision = item.revision + 1
+
+      if (input.baseRevision === item.revision) {
+        const next = serializeCanvasScene(ours)
+        if (next === item.text) throw new WorkItemError('no_change', '内容没有变化')
+        await append([{
+          at: now,
+          projectId,
+          type: 'workitem.revised',
+          actor: 'user',
+          payload: { workItemId: item.workItemId, revision, text: next, source: 'user' },
+        }])
+        return { revision, mergedFrom: null, conflicts: [] }
+      }
+
+      let baseText: string | null = null
+      for (const event of events) {
+        if (
+          event.type === 'workitem.created'
+          && event.payload.item.workItemId === item.workItemId
+          && event.payload.item.revision === input.baseRevision
+        ) {
+          baseText = event.payload.item.text
+        } else if (
+          event.type === 'workitem.revised'
+          && event.payload.workItemId === item.workItemId
+          && event.payload.revision === input.baseRevision
+        ) {
+          baseText = event.payload.text
+        }
+      }
+      const base = baseText === null ? null : parseCanvasScene(baseText)
+      const theirs = parseCanvasScene(item.text)
+      if (base === null || theirs === null) {
+        throw new WorkItemError('invalid_scene', '基准或当前画布场景不能解析')
+      }
+      const merged = mergeCanvasScenes(base, ours, theirs)
+      const next = serializeCanvasScene(merged.scene)
+      if (next === item.text) throw new WorkItemError('no_change', '内容没有变化')
+      await append([{
+        at: now,
+        projectId,
+        type: 'workitem.revised',
+        actor: 'user',
+        payload: { workItemId: item.workItemId, revision, text: next, source: 'user' },
+      }])
+      return { revision, mergedFrom: input.baseRevision, conflicts: merged.conflicts }
     },
   }
 }
