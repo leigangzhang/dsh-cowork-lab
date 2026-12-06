@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P5
-status: delivered
+status: accepted
 writeSet: [src/core/work-item-tool.ts, tests/rules/work-item-tool.pending]
 accept: [npm run check]
 dependsOn: []
@@ -56,3 +56,8 @@ created: 2026-12-06
 **协议缺口 / 用例异议**：无。
 
 ## 评审
+
+### 2026-12-06（Claude）
+
+通过。独立复跑：check 531 / 531（todo 0），e2e 125 全过；未改协议与用例，没有转型绕过。
+
