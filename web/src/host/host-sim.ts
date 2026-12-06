@@ -20,6 +20,10 @@ import { PANEL_HEARTBEAT_SECONDS, PROTOCOL_VERSION, type PanelStreamEvent } from
 export interface HostContext {
   readonly sessionId: string
   readonly theme: 'light' | 'dark'
+  /** 左侧主区标题行里的项目名。 */
+  readonly projectName: string
+  /** 左侧主区初始标签；没给时由 shell 决定（Chat）。 */
+  readonly mainTab: 'chat' | 'cowork' | null
 }
 
 /** 对应宿主 sidebarRightTabs.register 的参数；实例标签由 open 打开。 */
@@ -138,12 +142,47 @@ export function openWorkItem(workItemId: string, title: string): void {
   sidebarRightTabs.open(workItemTabFactory(workItemId, title))
 }
 
+/** 右侧 Cowork 面板的切换请求：工作室的报告卡切到计划 / 收件箱条目。 */
+export interface CoworkPanelRequest {
+  readonly tab: string
+  readonly focusInboxItemId: string | null
+  /** 每次请求 +1；同一个 tab 连续请求也能触发。 */
+  readonly nonce: number
+}
+
+const INITIAL_COWORK_REQUEST: CoworkPanelRequest = { tab: 'plan', focusInboxItemId: null, nonce: 0 }
+let coworkPanelRequest: CoworkPanelRequest = INITIAL_COWORK_REQUEST
+const coworkPanelListeners = new Set<() => void>()
+
+export const coworkPanelNavigation = {
+  open(tab: string, focusInboxItemId: string | null = null): void {
+    coworkPanelRequest = { tab, focusInboxItemId, nonce: coworkPanelRequest.nonce + 1 }
+    for (const listener of coworkPanelListeners) listener()
+  },
+  subscribe(listener: () => void): () => void {
+    coworkPanelListeners.add(listener)
+    return () => coworkPanelListeners.delete(listener)
+  },
+  getSnapshot(): CoworkPanelRequest {
+    return coworkPanelRequest
+  },
+}
+
+/** 工作室等左侧入口：先保证右侧栏停在 Cowork，再请求内部标签。 */
+export function openCoworkPanel(tab: string, focusInboxItemId: string | null = null): void {
+  sidebarRightTabs.activate('cowork')
+  coworkPanelNavigation.open(tab, focusInboxItemId)
+}
+
 export function readHostContext(search: string): HostContext & { readonly heartbeatMs: number } {
   const params = new URLSearchParams(search)
   const hb = params.get('hb')
+  const main = params.get('main')
   return {
     sessionId: params.get('session') ?? 'lab-session-1',
     theme: params.get('theme') === 'dark' ? 'dark' : 'light',
+    projectName: params.get('project') ?? 'dsh-cowork',
+    mainTab: main === 'chat' || main === 'cowork' ? main : null,
     heartbeatMs: hb === null ? PANEL_HEARTBEAT_SECONDS * 1000 : Number(hb),
   }
 }

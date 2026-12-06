@@ -63,6 +63,29 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 }
 .cwl-host-main { display: flex; align-items: center; justify-content: center; }
 .cwl-host-placeholder { color: var(--cwk-soft); }
+
+/* T-0044：左侧主区 Chat / Cowork 标签与 Artifact 工作室容器。 */
+.cwl-main { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.cwl-main-head { flex-shrink: 0; padding: 16px 26px 0; }
+.cwl-main-title { margin: 0; color: var(--cwk-muted); font-size: 13px; font-weight: 400; }
+.cwl-main-project { margin-left: 6px; color: var(--cwk-ink); font-size: 15px; font-weight: 500; }
+.cwl-main-tabs { display: flex; gap: 18px; margin-top: 10px; border-bottom: 0.5px solid var(--cwk-borderSoft); }
+.cwl-main-tab {
+  border: 0; border-bottom: 2px solid transparent;
+  background: transparent; color: var(--cwk-muted);
+  font: inherit; font-size: 13px; font-weight: 400;
+  padding: 8px 0 7px; cursor: pointer;
+}
+.cwl-main-tab:hover { color: var(--cwk-ink); }
+.cwl-main-tab[aria-selected="true"] { color: var(--cwk-accent); border-bottom-color: var(--cwk-accent); font-weight: 500; }
+.cwl-main-tab:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: -2px; border-radius: var(--cwk-radius-xs); }
+.cwl-main-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 26px 20px; box-sizing: border-box; }
+.cwl-main-chat {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  min-height: 100%; color: var(--cwk-soft); text-align: center;
+}
+.cwl-main-chat-title { margin: 0; color: var(--cwk-muted); font-size: 13px; font-weight: 500; }
+.cwl-main-chat-note { margin: 0; font-size: 12px; }
 .cwl-host-sidebar { display: flex; flex-direction: column; }
 .cwl-host-tabs, .cwl-panel-tabs {
   display: flex;

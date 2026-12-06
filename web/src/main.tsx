@@ -28,8 +28,14 @@ const stream = new SimulatedEventStream(host.heartbeatMs)
 const params = new URLSearchParams(window.location.search)
 const demoParam = params.get('demo')
 const demo = demoParam === 'p1' ? P1_DEMO : demoParam === 'p2' ? P2_DEMO : null
+const mainParam = params.get('main')
+// T-0044：无 demo 或显式 ?main= 才启用新的左侧主区；其他演示保留旧的占位，截图基线不变。
+const showMainArea = mainParam !== null || demoParam === null
 const live = demoParam === 'live'
-  ? createLiveCore(stream, { demoPatch: params.get('patch') === '1' })
+  ? createLiveCore(stream, {
+    demoPatch: params.get('patch') === '1',
+    studio: mainParam === 'cowork',
+  })
   : null
 if (live !== null) {
   // 计划列表只拿到任务，不知道 live 核心；工作项标签的渲染在这里注入。
@@ -53,7 +59,9 @@ if (view === 'gallery') {
 } else if (view === 'block-editor') {
   createRoot(container).render(<BlockEditorDemo />)
 } else {
-  createRoot(container).render(<HostShell context={host} />)
+  createRoot(container).render(
+    <HostShell context={host} live={live} stream={stream} showMainArea={showMainArea} />,
+  )
   if (live === null) {
     stream.open()
   } else {
