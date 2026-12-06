@@ -42,6 +42,7 @@
  */
 import type {
   DomainEvent,
+  NewDomainEvent,
   ProjectId,
   StudioAsset,
   StudioEntry,
@@ -50,9 +51,9 @@ import type {
   WorkItemView,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError } from './errors.ts'
+import { ProjectionError } from './errors.ts'
 import type { Projection } from './plan-projection.ts'
-import type { WorkItemProjection } from './work-item.ts'
+import { workItemView, type WorkItemProjection } from './work-item.ts'
 
 export interface StudioAssetProjection {
   readonly seq: number
@@ -86,22 +87,237 @@ export interface StudioCommands {
   removeAsset(input: { readonly assetId: string }): Promise<void>
 }
 
-export function workItemStage(_view: WorkItemView, _taskStatus: TaskStatus | null): WorkItemStage {
-  throw new NotImplementedError('workItemStage（P6 补充）')
+const STAGE_NAMES: Record<WorkItemStage, string> = {
+  confirm: '待确认',
+  feedback: '需反馈',
+  active: '进行中',
+  done: '已完成',
 }
 
-export function projectStudioAssets(_base: StudioAssetProjection, _events: readonly DomainEvent[]): StudioAssetProjection {
-  throw new NotImplementedError('projectStudioAssets（P6 补充）')
+const WORK_ITEM_SUBTYPES = {
+  markdown: '文档',
+  diagram: '图表',
+  canvas: '画布',
+} as const
+
+const PROPOSAL_STATUS_NAMES = {
+  open: '待审核',
+  applied: '已应用',
+  rejected: '已拒绝',
+  stale: '已失效',
+} as const
+
+const TITLE_CHARS = 40
+
+function truncate(text: string): string {
+  return Array.from(text.replace(/\r\n|\r|\n/g, ' ')).slice(0, TITLE_CHARS).join('')
 }
 
-export function createStudioCommands(_deps: StudioCommandDeps): StudioCommands {
-  throw new NotImplementedError('createStudioCommands（P6 补充）')
+function assetSubtype(asset: StudioAsset): string {
+  if (asset.source === 'link') return '链接'
+  if (asset.source === 'upload') return '上传'
+  const name = asset.location.slice(asset.location.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot === -1 ? '文件' : name.slice(dot + 1).toUpperCase()
 }
 
-export function studioEntries(_input: {
+function compareEntries(left: StudioEntry, right: StudioEntry): number {
+  if (left.at !== right.at) return left.at < right.at ? 1 : -1
+  return left.entryId < right.entryId ? -1 : left.entryId > right.entryId ? 1 : 0
+}
+
+export function workItemStage(view: WorkItemView, taskStatus: TaskStatus | null): WorkItemStage {
+  if (view.confirmedRevision === view.item.revision) return 'done'
+  if (taskStatus === 'cancelled') return 'done'
+  if (
+    view.suggestions.some((suggestion) => suggestion.status === 'open')
+    || view.elementSuggestions.some((suggestion) => suggestion.status === 'open')
+  ) {
+    return 'confirm'
+  }
+  if (view.threads.some((thread) => {
+    if (thread.resolved) return false
+    const last = thread.comments.at(-1)
+    return last !== undefined && last.author !== 'user'
+  })) {
+    return 'feedback'
+  }
+  if (
+    taskStatus === 'reported'
+    || taskStatus === 'in_review'
+    || taskStatus === 'merge_ready'
+    || taskStatus === 'done'
+  ) {
+    return 'confirm'
+  }
+  return 'active'
+}
+
+export function projectStudioAssets(base: StudioAssetProjection, events: readonly DomainEvent[]): StudioAssetProjection {
+  if (events.length === 0) return base
+
+  const assets = new Map(base.assets)
+  let seq = base.seq
+  for (const event of events) {
+    if (event.seq <= seq) {
+      throw new ProjectionError(event.seq, `事件序号必须严格递增（当前 ${seq}）`)
+    }
+    seq = event.seq
+
+    switch (event.type) {
+      case 'studio.asset_added': {
+        const { asset } = event.payload
+        if (assets.has(asset.assetId)) {
+          throw new ProjectionError(event.seq, `资料已存在：${asset.assetId}`)
+        }
+        assets.set(asset.assetId, asset)
+        break
+      }
+      case 'studio.asset_removed': {
+        if (!assets.has(event.payload.assetId)) {
+          throw new ProjectionError(event.seq, `资料不存在：${event.payload.assetId}`)
+        }
+        assets.delete(event.payload.assetId)
+        break
+      }
+      // 其他事件只推进 seq。
+      default:
+        break
+    }
+  }
+  return { seq, assets }
+}
+
+export function createStudioCommands(deps: StudioCommandDeps): StudioCommands {
+  const { projectId, ports } = deps
+
+  const snapshot = async (): Promise<StudioAssetProjection> => projectStudioAssets(
+    EMPTY_STUDIO_ASSETS,
+    await ports.events.read(),
+  )
+
+  const append = async (events: readonly NewDomainEvent[]): Promise<void> => {
+    const written = await ports.events.append(events)
+    for (const event of written) ports.publisher.publish(projectId, { type: 'event', event })
+  }
+
+  return {
+    async addAsset(input) {
+      const projection = await snapshot()
+      const title = input.title.trim()
+      const location = input.location.trim()
+      if (title === '' || location === '') {
+        throw new StudioError('empty_field', '标题和位置不能为空')
+      }
+      if (input.source === 'link' && !location.startsWith('http://') && !location.startsWith('https://')) {
+        throw new StudioError('invalid_link', '链接资料的位置必须以 http:// 或 https:// 开头')
+      }
+      if ([...projection.assets.values()].some((asset) => asset.location === location)) {
+        throw new StudioError('duplicate', `资料位置已存在：${location}`)
+      }
+
+      const assetId = deps.newAssetId()
+      const now = ports.clock.now()
+      const asset: StudioAsset = {
+        assetId,
+        role: input.role,
+        source: input.source,
+        title,
+        location,
+        sessionId: input.sessionId,
+        taskId: input.taskId,
+        createdAt: now,
+      }
+      await append([{
+        at: now,
+        projectId,
+        type: 'studio.asset_added',
+        actor: 'user',
+        payload: { asset },
+      }])
+      return { assetId }
+    },
+
+    async removeAsset(input) {
+      const projection = await snapshot()
+      if (!projection.assets.has(input.assetId)) {
+        throw new StudioError('unknown_asset', `资料不存在：${input.assetId}`)
+      }
+      await append([{
+        at: ports.clock.now(),
+        projectId,
+        type: 'studio.asset_removed',
+        actor: 'user',
+        payload: { assetId: input.assetId },
+      }])
+    },
+  }
+}
+
+export function studioEntries(input: {
   readonly plans: Projection
   readonly workItems: WorkItemProjection
   readonly assets: StudioAssetProjection
 }): StudioEntry[] {
-  throw new NotImplementedError('studioEntries（P6 补充）')
+  const entries: StudioEntry[] = []
+
+  for (const item of input.workItems.items.values()) {
+    const view = workItemView(input.workItems, item.workItemId)
+    if (view === null) continue
+    const task = item.taskId === null ? undefined : input.plans.tasks.get(item.taskId)
+    entries.push({
+      entryId: `work-item:${item.workItemId}`,
+      category: 'work-item',
+      subtype: WORK_ITEM_SUBTYPES[item.kind],
+      title: item.title,
+      subtitle: `${task === undefined ? '手动打开' : `${task.taskId} ${task.title}`} · ${STAGE_NAMES[workItemStage(view, task?.status ?? null)]}`,
+      at: item.updatedAt,
+      linked: item.taskId !== null,
+      target: { kind: 'work-item', workItemId: item.workItemId },
+      sessionId: null,
+      removable: false,
+    })
+  }
+
+  for (const proposal of input.plans.proposals.values()) {
+    entries.push({
+      entryId: `report:${proposal.proposalId}`,
+      category: 'report',
+      subtype: '重规划',
+      title: `重规划：${truncate(proposal.patch.reason)}`,
+      subtitle: `${PROPOSAL_STATUS_NAMES[proposal.status]} · 取消 ${proposal.cancelledTaskIds.length} 个任务 · 改动 ${proposal.tasks.length} 个任务`,
+      at: proposal.resolvedAt ?? proposal.createdAt,
+      linked: true,
+      target: proposal.status === 'open'
+        ? { kind: 'inbox', itemId: proposal.inboxItemId }
+        : { kind: 'plan', planId: proposal.planId },
+      sessionId: null,
+      removable: false,
+    })
+  }
+
+  for (const asset of input.assets.assets.values()) {
+    const refs = [...input.plans.tasks.values()]
+      .filter((task) => task.status !== 'cancelled' && task.contract.inputs.some((ref) => ref.ref === asset.location))
+      .map((task) => task.taskId)
+      .sort()
+    const linked = asset.sessionId !== null
+    const refsText = refs.length > 0
+      ? ` · ${refs.join('、')} 的契约输入`
+      : linked ? '' : ' · 等待被任务引用'
+    entries.push({
+      entryId: `${asset.role}:${asset.assetId}`,
+      category: asset.role,
+      subtype: assetSubtype(asset),
+      title: asset.title,
+      subtitle: `${linked ? '已关联会话' : '未绑定'}${refsText}`,
+      at: asset.createdAt,
+      linked,
+      target: { kind: 'asset', assetId: asset.assetId },
+      sessionId: asset.sessionId,
+      removable: true,
+    })
+  }
+
+  return entries.sort(compareEntries)
 }
