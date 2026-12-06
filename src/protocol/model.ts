@@ -421,17 +421,33 @@ export interface TimeWindow {
 export const ROLES = ['master', 'planner', 'topic', 'reviewer'] as const
 export type Role = (typeof ROLES)[number]
 
+/** 路由兜底判断的推理档位（P7，1.6.0）。 */
+export const ROUTER_EFFORTS = ['low', 'medium', 'high'] as const
+export type RouterEffort = (typeof ROUTER_EFFORTS)[number]
+
+/** 跟随宿主 profile 默认的模型 id。 */
+export const MODEL_PROFILE_DEFAULT = 'default'
+
 /** 运行参数：项目默认 / 本计划覆盖。 */
 export interface RunParams {
   /** 并发槽位：同时在途（reserved / dispatched / running）的任务数上限。默认 3。 */
   readonly maxActiveTopics: number
+  /** P7（1.6.0）：一个 Feature 绑定一个主题，Feature 内任务在同一会话里串行、复用上下文。默认 true。 */
+  readonly featureBindsTopic: boolean
   /** 不开新任务的时段（例如模型高峰）。 */
   readonly blackoutWindows: readonly TimeWindow[]
   /** blackoutWindows 使用的本地时区偏移（分钟），例如 UTC+8 为 480。 */
   readonly utcOffsetMinutes: number
   /** 各角色使用的模型 id。 */
   readonly models: Readonly<Record<Role, string>>
+  /** P7（1.6.0）：子代理（reviewer 除外）的模型 id；项目记忆里 enforcedBy = 'subagentModel' 的规则锁定它。默认 'default'。 */
+  readonly subagentModel: string
+  /** P7（1.6.0）：路由打分不确定时的一次短调用。默认 { model: 'default', effort: 'low' }。 */
+  readonly router: { readonly model: string; readonly effort: RouterEffort }
+  /** 计划与补丁的批准（P7 起也是「批准模式」的来源，见 plan-propose.ts）。 */
   readonly autonomy: Autonomy
+  /** P7（1.6.0）：低敏感合并由主题自行完成（需在写集合内、门禁全绿、当前 head 评审通过）。默认 false。 */
+  readonly lowRiskSelfMerge: boolean
   readonly budgets: PlanBudgets
   /** 看门狗 tick 间隔（秒），默认 60。 */
   readonly watchdogTickSeconds: number

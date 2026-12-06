@@ -8,13 +8,15 @@ import { createMemoryPorts } from '../../src/adapters/memory/index.ts'
 import {
   PlanCommandError,
   createPlanStore,
+  changedRunParamFields,
   createRunParamsCommand,
   effectiveRunParams,
+  runParamChanges,
   validateRunParams,
   type RunParamIssue,
 } from '../../src/core/index.ts'
 import { DEFAULT_RUN_PARAMS, type Autonomy, type PlanDraft, type RunParams } from '../../src/protocol/index.ts'
-import { contract, plan } from '../fixtures/builders.ts'
+import { assignment, contract, plan } from '../fixtures/builders.ts'
 import { ruleOptions } from './pending.ts'
 
 const opts = ruleOptions('run-params')
@@ -102,6 +104,27 @@ const VALIDATE: readonly ValidateCase[] = [
     expect: [{ field: 'rotation.softTokens', code: 'out_of_range' }],
   },
   {
+    name: '1.6.0 新字段：开关不是 boolean、模型为空、档位不认识',
+    patch: {
+      featureBindsTopic: 'yes' as unknown as boolean,
+      subagentModel: ' ',
+      router: { model: '', effort: 'max' as 'low' },
+      lowRiskSelfMerge: 1 as unknown as boolean,
+    },
+    expect: [
+      { field: 'featureBindsTopic', code: 'invalid' },
+      { field: 'subagentModel', code: 'invalid' },
+      { field: 'router.model', code: 'invalid' },
+      { field: 'router.effort', code: 'invalid' },
+      { field: 'lowRiskSelfMerge', code: 'invalid' },
+    ],
+  },
+  {
+    name: '1.6.0 新字段：合格值',
+    patch: { featureBindsTopic: false, subagentModel: 'deepseek-flash', router: { model: 'deepseek-flash', effort: 'high' }, lowRiskSelfMerge: true },
+    expect: [],
+  },
+  {
     name: '多个问题按键序',
     patch: { rotation: { softTokens: 2, hardTokens: 1 }, maxActiveTopics: 0, autonomy: 'x' as Autonomy },
     expect: [
@@ -178,4 +201,60 @@ test('运行参数命令：合格 → 写事件、推送，快照里 rev + 1 并
   assert.equal(p?.rev, 3)
   assert.deepEqual(p?.runParams, { maxActiveTopics: 1, autonomy: 'auto-low' })
   assert.equal(p?.updatedAt, '2026-12-05T07:00:00.000Z')
+})
+
+// --- 1.6.0：变更与补发 --------------------------------------------------------
+
+test('运行参数（1.6.0）：changedRunParamFields 按字段表顺序给叶子字段', opts, () => {
+  const after: RunParams = {
+    ...DEFAULT_RUN_PARAMS,
+    rotation: { softTokens: 300_000, hardTokens: 500_000 },
+    models: { ...DEFAULT_RUN_PARAMS.models, topic: 'deepseek-pro' },
+    featureBindsTopic: false,
+    blackoutWindows: [{ from: '09:00', to: '12:00' }],
+  }
+  assert.deepEqual(changedRunParamFields(DEFAULT_RUN_PARAMS, after), [
+    'featureBindsTopic',
+    'blackoutWindows',
+    'models.topic',
+    'rotation.softTokens',
+  ])
+  assert.deepEqual(changedRunParamFields(DEFAULT_RUN_PARAMS, DEFAULT_RUN_PARAMS), [])
+})
+
+test('运行参数（1.6.0）：计划覆盖里的 autonomy 同步到计划本身', opts, async () => {
+  const w = await world()
+  await w.cmd.setRunParams('plan-1', { autonomy: 'auto' })
+  assert.equal((await w.store.snapshot()).plans.get('plan-1')?.autonomy, 'auto')
+})
+
+test('运行参数（1.6.0）：保存后补发给在跑任务，只列真的变了的字段；没变不补发', opts, async () => {
+  const w = await world()
+  const sessionId = await w.ports.sessions.createTopicSession({ topicId: 'topic-1', title: 'x', seed: 'seed' })
+  await w.ports.events.append([{
+    at: '2026-12-05T07:00:00.000Z',
+    projectId: 'proj',
+    type: 'assignment.reserved',
+    actor: 'plugin',
+    payload: { assignment: assignment('A1', 'T1', { sessionId }) },
+  }])
+  const inbox = () => w.ports.sessions.sessions.get(sessionId)?.inbox.slice(1) ?? []
+  await w.cmd.setRunParams('plan-1', { deadlines: { ...DEFAULT_RUN_PARAMS.deadlines, heartbeatMinutes: 20 }, maxActiveTopics: 3 })
+  assert.deepEqual(inbox().map((m) => [m.mode, m.text]), [['queue', '【运行参数】T1：心跳间隔上限 已改，从下一回合起按新值执行。']])
+  await w.cmd.setProjectDefaults({ autonomy: 'auto-low', deadlines: { ...DEFAULT_RUN_PARAMS.deadlines, heartbeatMinutes: 30 } })
+  assert.equal(inbox().at(-1)?.text, '【运行参数】T1：计划与补丁的批准 已改，从下一回合起按新值执行。')
+  await w.cmd.setProjectDefaults({ deadlines: { ...DEFAULT_RUN_PARAMS.deadlines, heartbeatMinutes: 40 } })
+  assert.equal(inbox().length, 2)
+})
+
+test('运行参数（1.6.0）：runParamChanges 给项目记忆的变更记录，新的在前', opts, async () => {
+  const w = await world()
+  await w.cmd.setProjectDefaults({ autonomy: 'auto-low' })
+  w.ports.clock.set('2026-12-05T08:00:00.000Z')
+  await w.cmd.setRunParams('plan-1', { maxActiveTopics: 2, autonomy: 'manual' })
+  await w.cmd.setRunParams('plan-1', { maxActiveTopics: 2 })
+  assert.deepEqual(runParamChanges(await w.ports.events.read()), [
+    { at: '2026-12-05T08:00:00.000Z', scope: 'plan', planId: 'plan-1', rev: 2, fields: ['maxActiveTopics'] },
+    { at: '2026-12-05T07:00:00.000Z', scope: 'project', planId: null, rev: null, fields: ['autonomy'] },
+  ])
 })

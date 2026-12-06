@@ -17,7 +17,7 @@
  * | plan.patch_proposed | P5：插入 proposal（proposalId 已存在则抛错；计划不存在则抛错） |
  * | plan.patch_resolved | P5：status 取载荷，resolvedAt = at；提案不存在或已不是 open 则抛错 |
  * | plan.policy_changed | rev、policiesRev 取载荷；added 追加到 policies；removedPolicyId 从 policies 删除（不存在则抛错）；updatedAt = at |
- * | plan.run_params_changed | P2：rev 取载荷；runParams = 载荷 runParams（整体替换）；updatedAt = at；计划不存在则抛错 |
+ * | plan.run_params_changed | P2：rev 取载荷；runParams = 载荷 runParams（整体替换）；updatedAt = at；计划不存在则抛错。P7（1.6.0）：载荷 runParams.autonomy 有值时 plan.autonomy 也取它（运行参数「计划与补丁的批准」就是计划的 autonomy） |
  * | feature.topic_bound | feature.topicId = topicId |
  * | task.status_changed | 当前 status ≠ from、或 canTransition(from, to) 为 false 则抛错；status = to；进入 ready 时 readySince = at，进入 pending 时 readySince = null，其他保持；进入 dispatched 时 attempts + 1 |
  * | assignment.reserved | 插入 assignment |
@@ -302,6 +302,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
           ...current,
           rev: event.payload.rev,
           runParams: event.payload.runParams,
+          autonomy: event.payload.runParams.autonomy ?? current.autonomy,
           updatedAt: event.at,
         })
         break

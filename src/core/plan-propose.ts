@@ -10,8 +10,10 @@
  *
  * 一、propose({ goal, autonomy, approval })：
  *    - goal 去首尾空白后为空 → { ok: false, planId: null, rev: null, status: null, summary: '目标不能为空', issues: [] }，不写事件。
- *    - planId = deps.newPlanId()；事件 plan.proposed { planId, goal（去空白）, autonomy: autonomy ?? 'manual',
- *      approval: approval ?? 'always' }（actor 'master'）。
+ *    - planId = deps.newPlanId()；事件 plan.proposed { planId, goal（去空白）, autonomy: autonomy ?? 项目默认 autonomy,
+ *      approval: approval ?? approvalFor(那个 autonomy) }（actor 'master'）。
+ *      P7（1.6.0）批准模式并进运行参数「计划与补丁的批准」：项目默认 autonomy = projectRunParamsDefaults(快照 projectRunParams).autonomy；
+ *      approvalFor：manual → always，auto-low / auto → auto。
  *    - 返回 { ok: true, planId, rev: null, status: null, issues: [], plannerBrief: proposeBrief(...),
  *      summary: `已准备规划：<planId>（<批准模式名>）。派生 planner 子代理并把 plannerBrief 交给它。` }。
  *      批准模式名：always 总要批准、auto 按风险与预算自动。
@@ -28,8 +30,8 @@
  *    2. 快照里已有这个计划 → { status: 'already_created' }。
  *    3. store.importPlan({ draft: { ...draft, autonomy: draft.autonomy ?? 提案的 autonomy }, sourceRef: `propose:<planId>`, planId })；
  *       被拒 → { status: 'rejected', issues }。
- *    4. reasons：提案 approval = always → ['always']；auto → 草稿里有 contract.risk = high 的任务加 'high_risk'，
- *       计划 budgets.tokens（导入后的值）为 null 加 'no_budget'（按此顺序）。
+ *    4. reasons：提案 approval = always → ['always']；auto → 草稿里有 contract.risk = high 的任务加 'high_risk'
+ *       （P7 1.6.0：提案 autonomy = auto 即全自动时不加），计划 budgets.tokens（导入后的值）为 null 加 'no_budget'（按此顺序）。
  *    5. reasons 为空 → store.setPlanStatus(planId, 'approved', 'auto_approved')，再 setPlanStatus(planId, 'active', 'started')；
  *       返回 { status: 'started', rev: 1, issues }。
  *    6. 否则 → 事件 inbox.item_added { item: { itemId: deps.newInboxItemId(), kind: 'plan-approval', priority: 'normal',
@@ -61,6 +63,7 @@ import type {
 import type { Ports } from '../ports/index.ts'
 import type { Projection } from './plan-projection.ts'
 import type { PlanStore } from './plan-store.ts'
+import { projectRunParamsDefaults } from './run-params.ts'
 
 export const PLAN_APPROVAL_REASONS = ['always', 'high_risk', 'no_budget'] as const
 export type PlanApprovalReason = (typeof PLAN_APPROVAL_REASONS)[number]
@@ -175,12 +178,9 @@ export function createPlanProposals(deps: PlanProposalDeps): PlanProposals {
     async propose(input) {
       const goal = input.goal.trim()
       if (goal === '') return { ok: false, planId: null, summary: '目标不能为空', plannerBrief: null }
-      const proposal = {
-        planId: deps.newPlanId(),
-        goal,
-        autonomy: input.autonomy ?? 'manual',
-        approval: input.approval ?? 'always',
-      } as const
+      const autonomy: Autonomy = input.autonomy ?? projectRunParamsDefaults((await store.snapshot()).projectRunParams).autonomy
+      const approval: PlanApprovalMode = input.approval ?? (autonomy === 'manual' ? 'always' : 'auto')
+      const proposal = { planId: deps.newPlanId(), goal, autonomy, approval }
       await append([{ at: ports.clock.now(), projectId, type: 'plan.proposed', actor: 'master', payload: proposal }])
       return {
         ok: true,
@@ -208,7 +208,9 @@ export function createPlanProposals(deps: PlanProposalDeps): PlanProposals {
       const reasons: PlanApprovalReason[] = []
       if (proposal.payload.approval === 'always') reasons.push('always')
       else {
-        if (draft.tasks.some((task) => task.contract.risk === 'high')) reasons.push('high_risk')
+        if (proposal.payload.autonomy !== 'auto' && draft.tasks.some((task) => task.contract.risk === 'high')) {
+          reasons.push('high_risk')
+        }
         if (plan === undefined || plan.budgets.tokens === null) reasons.push('no_budget')
       }
 

@@ -14,10 +14,14 @@ export const DEFAULT_BUDGETS: PlanBudgets = Object.freeze({
 
 export const DEFAULT_RUN_PARAMS: RunParams = Object.freeze({
   maxActiveTopics: 3,
+  featureBindsTopic: true,
   blackoutWindows: [],
   utcOffsetMinutes: 480,
   models: Object.freeze({ master: 'default', planner: 'default', topic: 'default', reviewer: 'default' }),
+  subagentModel: 'default',
+  router: Object.freeze({ model: 'default', effort: 'low' as const }),
   autonomy: 'manual',
+  lowRiskSelfMerge: false,
   budgets: DEFAULT_BUDGETS,
   watchdogTickSeconds: 60,
   deadlines: Object.freeze({ dispatchToStartMinutes: 5, heartbeatMinutes: 15, reportGraceMinutes: 10 }),
