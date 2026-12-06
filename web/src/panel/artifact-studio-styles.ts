@@ -174,4 +174,7 @@ export const ARTIFACT_STUDIO_CSS = `
 
 .cwl-studio-foot { margin-top: auto; padding-top: 10px; color: var(--cwk-soft); font-size: 11.5px; }
 .cwl-studio-empty-text { display: inline-block; }
+/* T-0048：资料卡就地编辑，一列排。 */
+.cwl-studio-form.cwl-studio-edit { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 8px; }
+.cwl-studio-edit .cwl-studio-error { margin: 0; }
 `

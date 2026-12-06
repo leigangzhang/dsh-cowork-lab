@@ -21,6 +21,7 @@
 import { useEffect, useState } from 'react'
 import { createMemoryPorts } from '../../../src/adapters/memory/index.ts'
 import {
+  activityEntries,
   anchorFromRange,
   createInboxResolver,
   createOrchestrator,
@@ -81,6 +82,7 @@ import {
   type AnnotationThread,
   type CanvasElement,
 } from '../../../src/protocol/index.ts'
+import type { ActivityEntry } from '../../../src/protocol/index.ts'
 import type { SimulatedEventStream } from '../host/host-sim.ts'
 import { MemoryTopicDirectory } from '../host/memory-topics.ts'
 
@@ -465,6 +467,8 @@ export interface LiveCore {
   workItemViews(): Promise<readonly WorkItemView[]>
   /** 工作室条目与资料投影（左侧主区 Cowork 用）。 */
   studioSnapshot(): Promise<LiveStudioSnapshot>
+  /** 活动流（T-0046，GET /activity 的原型）：全部事件 → activityEntries，新的在前。 */
+  activity(): Promise<readonly ActivityEntry[]>
 }
 
 /** 面板首屏快照 → 本地投影。 */
@@ -1149,6 +1153,12 @@ export function createLiveCore(
         if (view !== null) views.push(view)
       }
       return { assets, entries, views }
+    },
+
+    async activity() {
+      const events = await ports.events.read()
+      const plans = await store.snapshot()
+      return activityEntries(events, { plans, workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) })
     },
   }
 }

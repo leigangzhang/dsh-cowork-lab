@@ -2,7 +2,7 @@
  * P6 Artifact 工作室（T-0044）：左侧主区 Cowork 标签里的卡片网格 / 列表。
  * 数据在 ?demo=live&main=cowork：W1 文档、W2 图表、W3 画布、W4 手动文档；一份重规划报告；
  * 三份资料（导出示例页、竞品导出流程.png、RFC 4180 链接）。
- * 截图基线：默认 / 筛选后 / 列表 / 空状态 × 亮 / 暗 × 宽 / 窄（darwin）。
+ * 截图基线：默认 / 筛选后 / 列表 / 空状态 / 编辑中（T-0048）× 亮 / 暗 × 宽 / 窄（darwin + linux）。
  */
 import { expect, test, type Page } from '@playwright/test'
 
@@ -155,6 +155,43 @@ test('工作室：空状态', async ({ page }) => {
   await expect(page.getByTestId('studio-card-work-item:W1')).toHaveCount(0)
 })
 
+test('资料编辑：改标题后卡片更新；没改动提示', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await page.getByTestId('studio-edit-open-input:SA3').click()
+  await expect(page.getByTestId('studio-edit-input:SA3')).toBeVisible()
+  await page.getByTestId('studio-edit-save').click()
+  await expect(page.getByTestId('studio-edit-error')).toHaveText('没有改动。')
+  await page.getByTestId('studio-edit-title').fill('RFC 4180（CSV）')
+  await page.getByTestId('studio-edit-save').click()
+  await expect(page.getByTestId('studio-edit-input:SA3')).toHaveCount(0)
+  await expect(page.getByTestId('studio-card-input:SA3').locator('.cwl-studio-card-title')).toHaveText('RFC 4180（CSV）')
+})
+
+test('资料编辑：改角色后跟到对应类别', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await page.getByTestId('studio-category-input').click()
+  await page.getByTestId('studio-edit-open-input:SA2').click()
+  await page.getByTestId('studio-edit-role-output').click()
+  await page.getByTestId('studio-edit-save').click()
+  await expect(page.getByTestId('studio-category-output')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('studio-card-output:SA2')).toBeVisible()
+  await expect(page.getByTestId('studio-category-input')).toContainText('1')
+})
+
+test('资料编辑：链接改成非 http 地址报错，取消收起', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await page.getByTestId('studio-edit-open-input:SA3').click()
+  await page.getByTestId('studio-edit-location').fill('ftp://example.com/rfc4180')
+  await page.getByTestId('studio-edit-save').click()
+  await expect(page.getByTestId('studio-edit-error')).toHaveText('链接资料必须以 http:// 或 https:// 开头。')
+  await page.getByTestId('studio-edit-cancel').click()
+  await expect(page.getByTestId('studio-edit-input:SA3')).toHaveCount(0)
+  await expect(page.getByTestId('studio-card-input:SA3')).toContainText('RFC 4180 CSV 规范')
+})
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     test(`截图基线：默认 / ${theme} / ${size}`, async ({ page }) => {
@@ -194,6 +231,16 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('studio-empty')).toBeVisible()
       await page.mouse.move(0, 0)
       await expect(page).toHaveScreenshot(`studio-empty-${theme}-${size}.png`, { fullPage: true })
+    })
+
+    test(`截图基线：编辑中 / ${theme} / ${size}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await page.goto(`/?hb=0&demo=live&main=cowork&theme=${theme}`)
+      await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+      await page.getByTestId('studio-edit-open-input:SA3').click()
+      await expect(page.getByTestId('studio-edit-input:SA3')).toBeVisible()
+      await page.mouse.move(0, 0)
+      await expect(page).toHaveScreenshot(`studio-editing-${theme}-${size}.png`, { fullPage: true })
     })
   }
 }

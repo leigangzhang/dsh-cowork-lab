@@ -121,7 +121,7 @@ test('元素批注：选中节点批注后 SVG 上出现圆点，点开显示讨
   const dot = page.getByTestId('diagram-dot-C')
   await expect(dot).toBeVisible()
   await expect(dot).toHaveText('1')
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('1 条批注')
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 1')
 
   await dot.click()
   await expect(page.getByTestId('diagram-threads')).toBeVisible()

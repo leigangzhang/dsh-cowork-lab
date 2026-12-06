@@ -16,6 +16,8 @@ import { PlanViews } from './plan-views.tsx'
 import { ProjectMemory } from './project-memory.tsx'
 import { RunParamsCard } from './run-params.tsx'
 import { TopicList } from './topic-list.tsx'
+import { WorkItemList } from './work-item-list.tsx'
+import { ActivityStream } from './activity-stream.tsx'
 
 export const PANEL_TABS = [
   { id: 'plan', label: '计划', empty: '还没有计划。在主会话里描述目标，或导入一份外部计划。' },
@@ -25,6 +27,9 @@ export const PANEL_TABS = [
   { id: 'activity', label: '活动', empty: '还没有活动。' },
 ] as const
 export type PanelTabId = (typeof PANEL_TABS)[number]['id']
+
+/** 右侧栏切到别的标签再切回来时面板会重新挂载：记住上次的内部标签（宿主里由插件自己存）。 */
+let rememberedTab: PanelTabId = 'plan'
 
 interface StreamState {
   readonly connected: boolean
@@ -61,7 +66,11 @@ export function CoworkPanel({
   /** ?demo=live：浏览器里的内存核心；计划页从它的本地投影渲染。 */
   readonly live?: LiveCore | null
 }): ReactElement {
-  const [active, setActive] = useState<PanelTabId>('plan')
+  const [active, setActiveState] = useState<PanelTabId>(rememberedTab)
+  const setActive = (id: PanelTabId): void => {
+    rememberedTab = id
+    setActiveState(id)
+  }
   const state = useStream(stream)
   const liveState = useLivePanel(stream, live)
   const livePlan = liveState.loaded ? pickPlan(liveState.projection) : null
@@ -85,8 +94,10 @@ export function CoworkPanel({
     return () => window.clearTimeout(timer)
   }, [request])
   // live 的计划页与项目记忆有真实投影时不再显示通用空状态；演示数据保持现行基线。
-  // 工作项标签在 T-0045 实现前先显示通用空状态。
+  // 工作项标签（T-0045）：live 时由列表接管（列表自己显示空状态）。
   const emptyHidden = (tab.id === 'plan' && live !== null)
+    || (tab.id === 'work-items' && live !== null)
+    || (tab.id === 'activity' && live !== null)
     || (tab.id === 'topics' && demo !== null)
     || (tab.id === 'memory' && live !== null)
   return (
@@ -139,6 +150,12 @@ export function CoworkPanel({
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
         {tab.id === 'memory' && live !== null && liveState.loaded ? (
           <ProjectMemory plans={[...liveState.projection.plans.values()]} emptyText={tab.empty} />
+        ) : null}
+        {tab.id === 'work-items' && live !== null ? (
+          <WorkItemList live={live} projection={liveState.projection} emptyText={tab.empty} />
+        ) : null}
+        {tab.id === 'activity' && live !== null ? (
+          <ActivityStream live={live} seq={liveState.projection.seq} emptyText={tab.empty} />
         ) : null}
         {tab.id === 'topics' && demo !== null ? <TopicList items={demo.topics} /> : null}
         {/* 主题页有演示数据时列表替换空状态；计划页 live 有投影时不再显示空状态。 */}

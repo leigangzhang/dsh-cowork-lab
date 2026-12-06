@@ -123,7 +123,6 @@ export const ANNOTATION_CSS = `
 .cwl-anno-list-title { margin: 0; color: var(--cwk-muted); font-size: 12px; font-weight: 500; }
 .cwl-anno-list-toggle { align-self: flex-start; }
 
-.cwl-work-item-modes { padding: 0 16px; }
 .cwl-sugg { max-width: 760px; margin: 0 auto; }
 .cwl-sugg-list { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .cwl-sugg-item {

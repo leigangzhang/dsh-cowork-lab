@@ -1,0 +1,232 @@
+/**
+ * 右侧 Cowork 面板「活动」标签（P6 补充，T-0046）：活动流。
+ *
+ * - 数据：live.activity()（GET /activity 的原型，核心 activityEntries，新的在前）；收到任意项目事件后按 seq 重读。
+ * - 头部「活动流」+「实时」；右侧「Artifact 工作室」把左侧主区切到 Cowork。
+ * - 类别 Chip：全部 / 计划 / 主题 / 合并 / 资料 / 规则。
+ * - 按天分组（今天 / 昨天 / M 月 D 日），组头右侧 `N 条`；每条：类别色点、HH:MM、label、text、detail + 目标链接。
+ * - 默认显示最近 7 条，其余收进「更早 N 条 ›」。
+ */
+import { useEffect, useState, type ReactElement } from 'react'
+import { DEFAULT_RUN_PARAMS, type ActivityCategory, type ActivityEntry, type IsoTime, type StudioTarget } from '../../../src/protocol/index.ts'
+import { mainAreaNavigation, openCoworkPanel, openWorkItem } from '../host/host-sim.ts'
+import { Button } from '../shared/ui/button.tsx'
+import { EmptyState } from '../shared/ui/empty-state.tsx'
+import type { LiveCore } from './live.ts'
+import { formatClock } from './plan-view-data.ts'
+
+const CATEGORY_FILTERS: ReadonlyArray<{ readonly id: 'all' | ActivityCategory; readonly label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'plan', label: '计划' },
+  { id: 'topic', label: '主题' },
+  { id: 'merge', label: '合并' },
+  { id: 'asset', label: '资料' },
+  { id: 'rule', label: '规则' },
+]
+type CategoryFilter = (typeof CATEGORY_FILTERS)[number]['id']
+
+/** 默认显示的条数；其余收进「更早 N 条」。 */
+export const ACTIVITY_RECENT = 7
+
+const TARGET_LABEL: Readonly<Record<StudioTarget['kind'], string>> = {
+  inbox: '收件箱',
+  plan: '计划',
+  'work-item': '查看',
+  asset: '工作室',
+}
+
+/** 本地日期（按运行参数的时区）：天数序号，用来比较今天 / 昨天。 */
+function localDay(at: IsoTime, offsetMinutes: number): { readonly index: number; readonly label: string } {
+  const local = new Date(Date.parse(at) + offsetMinutes * 60_000)
+  return {
+    index: Math.floor(local.getTime() / 86_400_000),
+    label: `${local.getUTCMonth() + 1} 月 ${local.getUTCDate()} 日`,
+  }
+}
+
+export function dayLabel(at: IsoTime, now: IsoTime, offsetMinutes: number): string {
+  const day = localDay(at, offsetMinutes)
+  const today = localDay(now, offsetMinutes).index
+  if (day.index === today) return '今天'
+  if (day.index === today - 1) return '昨天'
+  return day.label
+}
+
+export function ActivityStream({
+  live,
+  seq,
+  emptyText,
+}: {
+  readonly live: LiveCore | null
+  readonly seq: number
+  readonly emptyText: string
+}): ReactElement {
+  const [entries, setEntries] = useState<readonly ActivityEntry[] | null>(null)
+  const [filter, setFilter] = useState<CategoryFilter>('all')
+  const [expanded, setExpanded] = useState(false)
+  const offset = DEFAULT_RUN_PARAMS.utcOffsetMinutes
+
+  useEffect(() => {
+    if (live === null) {
+      setEntries([])
+      return undefined
+    }
+    let alive = true
+    void live.activity().then(
+      (loaded) => {
+        if (alive) setEntries(loaded)
+      },
+      (reason: unknown) => {
+        console.error('活动流读取失败', reason)
+        if (alive) setEntries([])
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [live, seq])
+
+  if (entries !== null && entries.length === 0) {
+    return (
+      <EmptyState className="cwl-empty" role="status" testId="panel-empty">
+        {emptyText}
+      </EmptyState>
+    )
+  }
+
+  const all = entries ?? []
+  const now = live?.now() ?? new Date().toISOString()
+  const filtered = filter === 'all' ? all : all.filter((entry) => entry.category === filter)
+  const shown = expanded ? filtered : filtered.slice(0, ACTIVITY_RECENT)
+  const hidden = filtered.length - shown.length
+
+  const dayCounts = new Map<string, number>()
+  for (const entry of filtered) {
+    const label = dayLabel(entry.at, now, offset)
+    dayCounts.set(label, (dayCounts.get(label) ?? 0) + 1)
+  }
+  const groups: Array<{ readonly label: string; readonly rows: ActivityEntry[] }> = []
+  for (const entry of shown) {
+    const label = dayLabel(entry.at, now, offset)
+    const last = groups[groups.length - 1]
+    if (last !== undefined && last.label === label) last.rows.push(entry)
+    else groups.push({ label, rows: [entry] })
+  }
+
+  const follow = (entry: ActivityEntry): void => {
+    const target = entry.target
+    if (target === null) return
+    switch (target.kind) {
+      case 'inbox':
+        openCoworkPanel('plan', target.itemId)
+        return
+      case 'plan':
+        openCoworkPanel('plan')
+        return
+      case 'asset':
+        mainAreaNavigation.open('cowork')
+        return
+      case 'work-item':
+        if (live === null) return
+        void live.workItem(target.workItemId).then((view) => {
+          openWorkItem(target.workItemId, view?.item.title ?? target.workItemId)
+        })
+    }
+  }
+
+  return (
+    <div className="cwl-act" data-testid="activity-stream" data-loaded={entries === null ? 'false' : 'true'}>
+      <div className="cwl-act-head">
+        <h3 className="cwl-act-title">
+          活动流
+          <span className="cwl-act-live"><span className="cwl-wil-live" aria-hidden="true" />实时</span>
+        </h3>
+        <Button
+          variant="ghost"
+          className="cwl-btn cwl-act-link cwl-act-studio"
+          testId="activity-open-studio"
+          onClick={() => mainAreaNavigation.open('cowork')}
+        >
+          Artifact 工作室
+        </Button>
+      </div>
+      <div className="cwl-act-chips" role="group" aria-label="类别">
+        {CATEGORY_FILTERS.map((entry) => (
+          <Button
+            key={entry.id}
+            variant="ghost"
+            className="cwl-studio-chip"
+            testId={`activity-filter-${entry.id}`}
+            ariaPressed={filter === entry.id}
+            onClick={() => {
+              setFilter(entry.id)
+              setExpanded(false)
+            }}
+          >
+            {entry.label}
+          </Button>
+        ))}
+      </div>
+
+      <div className="cwl-act-groups">
+        {groups.map((group) => (
+          <section key={group.label} className="cwl-act-group" data-testid="activity-day">
+            <h4 className="cwl-act-day">
+              <span>{group.label}</span>
+              <span className="cwl-act-day-count">{dayCounts.get(group.label) ?? group.rows.length} 条</span>
+            </h4>
+            <ol className="cwl-act-rows">
+              {group.rows.map((entry) => (
+                <li
+                  key={entry.seq}
+                  className="cwl-act-row"
+                  data-testid={`activity-row-${entry.seq}`}
+                  data-category={entry.category}
+                >
+                  <span className="cwl-act-dot" data-category={entry.category} aria-hidden="true" />
+                  <span className="cwl-act-time">{formatClock(entry.at, offset)}</span>
+                  <span className="cwl-act-body">
+                    <span className="cwl-act-label">{entry.label}</span>
+                    <span className="cwl-act-text">{entry.text}</span>
+                    <span className="cwl-act-detail">
+                      {entry.detail}
+                      {entry.target === null ? null : (
+                        <>
+                          {' · '}
+                          <Button
+                            variant="ghost"
+                            className="cwl-btn cwl-act-link"
+                            testId={`activity-link-${entry.seq}`}
+                            onClick={() => follow(entry)}
+                          >
+                            {TARGET_LABEL[entry.target.kind]}
+                          </Button>
+                        </>
+                      )}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
+        {entries !== null && filtered.length === 0 ? (
+          <p className="cwl-wil-none" data-testid="activity-none">这一类还没有活动。</p>
+        ) : null}
+        {hidden > 0 ? (
+          <button
+            type="button"
+            className="cwl-wil-done cwl-act-more"
+            data-testid="activity-more"
+            onClick={() => setExpanded(true)}
+          >
+            <span className="cwl-wil-done-text">更早 {hidden} 条</span>
+            <span className="cwl-wil-done-chevron" aria-hidden="true">›</span>
+          </button>
+        ) : null}
+      </div>
+
+      <footer className="cwl-wil-foot">活动流只追加、只读；收件箱只取其中需要你处理的项。</footer>
+    </div>
+  )
+}

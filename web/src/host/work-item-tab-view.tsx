@@ -4,7 +4,7 @@
  */
 import { useMemo, type ReactElement } from 'react'
 import { DEFAULT_RUN_PARAMS, type WorkItemId } from '../../../src/protocol/index.ts'
-import type { LiveCore } from '../panel/live.ts'
+import { useLivePanel, type LiveCore } from '../panel/live.ts'
 import { useWorkItem } from '../panel/work-item-data.ts'
 import { WorkItemTab } from '../panel/work-item-tab.tsx'
 import { workItemActions } from '../panel/work-item-actions.ts'
@@ -20,6 +20,7 @@ export interface WorkItemTabHostProps {
 export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostProps): ReactElement {
   const state = useWorkItem(live, workItemId, stream)
   const actions = useMemo(() => workItemActions(live.workItems, workItemId), [live, workItemId])
+  const panel = useLivePanel(stream, live)
   if (!state.loaded) {
     return <p className="cwl-work-item-loading" data-testid="work-item-loading">正在读取文档…</p>
   }
@@ -30,5 +31,14 @@ export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostPro
       </EmptyState>
     )
   }
-  return <WorkItemTab view={state.view} actions={actions} utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes} />
+  const taskId = state.view.item.taskId
+  const task = taskId === null ? null : panel.projection.tasks.get(taskId) ?? null
+  return (
+    <WorkItemTab
+      view={state.view}
+      actions={actions}
+      task={task === null ? null : { taskId: task.taskId, title: task.title }}
+      utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes}
+    />
+  )
 }

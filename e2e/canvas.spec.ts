@@ -108,7 +108,7 @@ test('画布：接受按元素建议后版本 + 1、场景改变；拒绝不改�
   await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
   await expect.poll(async () => page.getByTestId('canvas-view').getAttribute('data-scene-hash')).not.toBe(before)
   await expect(page.getByTestId('canvas-suggestion-SG-canvas-demo')).toHaveCount(0)
-  await expect(page.getByTestId('work-item-suggestion-count')).toHaveText('0 条待处理建议')
+  await expect(page.getByTestId('work-item-tab')).toHaveAttribute('data-suggestions', '0')
   await waitForCanvas(page)
 
   // 第二份页面验证拒绝路径。
@@ -140,7 +140,7 @@ test('画布：加元素批注后元素旁出现圆点，点开显示讨论串',
   const dot = page.getByTestId('canvas-dot-text-b')
   await expect(dot).toBeVisible()
   await expect(dot).toHaveText('1')
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('2 条批注')
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 2')
 
   await dot.click()
   await expect(page.getByTestId('canvas-threads')).toBeVisible()
@@ -186,7 +186,7 @@ test('画布：查看态点元素加批注，不进入编辑也不改版本', as
   await page.getByTestId('canvas-annotation-input').fill('查看态批注')
   await page.getByTestId('canvas-annotation-save').click()
   await expect(page.getByTestId('canvas-dot-box-a')).toBeVisible()
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('2 条批注')
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 2')
   await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
   await page.getByTestId('canvas-dot-box-a').click()
   await expect(page.getByTestId('canvas-threads')).toContainText('查看态批注')
