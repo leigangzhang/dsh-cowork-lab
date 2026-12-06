@@ -27,6 +27,8 @@
  *    r = proposals.propose({ goal, autonomy, approval })；{ ok: r.ok, planId: r.planId, rev: null, status: null, summary: r.summary,
  *    issues: [] }，r.plannerBrief 非 null 时带 plannerBrief。
  *    policy：仍不支持 → ok false，summary `P1 还不支持 policy`。
+ * 5b. interject（P7）：没传 interjections → ok false，summary `还不支持 interject`；传了 → interjections.interject(...) 原样返回
+ *    （规则在 interjection.ts）。services = { proposals?, interjections? }。
  * 6. 所有 summary 超过 600 字符时截到 599 个字符再加「…」。issues 除 import 外都是 []。
  */
 import {
@@ -45,6 +47,7 @@ import {
   type ToolCaller,
 } from '../protocol/index.ts'
 import type { PlanStore } from './plan-store.ts'
+import type { Interjections } from './interjection.ts'
 import type { PlanProposals } from './plan-propose.ts'
 import { replanAction } from './replan.ts'
 
@@ -247,8 +250,9 @@ export async function handleCoworkPlan(
   store: PlanStore,
   caller: ToolCaller,
   params: CoworkPlanParams,
-  proposals?: PlanProposals,
+  services: { readonly proposals?: PlanProposals; readonly interjections?: Interjections } = {},
 ): Promise<CoworkPlanResult> {
+  const { proposals, interjections } = services
   const access = TOOL_ACCESS.cowork_plan
   if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
     return planResult({ ok: false, planId: null, rev: null, status: null, summary: '无权调用 cowork_plan' })
@@ -279,6 +283,16 @@ export async function handleCoworkPlan(
       const result = planResult({ ok: proposed.ok, planId: proposed.planId, rev: null, status: null, summary: proposed.summary })
       return proposed.plannerBrief === null ? result : { ...result, plannerBrief: proposed.plannerBrief }
     }
+    case 'interject':
+      if (interjections === undefined) {
+        return planResult({ ok: false, planId: null, rev: null, status: null, summary: '还不支持 interject' })
+      }
+      return interjections.interject({
+        planId: params.planId,
+        kind: params.kind,
+        text: params.text,
+        ...(params.taskId === undefined ? {} : { taskId: params.taskId }),
+      })
     case 'policy':
       return planResult({ ok: false, planId: null, rev: null, status: null, summary: `P1 还不支持 ${params.action}` })
     default:

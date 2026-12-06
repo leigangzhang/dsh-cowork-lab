@@ -28,8 +28,8 @@ import type { PatchProposal } from './patch.ts'
 import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式。 */
-export const PROTOCOL_VERSION = '1.2.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回。 */
+export const PROTOCOL_VERSION = '1.3.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -99,6 +99,8 @@ export interface ActivityEntry {
   readonly taskId: TaskId | null
   /** 详情行末尾可点的入口（查看 / 收件箱 / 打开计划）；没有为 null。 */
   readonly target: StudioTarget | null
+  /** P7（1.3.0）：可撤回的插话条目带上 id，面板显示「撤回」；不可撤回时缺省。 */
+  readonly revoke?: { readonly interjectionId: string }
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +169,11 @@ export interface PanelRoutes {
     readonly response: { readonly ok: boolean }
   }
   'POST /studio/assets/:assetId/remove': {
+    readonly body: { readonly sessionId: SessionId }
+    readonly response: { readonly ok: boolean }
+  }
+  /** P7（1.3.0）：活动流里撤回一条插话；可撤回的范围见 src/core/interjection.ts。 */
+  'POST /interjections/:interjectionId/revoke': {
     readonly body: { readonly sessionId: SessionId }
     readonly response: { readonly ok: boolean }
   }

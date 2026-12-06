@@ -33,5 +33,6 @@ export const ACTIVITY_STREAM_CSS = `
 .cwl-act-label { color: var(--cwk-muted); font-size: 12px; line-height: 18px; }
 .cwl-act-text { color: var(--cwk-ink); font-size: 13px; overflow-wrap: anywhere; }
 .cwl-act-detail { color: var(--cwk-muted); font-size: 12px; }
+.cwl-act-error { color: var(--cwk-danger); font-size: 12px; }
 .cwl-act-more { width: 100%; margin: 14px 0 0; }
 `

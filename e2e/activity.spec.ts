@@ -104,3 +104,22 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('活动流：插话直接执行，可在活动流撤回（P7 第 7 项，&interject=1）', async ({ page }) => {
+  await page.goto('/?hb=0&demo=live&interject=1')
+  await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+  await expect(page.getByTestId('plan-views')).toBeVisible()
+  await page.getByTestId('panel-tab-activity').click()
+  await expect(page.getByTestId('activity-stream')).toHaveAttribute('data-loaded', 'true')
+
+  const policyRow = page.locator('.cwl-act-row', { hasText: '插话 · 规则' })
+  await expect(policyRow).toContainText('提交信息一律用中文')
+  await expect(page.locator('.cwl-act-row', { hasText: '新规则 r2：提交信息一律用中文' })).toBeVisible()
+  const requestRow = page.locator('.cwl-act-row', { hasText: '插话 · 新需求' })
+  await expect(requestRow.getByRole('button', { name: '撤回' })).toBeVisible()
+
+  await policyRow.getByRole('button', { name: '撤回' }).click()
+  await expect(page.locator('.cwl-act-row', { hasText: '插话 · 撤回' })).toContainText('已撤回：提交信息一律用中文')
+  await expect(policyRow.getByRole('button', { name: '撤回' })).toHaveCount(0)
+  await expect(requestRow.getByRole('button', { name: '撤回' })).toBeVisible()
+})

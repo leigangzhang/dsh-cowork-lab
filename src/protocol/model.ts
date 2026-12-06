@@ -76,6 +76,36 @@ export interface Policy {
   readonly createdAt: IsoTime
 }
 
+// ---------------------------------------------------------------------------
+// 用户中途插话（P7，协议 1.3.0）
+// ---------------------------------------------------------------------------
+
+/**
+ * master 用模型把用户插话分成三类，插件直接执行、不先问（2026-12-06 用户定），结果进活动流，用户可以撤回：
+ * - decision：授权 / 决定，原话转发给相关任务的主题会话；
+ * - policy：长期规则，写成计划 policy（rev + 1），在跑会话由看门狗按 policiesRev 补发；
+ * - request：新需求，交给规划器出补丁（回 plannerBrief，同 cowork_plan replan）。
+ */
+export const INTERJECTION_KINDS = ['decision', 'policy', 'request'] as const
+export type InterjectionKind = (typeof INTERJECTION_KINDS)[number]
+
+/** 插件执行后的结果，撤回时据此反做。 */
+export type InterjectionEffect =
+  | { readonly kind: 'forwarded'; readonly taskId: TaskId; readonly sessionId: SessionId }
+  | { readonly kind: 'policy_added'; readonly policyId: string }
+  | { readonly kind: 'replan_requested' }
+
+export interface Interjection {
+  readonly interjectionId: string
+  readonly planId: PlanId
+  readonly kind: InterjectionKind
+  /** 用户原话。 */
+  readonly text: string
+  readonly taskId: TaskId | null
+  readonly effect: InterjectionEffect
+  readonly createdAt: IsoTime
+}
+
 /** 外部计划的来源，用于「导入外部计划」。 */
 export interface PlanSource {
   readonly kind: 'planner' | 'import'

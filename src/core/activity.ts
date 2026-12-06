@@ -14,6 +14,8 @@
  *
  * | 事件 | category | label | text | 补充 | planId / taskId | target |
  * |---|---|---|---|---|---|---|
+ * | interjection.classified（P7） | decision → topic、policy → rule、request → plan | 插话 · 决定 / 插话 · 规则 / 插话 · 新需求 | 截(text) | forwarded `已转发给 <taskId>`；policy_added `已记为规则`；replan_requested `已交规划器` | planId / taskId | plan |
+ * | interjection.revoked（P7） | 同被撤回那条 | 插话 · 撤回 | `已撤回：截(text)` | '' | 同被撤回那条 | plan |
  * | plan.proposed（P7） | plan | 计划 · 规划 | `规划中：截(goal)` | `批准：<always 总要批准 / auto 按风险与预算自动>` | planId / null | null |
  * | plan.created | plan | 计划 | `新计划：截(plan.goal)` | `<tasks 数> 个任务` | plan.planId / null | plan |
  * | plan.status_changed | plan | 计划 | `计划<状态名(from)> → <状态名(to)>` | reason | planId / null | plan |
@@ -34,8 +36,19 @@
  * 其余 task.status_changed、assignment.dispatched（route = reuse）、assignment 不在 ctx 里的都不生成。
  * 工作项不在 ctx.workItems 里时，工作项标题用 workItemId，planId / taskId 为 null。
  * 每条：seq、at 取事件；detail 按上面「记号」拼。
+ * P7：interjection.classified 生成的条目在 revocableIds(events, ctx.plans.tasks)（interjection.ts）里时带 revoke { interjectionId }，
+ * 其他条目不带 revoke 字段。interjection.revoked 找不到对应 classified 时不生成。
  */
-import type { ActivityEntry, DomainEvent, EventActor, PlanStatus } from '../protocol/index.ts'
+import type {
+  ActivityCategory,
+  ActivityEntry,
+  DomainEvent,
+  EventActor,
+  Interjection,
+  InterjectionKind,
+  PlanStatus,
+} from '../protocol/index.ts'
+import { revocableIds } from './interjection.ts'
 import type { Projection } from './plan-projection.ts'
 import type { WorkItemProjection } from './work-item.ts'
 
@@ -56,6 +69,9 @@ const PLAN_STATUS_NAMES: Record<PlanStatus, string> = {
   done: '已完成',
   cancelled: '已取消',
 }
+
+const INTERJECTION_CATEGORY: Record<InterjectionKind, ActivityCategory> = { decision: 'topic', policy: 'rule', request: 'plan' }
+const INTERJECTION_LABEL: Record<InterjectionKind, string> = { decision: '决定', policy: '规则', request: '新需求' }
 
 const TITLE_CHARS = 40
 
@@ -78,11 +94,54 @@ export function activityEntries(
   ctx: { readonly plans: Projection; readonly workItems: WorkItemProjection },
 ): ActivityEntry[] {
   const entries: ActivityEntry[] = []
+  const revocable = revocableIds(events, ctx.plans.tasks)
+  const interjections = new Map<string, Interjection>()
+  for (const event of events) {
+    if (event.type === 'interjection.classified') {
+      interjections.set(event.payload.interjection.interjectionId, event.payload.interjection)
+    }
+  }
 
   for (const event of events) {
     const base = { seq: event.seq, at: event.at }
 
     switch (event.type) {
+      case 'interjection.classified': {
+        const { interjection } = event.payload
+        const effect = interjection.effect
+        const supplement = effect.kind === 'forwarded'
+          ? `已转发给 ${effect.taskId}`
+          : effect.kind === 'policy_added' ? '已记为规则' : '已交规划器'
+        const entry: ActivityEntry = {
+          ...base,
+          category: INTERJECTION_CATEGORY[interjection.kind],
+          label: `插话 · ${INTERJECTION_LABEL[interjection.kind]}`,
+          text: truncate(interjection.text),
+          detail: detail(event.actor, supplement),
+          planId: interjection.planId,
+          taskId: interjection.taskId,
+          target: { kind: 'plan', planId: interjection.planId },
+        }
+        entries.push(revocable.has(interjection.interjectionId)
+          ? { ...entry, revoke: { interjectionId: interjection.interjectionId } }
+          : entry)
+        break
+      }
+      case 'interjection.revoked': {
+        const interjection = interjections.get(event.payload.interjectionId)
+        if (interjection === undefined) break
+        entries.push({
+          ...base,
+          category: INTERJECTION_CATEGORY[interjection.kind],
+          label: '插话 · 撤回',
+          text: `已撤回：${truncate(interjection.text)}`,
+          detail: detail(event.actor, ''),
+          planId: interjection.planId,
+          taskId: interjection.taskId,
+          target: { kind: 'plan', planId: interjection.planId },
+        })
+        break
+      }
       case 'plan.proposed': {
         entries.push({
           ...base,

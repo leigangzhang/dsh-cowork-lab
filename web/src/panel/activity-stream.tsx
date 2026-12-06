@@ -6,6 +6,7 @@
  * - 类别 Chip：全部 / 计划 / 主题 / 合并 / 资料 / 规则。
  * - 按天分组（今天 / 昨天 / M 月 D 日），组头右侧 `N 条`；每条：类别色点、HH:MM、label、text、detail + 目标链接。
  * - 默认显示最近 7 条，其余收进「更早 N 条 ›」。
+ * - 带 revoke 的插话条目（P7）多一个「撤回」；撤回失败时在条目下显示原因。
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import { DEFAULT_RUN_PARAMS, type ActivityCategory, type ActivityEntry, type IsoTime, type StudioTarget } from '../../../src/protocol/index.ts'
@@ -64,6 +65,7 @@ export function ActivityStream({
   const [entries, setEntries] = useState<readonly ActivityEntry[] | null>(null)
   const [filter, setFilter] = useState<CategoryFilter>('all')
   const [expanded, setExpanded] = useState(false)
+  const [revokeError, setRevokeError] = useState<{ readonly seq: number; readonly text: string } | null>(null)
   const offset = DEFAULT_RUN_PARAMS.utcOffsetMinutes
 
   useEffect(() => {
@@ -111,6 +113,20 @@ export function ActivityStream({
     const last = groups[groups.length - 1]
     if (last !== undefined && last.label === label) last.rows.push(entry)
     else groups.push({ label, rows: [entry] })
+  }
+
+  const revoke = (entry: ActivityEntry): void => {
+    if (live === null || entry.revoke === undefined) return
+    setRevokeError(null)
+    void live.revokeInterjection(entry.revoke.interjectionId).then(
+      (problem) => {
+        if (problem !== null) setRevokeError({ seq: entry.seq, text: problem })
+      },
+      (reason: unknown) => {
+        console.error('撤回插话失败', reason)
+        setRevokeError({ seq: entry.seq, text: '撤回失败，请稍后再试' })
+      },
+    )
   }
 
   const follow = (entry: ActivityEntry): void => {
@@ -203,7 +219,25 @@ export function ActivityStream({
                           </Button>
                         </>
                       )}
+                      {entry.revoke === undefined ? null : (
+                        <>
+                          {' · '}
+                          <Button
+                            variant="ghost"
+                            className="cwl-btn cwl-act-link"
+                            testId={`activity-revoke-${entry.seq}`}
+                            onClick={() => revoke(entry)}
+                          >
+                            撤回
+                          </Button>
+                        </>
+                      )}
                     </span>
+                    {revokeError !== null && revokeError.seq === entry.seq ? (
+                      <span className="cwl-act-error" role="alert" data-testid={`activity-revoke-error-${entry.seq}`}>
+                        {revokeError.text}
+                      </span>
+                    ) : null}
                   </span>
                 </li>
               ))}
