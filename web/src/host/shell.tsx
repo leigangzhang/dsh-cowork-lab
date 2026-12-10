@@ -3,12 +3,14 @@
  * 原型专用，可以丢弃；迁回时 Cowork 面板直接挂到宿主插槽。
  *
  * 左侧主区（T-0044）：标题行「主会话 <项目名>」+ 下划线标签 Chat / Cowork；Cowork 是 Artifact 工作室。
- * `?main=cowork` 直接开 Cowork（截图用）。P7 起所有演示都用这个主区（旧的主会话占位已去掉）。
+ * `?main=cowork` 直接开 Cowork（截图用）。
+ * 右侧栏宽度（模拟宿主把侧栏放宽）：`?sidebar=wide`（窗口 70%）、`?sidebar=1200`（像素）、`?sidebar=60%`；
+ * 也可以拖右侧栏左边缘调宽，双击边缘回到默认（窗口 34%，最少 360px）。P7 起所有演示都用这个主区（旧的主会话占位已去掉）。
  *
  * 标签状态住在 host-sim（useSyncExternalStore）：Cowork 固定在最前，工作项实例标签
  * 可多开、切换、关闭；关掉当前标签后回到相邻标签。
  */
-import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { ArtifactStudio } from '../panel/artifact-studio.tsx'
 import { useLivePanel, type LiveCore } from '../panel/live.ts'
@@ -26,6 +28,55 @@ const MAIN_TABS = [
   { id: 'cowork', label: 'Cowork' },
 ] as const
 type MainTab = (typeof MAIN_TABS)[number]['id']
+
+const SIDEBAR_MIN_PX = 360
+const MAIN_MIN_PX = 240
+
+/** `?sidebar=`：wide → 70%；纯数字 → 像素；带 % → 窗口百分比。其它值或缺省 → null（默认宽度）。 */
+export function readSidebarWidth(search: string): string | null {
+  const raw = new URLSearchParams(search).get('sidebar')
+  if (raw === null) return null
+  if (raw === 'wide') return '70%'
+  const px = /^(\d{3,4})(px)?$/.exec(raw)
+  if (px !== null) return `${Math.max(SIDEBAR_MIN_PX, Number(px[1]))}px`
+  const pct = /^(\d{2})%$/.exec(raw)
+  if (pct !== null) return `${Math.min(90, Math.max(20, Number(pct[1])))}%`
+  return null
+}
+
+function useSidebarWidth(): {
+  readonly width: string | null
+  readonly dragging: boolean
+  readonly onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
+  readonly reset: () => void
+} {
+  const initial = useRef(typeof window === 'undefined' ? null : readSidebarWidth(window.location.search))
+  const [width, setWidth] = useState<string | null>(initial.current)
+  const [dragging, setDragging] = useState(false)
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    const handle = event.currentTarget
+    handle.setPointerCapture(event.pointerId)
+    setDragging(true)
+    const move = (e: PointerEvent): void => {
+      // 壳左右各有 8px 内边距；右侧栏右缘 = 窗口宽 - 8。
+      const max = window.innerWidth - 16 - 8 - MAIN_MIN_PX
+      const next = Math.round(Math.min(max, Math.max(SIDEBAR_MIN_PX, window.innerWidth - 8 - e.clientX)))
+      setWidth(`${next}px`)
+    }
+    const up = (): void => {
+      setDragging(false)
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', up)
+      handle.removeEventListener('pointercancel', up)
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', up)
+    handle.addEventListener('pointercancel', up)
+  }
+  return { width, dragging, onPointerDown, reset: () => setWidth(null) }
+}
 
 export function HostShell({
   context,
@@ -48,11 +99,19 @@ export function HostShell({
   const summaries = useWorkItemSummaries(live, liveState.projection) ?? []
   const kindByTab = new Map(summaries.map((entry) => [`work-item:${entry.view.item.workItemId}`, entry.view.item.kind]))
   const coworkBadge = attentionCount(summaries)
+  const sidebar = useSidebarWidth()
+  const shellStyle = sidebar.width === null ? undefined : ({ '--cwl-sidebar-width': sidebar.width } as CSSProperties)
   const studioEmpty = typeof window !== 'undefined'
     && new URLSearchParams(window.location.search).get('studio') === 'empty'
 
   return (
-    <div className="cwk-root cwl-host" data-testid="host-shell" data-theme={context.theme}>
+    <div
+      className="cwk-root cwl-host"
+      data-testid="host-shell"
+      data-theme={context.theme}
+      data-resizing={sidebar.dragging ? 'true' : undefined}
+      style={shellStyle}
+    >
       <header className="cwl-host-bar">
         <span className="cwl-host-title">dsh-cowork-lab</span>
         <span className="cwl-host-meta" data-testid="host-session">
@@ -106,6 +165,16 @@ export function HostShell({
         </div>
       </main>
       <aside className="cwl-host-sidebar" data-testid="host-sidebar" aria-label="右侧栏">
+        <div
+          className="cwl-host-resizer"
+          data-testid="host-sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整右侧栏宽度，双击复原"
+          data-dragging={sidebar.dragging ? 'true' : undefined}
+          onPointerDown={sidebar.onPointerDown}
+          onDoubleClick={sidebar.reset}
+        />
         <div className="cwl-host-tabs" role="tablist">
           {state.tabs.map((tab) => (
             <div className="cwl-host-tab-item" key={tab.id}>

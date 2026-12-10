@@ -46,7 +46,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 .cwl-host {
   height: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(360px, 34%);
+  grid-template-columns: minmax(0, 1fr) var(--cwl-sidebar-width, minmax(360px, 34%));
   grid-template-rows: 44px minmax(0, 1fr);
   gap: 8px;
   padding: 0 8px 8px;
@@ -88,7 +88,15 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 }
 .cwl-main-chat-title { margin: 0; color: var(--cwk-muted); font-size: 13px; font-weight: 500; }
 .cwl-main-chat-note { margin: 0; font-size: 12px; }
-.cwl-host-sidebar { display: flex; flex-direction: column; }
+.cwl-host-sidebar { display: flex; flex-direction: column; position: relative; }
+/* 右侧栏宽度：?sidebar=wide|<px>|<n>% 或拖左边缘（双击复原）。手柄平时透明，不影响截图基线。 */
+.cwl-host-resizer {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 6px; z-index: 5;
+  cursor: col-resize; touch-action: none;
+}
+.cwl-host-resizer:hover, .cwl-host-resizer[data-dragging="true"] { box-shadow: inset 2px 0 0 var(--cwk-accent); }
+.cwl-host[data-resizing="true"] { cursor: col-resize; user-select: none; }
+.cwl-host[data-resizing="true"] iframe { pointer-events: none; }
 .cwl-host-tabs, .cwl-panel-tabs {
   display: flex;
   gap: 4px;
