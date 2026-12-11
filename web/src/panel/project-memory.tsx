@@ -44,10 +44,11 @@ const MEMORY_CATEGORIES = [
 ] as const
 type MemoryCategoryId = (typeof MEMORY_CATEGORIES)[number]['id']
 
-/** 一条规则 + 它来自的计划（同一 policyId 跨计划时取最近更新的那份）。 */
+/** 一条规则 + 它来自的计划（同一 policyId 跨计划时取最近更新的那份），带项目级序号。 */
 interface RuleEntry {
   readonly policy: Policy
   readonly plan: Plan
+  readonly ordinal: number
 }
 
 function formatCreatedAt(at: string): string {
@@ -73,21 +74,24 @@ function latestPlan(plans: readonly Plan[]): Plan | null {
   return latest
 }
 
-/** 规则按项目汇总：同一 policyId 只留最近更新计划里的那份，按创建时间排序（序号 = 数组下标 + 1）。 */
+/** 规则按项目汇总：同一 policyId 只留最近更新计划里的那份，按创建时间分配序号（r1, r2…），展示时新的在前。 */
 function projectRules(plans: readonly Plan[]): readonly RuleEntry[] {
   const ordered = [...plans].sort(
     (left, right) =>
       Date.parse(left.updatedAt) - Date.parse(right.updatedAt) || left.planId.localeCompare(right.planId),
   )
-  const byPolicy = new Map<string, RuleEntry>()
+  const byPolicy = new Map<string, { readonly policy: Policy; readonly plan: Plan }>()
   for (const plan of ordered) {
     for (const policy of plan.policies) byPolicy.set(policy.policyId, { policy, plan })
   }
-  return [...byPolicy.values()].sort(
-    (left, right) =>
-      Date.parse(left.policy.createdAt) - Date.parse(right.policy.createdAt)
-      || left.policy.policyId.localeCompare(right.policy.policyId),
-  )
+  return [...byPolicy.values()]
+    .sort(
+      (left, right) =>
+        Date.parse(left.policy.createdAt) - Date.parse(right.policy.createdAt)
+        || left.policy.policyId.localeCompare(right.policy.policyId),
+    )
+    .map((entry, index) => ({ ...entry, ordinal: index + 1 }))
+    .reverse()
 }
 
 export function ProjectMemory({
@@ -167,11 +171,12 @@ export function ProjectMemory({
             <p className="cwl-mem-empty">还没有规则。</p>
           ) : (
             <ul className="cwl-mem-cards" data-testid="project-memory-rules">
-              {rules.map(({ policy, plan }, index) => {
+              {rules.map(({ policy, plan, ordinal }) => {
                 const enforced = isEnforcedByConfig(policy.enforcedBy)
                 return (
                   <li
                     className="cwl-card cwl-mem-card"
+                    data-enforced={enforced ? 'true' : undefined}
                     data-testid={`project-memory-policy-${policy.policyId}`}
                     key={policy.policyId}
                   >
@@ -186,7 +191,7 @@ export function ProjectMemory({
                       </Chip>
                     </div>
                     <div className="cwl-mem-card-meta" data-testid={`project-memory-policy-meta-${policy.policyId}`}>
-                      <span>{`r${index + 1} · 来自计划 v${plan.rev}`}</span>
+                      <span>{`r${ordinal} · 来自计划 v${plan.rev}`}</span>
                       <span>{formatCreatedAt(policy.createdAt)}</span>
                       {enforced ? <span>{`强制方式：${policy.enforcedBy}`}</span> : null}
                     </div>
@@ -204,8 +209,10 @@ export function ProjectMemory({
           aria-labelledby="cwl-mem-decisions"
         >
           <header className="cwl-mem-section-head">
-            <h2 className="cwl-mem-h" id="cwl-mem-decisions">决策</h2>
-            <span className="cwl-mem-section-note">· 影响多个主题的取舍，经评审合并</span>
+            <h2 className="cwl-mem-h" id="cwl-mem-decisions">
+              决策
+              <span className="cwl-mem-section-note"> · 影响多个主题的取舍，经评审合并</span>
+            </h2>
           </header>
           {decisions.length === 0 ? (
             <p className="cwl-mem-empty">还没有决策。</p>
