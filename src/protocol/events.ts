@@ -37,6 +37,7 @@ import type {
 } from './model.ts'
 import type { PatchProposal, PatchProposalStatus, PlanIssue, PlanPatch } from './patch.ts'
 import type { TaskTransitionCause } from './task-state.ts'
+import type { TaskHandoff } from './tools.ts'
 import type { InboxItem } from './panel.ts'
 import type { StudioEventPayloads } from './studio.ts'
 import type { WorkItemEventPayloads } from './work-item.ts'
@@ -56,6 +57,8 @@ export const WATCHDOG_SIGNALS = [
   'policies_behind',
   /** P7（1.5.0）：会话行为模式（R1–R3、R6–R10），由 session-inspect.ts 从工具调用记录检测；rule 给出哪一条。 */
   'session_pattern',
+  /** P8（1.8.0）：会话违反了一条带 check 的计划规则；payload.policyId 给出哪一条。见 policy-check.ts。 */
+  'policy_violation',
 ] as const
 export type WatchdogSignalKind = (typeof WATCHDOG_SIGNALS)[number]
 
@@ -149,6 +152,8 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
     readonly at: IsoTime
     /** 会话累计 token 用量快照。 */
     readonly sessionTokens: number | null
+    /** P8（1.8.0）：cowork_task_report progress 带的完成度 0–1；没给时缺省。 */
+    readonly progress?: number
   }
   'assignment.released': {
     readonly assignmentId: AssignmentId
@@ -166,7 +171,10 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
     readonly status: Exclude<DecisionStatus, 'proposed'>
     readonly revision: number
   }
-  'message.posted': { readonly message: Message }
+  /** P8（1.8.0）：kind = done 的上报另带 handoff（交接文档由它生成，见 documents.ts）。 */
+  'message.posted': { readonly message: Message; readonly handoff?: TaskHandoff }
+  /** P8（1.8.0）：用户把 seq ≤ upToSeq 的通知标为已读。 */
+  'notification.read': { readonly upToSeq: number }
   'message.delivered': {
     readonly msgId: MessageId
     readonly sessionId: SessionId
@@ -246,6 +254,7 @@ export const EVENT_TYPES = [
   'timer.cleared',
   'watchdog.signal',
   'session.observed',
+  'notification.read',
   'host.suspended',
   'inbox.item_added',
   'inbox.item_resolved',

@@ -14,7 +14,9 @@
  *       createdAt = now；priority / needsReply / dedupeKey 按表：
  *         progress → low / false / `progress:<taskId>`；done → normal / false / null；
  *         blocked、question、conflict → high / true / null；replan-request → normal / true / null。
- *    2. assignment.progress { assignmentId, at: now, sessionTokens }。
+ *       P8（1.8.0，模块 task-report-p8）：kind = done 时载荷另带 handoff = report.handoff；其他 kind 不带这个字段。
+ *    2. assignment.progress { assignmentId, at: now, sessionTokens }。P8（1.8.0）：kind = progress 且 report.progress 是有限数时
+ *       载荷另带 progress = 夹到 [0, 1] 的值；否则不带这个字段。
  *    3. 唤醒：任务 dispatched → running（cause first_turn）；suspect → running（status_answered）；
  *       blocked 且 kind 为 progress 或 done → running（answered）。
  *    4. 按 kind：

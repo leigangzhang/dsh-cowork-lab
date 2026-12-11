@@ -1,4 +1,4 @@
-# 协议 v1.7.0
+# 协议 v1.8.0
 
 代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
 
@@ -89,7 +89,15 @@
 - **计划时间线** `PlanTimeline`：要读事件历史，走 `GET /plans/:planId/timeline`。新事件 `session.observed { sessionId, running, pendingApprovalSince, lastEventAt }` 只在会话运行态变化时写（`createSessionObserver().observe()`，宿主每个 tick 调，和对账并列），空闲 / 等审批区间与按主题时间线由它得出；阻塞区间来自 `task.status_changed`；轮换刻度来自 route = rotate 的 `assignment.dispatched`；token 桶来自派发与进展的 sessionTokens 读数差。`Plan.deadline`（可选）由 `PlanDraft.deadline` 带入，`POST /plans/:planId/deadline` 改，事件 `plan.deadline_changed`（rev + 1）。
 - **项目记忆** `ProjectMemoryView`：`GET /memory`。规则来源由事件推出（插话 → user，带原话与 `Interjection.sessionId`；面板加的 → panel；master → master；随计划来的 → plan），不改 `Policy` 形状；送达 = 在途会话里契约或补发的 policiesRev 已覆盖该规则的数量；违反 = 带 `watchdog.signal.policyId` 的信号数（1.7.0 还没有检测器写它，先为 0）。约定是新对象 `Convention`，事件 `project.convention_changed`，路由 `POST /memory/conventions`、`/remove`；所有权由 Feature 写集合与主题绑定得出；计划摘要在计划 done / cancelled 后由 `observePlan` 与事件算出。「新增规则」走 `POST /memory/policies`。
 
-规则见 `src/core/runtime-view.ts`、`plan-timeline.ts`、`project-memory.ts`。设计稿里暂不做的：通知计数与通知流（放哪待用户定）、「合并中 72%」进度、合并队列位次、分钟级估时（`预计 45 分`、`预计 21:22 完成`）、运行参数禁开时段作为规则显示。
+规则见 `src/core/runtime-view.ts`、`plan-timeline.ts`、`project-memory.ts`。
+
+1.8.0 补上 1.7.0 暂缓的几项（P8 第二批）：
+- **规则检查**：`Policy.check?: PolicyCheck`（forbid_path / forbid_command / require_before），`createPolicyChecker().check()` 每个 tick 按会话工具调用判定，写 `watchdog.signal { kind: 'policy_violation', policyId }` 并 steer 提醒；项目记忆的违反次数由它计数。`POST /memory/policies` 可带 check。
+- **通知**：收件箱底部「通知 N」（用户待定，先按设计稿做）。`NotificationEntry` 从事件生成（合并、轮换、开工、计划结束、补丁应用），事件 `notification.read { upToSeq }` 记已读；`GET /notifications`、`POST /notifications/read`。
+- **完成度与合并队列**：`cowork_task_report` 的 progress（0–1）进 `assignment.progress.progress` 与 `Assignment.progress`；`PlanTimeline.mergeQueue` 给出 merge_ready 任务的先后。
+- **分钟估时**：`TaskEstimate.minutes?`；`taskEstimateMinutes` 缺省按规模；甘特条长、派发时限、`TaskObservation.estimateMinutes` 都用它。
+- **禁开时段显示为规则**：`ProjectMemoryView.runParamRules`。
+- **只读文档**：计划全文、补丁差异、任务契约（带上一版差异）、交接（`message.posted` 的 kind = done 载荷另带 `handoff`）。`GET /documents`、`GET /documents/:docId`，类型 `DocumentSummary`、`DocumentView`、`DiffLine`。规则见 `policy-check.ts`、`notifications.ts`、`documents.ts`。
 
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
@@ -156,5 +164,6 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 | 1.5.0 | 2026-12-06 | 会话巡检：`session_pattern` 信号、`hint` 处置、`SESSION_RULES`、`watchdog.signal.rule`；端口 `SessionToolCall`、`recentToolCalls`、`ApprovalSignal`；项目级运行参数默认：事件 `project.run_params_changed`、`PanelSnapshot.projectRunParams`、路由 `POST /run-params/defaults`。规则见 `src/core/session-inspect.ts`、`approval-tracker.ts`、`run-params.ts` |
 | 1.6.0 | 2026-12-06 | 运行参数按设计稿（`docs/design/p7/run-params.png`）补齐：`RunParams` 加 `featureBindsTopic`、`subagentModel`、`router { model, effort }`（`ROUTER_EFFORTS`）、`lowRiskSelfMerge`；`MODEL_PROFILE_DEFAULT`。批准模式并进「计划与补丁的批准」（`autonomy`）：propose 缺省 autonomy 取项目默认，approval 缺省按 autonomy 推出，全自动不因高风险进收件箱；计划覆盖的 autonomy 同步到 `Plan.autonomy`。保存后补发在跑任务；`runParamChanges` 给项目记忆的变更记录。规则见 `src/core/run-params.ts` 第五条、`plan-propose.ts`、`plan-projection.ts` |
 | 1.7.0 | 2026-12-11 | 运行观测（P8）：新文件 `observe.ts`；`Plan.deadline?`、`PlanDraft.deadline?`、`Interjection.sessionId?`、`Convention`；事件 `plan.deadline_changed`、`project.convention_changed`、`session.observed`，`watchdog.signal.policyId?`；路由 `GET /runtime`、`GET /plans/:planId/timeline`、`POST /plans/:planId/deadline`、`GET /memory`、`POST /memory/policies`、`/memory/policies/:policyId/remove`、`/memory/conventions`、`/memory/conventions/:conventionId/remove`；SSE `{ type: 'runtime' }`。规则见 `src/core/runtime-view.ts`、`plan-timeline.ts`、`project-memory.ts` |
+| 1.8.0 | 2026-12-11 | P8 第二批：`PolicyCheck` 与 `policy_violation` 信号；通知（`NOTIFICATION_KINDS`、`NotificationEntry`、`NotificationsView`、事件 `notification.read`、路由 `GET /notifications`、`POST /notifications/read`）；`assignment.progress.progress?`、`Assignment.progress?`、`PlanTimeline.mergeQueue`；`TaskEstimate.minutes?`、`TaskObservation.estimateMinutes`；`ProjectMemoryView.runParamRules`；只读文档（`DOCUMENT_KINDS`、路由 `GET /documents`、`GET /documents/:docId`、`message.posted.handoff?`） |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。

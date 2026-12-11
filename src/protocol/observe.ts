@@ -11,6 +11,7 @@
  * 改动本文件属于协议变更，规则见 AGENTS.md「协议不可擅改」。
  */
 import type {
+  ArtifactRef,
   Convention,
   FeatureId,
   InboxItemId,
@@ -166,6 +167,8 @@ export interface PlanTimeline {
   readonly tokenBudget: number | null
   /** 按主题时间线，按 Feature 顺序（同一主题只出现一次）。 */
   readonly lanes: readonly TopicLane[]
+  /** P8（1.8.0）：合并队列：本计划处于 merge_ready 的任务，按进入 merge_ready 的先后（「合并队列第 1 位」= 下标 + 1）。 */
+  readonly mergeQueue: readonly TaskId[]
 }
 
 // ---------------------------------------------------------------------------
@@ -229,10 +232,90 @@ export interface PlanSummary {
   readonly openInboxItemIds: readonly InboxItemId[]
 }
 
+/** P8（1.8.0）：由运行参数得出、按规则显示的一条（目前只有禁开时段：「09:00–12:00 不开新会话」）。 */
+export interface RunParamRule {
+  readonly field: 'blackoutWindows'
+  readonly text: string
+  /** 来自哪一层：项目默认，或某个计划的覆盖。 */
+  readonly planId: PlanId | null
+}
+
 /** GET /memory 的结果。决策记录与运行参数变更沿用已有数据，不在这里重复。 */
 export interface ProjectMemoryView {
   readonly rules: readonly RuleView[]
+  /** P8（1.8.0）。 */
+  readonly runParamRules: readonly RunParamRule[]
   readonly conventions: readonly Convention[]
   readonly ownership: readonly OwnershipEntry[]
   readonly planSummaries: readonly PlanSummary[]
+}
+
+// ---------------------------------------------------------------------------
+// 四、通知（P8，协议 1.8.0）：收件箱底部「通知 N」与通知流——不用处理、只需知道的事
+// ---------------------------------------------------------------------------
+
+/**
+ * - merged：任务合并（task.status_changed → done，cause merged）；
+ * - rotated：主题轮换到新会话（assignment.dispatched route = rotate）；
+ * - started：任务开工（assignment.dispatched route = create / reuse）；
+ * - plan_done：计划完成或取消（plan.status_changed → done / cancelled）；
+ * - patch_applied：补丁已应用（plan.patch_resolved status = applied）。
+ */
+export const NOTIFICATION_KINDS = ['merged', 'rotated', 'started', 'plan_done', 'patch_applied'] as const
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
+
+export interface NotificationEntry {
+  /** 来源事件的 seq，也是已读游标的单位。 */
+  readonly seq: number
+  readonly at: IsoTime
+  readonly kind: NotificationKind
+  /** 一行，例如「导出 API 合入 main」「导出 API 轮换到续 2」「导出文档 开工 T5」。 */
+  readonly text: string
+  readonly planId: PlanId | null
+  readonly taskId: TaskId | null
+  readonly topicId: TopicId | null
+  readonly unread: boolean
+}
+
+/** GET /notifications 的结果。 */
+export interface NotificationsView {
+  /** 新的在前，最多 limit 条。 */
+  readonly entries: readonly NotificationEntry[]
+  /** 全部未读条数（不受 limit 限制）。 */
+  readonly unread: number
+  readonly readUpToSeq: number
+}
+
+// ---------------------------------------------------------------------------
+// 五、只读文档（P8，协议 1.8.0）：计划全文、补丁差异、任务契约、交接，由事件自动生成，不可编辑、不可批注
+// ---------------------------------------------------------------------------
+
+export const DOCUMENT_KINDS = ['plan', 'patch', 'contract', 'handoff'] as const
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number]
+
+/** 差异行：补丁预览与契约变化用。 */
+export interface DiffLine {
+  readonly op: 'add' | 'remove' | 'same'
+  readonly text: string
+}
+
+export interface DocumentSummary {
+  /** `plan:<planId>`、`patch:<proposalId>`、`contract:<taskId>`、`handoff:<msgId>`。 */
+  readonly docId: string
+  readonly kind: DocumentKind
+  readonly title: string
+  readonly planId: PlanId | null
+  readonly taskId: TaskId | null
+  /** 最近一次生成它的事件时间。 */
+  readonly at: IsoTime
+}
+
+/** GET /documents/:docId 的结果。 */
+export interface DocumentView extends DocumentSummary {
+  /** Markdown 正文。 */
+  readonly text: string
+  /** patch：补丁前后的任务清单差异；contract：上一版契约到当前版的差异，没有上一版为 null；其余为 null。 */
+  readonly diff: readonly DiffLine[] | null
+  /** handoff：交接里列出的产物引用；其余为空。 */
+  readonly refs: readonly ArtifactRef[]
 }

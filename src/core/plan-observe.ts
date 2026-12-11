@@ -29,7 +29,7 @@
  *  - activeMinutes：每条 dispatchedAt 非 null 的 assignment 取 activeMinutes(dispatchedAt, releasedAt ?? now, suspensions)
  *    求和；没有这样的 assignment 为 null。轮换、重新派发之间的空档不计。
  *  - tokens：每条 tokensAtStart、tokensAtEnd 都非 null 的 assignment 取 max(0, end − start) 求和；没有这样的为 null。
- *  - estimateTokens = contract.estimate.tokens；taskId、featureId、title、status、attempts 取任务的。
+ *  - estimateTokens = contract.estimate.tokens；estimateMinutes = taskEstimateMinutes(contract.estimate)（P8，1.8.0）；taskId、featureId、title、status、attempts 取任务的。
  *
  * 五、observePlan({ now, plan, features, tasks, assignments, suspensions })：只看 planId 等于 plan.planId 的 features、tasks，
  *  和 taskId 属于这些任务的 assignments。
@@ -42,7 +42,7 @@
  *    时 end = 各任务 finishedAt 的最晚值（都为 null 则 now），否则 end = now。
  *
  * 六、ganttLayout({ now, features, tasks, assignments })（模块 plan-observe）：每个任务一行，按 tasks 顺序。
- *  dispatchedAt、finishedAt 同第四节；dur = SIZE_ESTIMATE_MINUTES[contract.estimate.size] 分钟。
+ *  dispatchedAt、finishedAt 同第四节；dur = taskEstimateMinutes(contract.estimate) 分钟（P8 起规划器给了 minutes 就用它）。
  *  - done：bar = { kind: 'done', start: dispatchedAt, end: finishedAt ?? dispatchedAt }；dispatchedAt 为 null 时 bar = null。
  *  - cancelled：dispatchedAt 非 null 时 { kind: 'cancelled', start: dispatchedAt, end: finishedAt ?? dispatchedAt }，否则 null。
  *  - 其他状态、dispatchedAt 非 null：{ kind: 'active', start: dispatchedAt, end: now }。
@@ -63,6 +63,7 @@ import type {
   SessionId,
   Task,
   TaskId,
+  TaskEstimate,
   TaskStatus,
   TopicId,
 } from '../protocol/index.ts'
@@ -280,6 +281,13 @@ export interface TaskObservation {
   readonly activeMinutes: number | null
   readonly tokens: number | null
   readonly estimateTokens: number
+  /** P8（1.8.0）：分钟估时，见 taskEstimateMinutes。 */
+  readonly estimateMinutes: number
+}
+
+/** P8（1.8.0）：任务的分钟估时 = estimate.minutes（有值时）?? SIZE_ESTIMATE_MINUTES[size]。 */
+export function taskEstimateMinutes(estimate: TaskEstimate): number {
+  return estimate.minutes ?? SIZE_ESTIMATE_MINUTES[estimate.size]
 }
 
 export interface PlanCounts {
@@ -434,6 +442,7 @@ export function observePlan(input: ObservePlanInput): PlanObservation {
       activeMinutes: active,
       tokens,
       estimateTokens: task.contract.estimate.tokens,
+      estimateMinutes: taskEstimateMinutes(task.contract.estimate),
     }
   })
 
@@ -516,7 +525,7 @@ export function ganttLayout(input: GanttInput): GanttLayout {
     if (cached !== undefined) return cached
 
     const timing = taskTiming(task, input.assignments)
-    const durationMs = SIZE_ESTIMATE_MINUTES[task.contract.estimate.size] * MINUTE_MS
+    const durationMs = taskEstimateMinutes(task.contract.estimate) * MINUTE_MS
     let result: GanttComputed
     if (task.status === 'done' || task.status === 'cancelled') {
       const start = timing.dispatchedAt

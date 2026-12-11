@@ -22,7 +22,7 @@
  * | task.status_changed | 当前 status ≠ from、或 canTransition(from, to) 为 false 则抛错；status = to；进入 ready 时 readySince = at，进入 pending 时 readySince = null，其他保持；进入 dispatched 时 attempts + 1 |
  * | assignment.reserved | 插入 assignment |
  * | assignment.dispatched | state = dispatched，topicId、sessionId 取载荷，dispatchedAt = at；P3：载荷 sessionTokens 非 null 时 tokensAtStart = sessionTokens；当前 state ≠ reserved 则抛错 |
- * | assignment.progress | lastProgressAt = 载荷 at；state 为 dispatched 时改为 running 并 startedAt = 载荷 at；tokensAtStart 为 null 且载荷 sessionTokens 非 null 时记下；P3：载荷 sessionTokens 非 null 时 tokensAtEnd = sessionTokens（最近读数）；已 released 则抛错 |
+ * | assignment.progress | lastProgressAt = 载荷 at；state 为 dispatched 时改为 running 并 startedAt = 载荷 at；tokensAtStart 为 null 且载荷 sessionTokens 非 null 时记下；P3：载荷 sessionTokens 非 null 时 tokensAtEnd = sessionTokens（最近读数）；已 released 则抛错；P8（1.8.0）：载荷带 progress 时 assignment.progress = 它 |
  * | assignment.released | state = released；P3：releasedAt = at；已 released 则抛错 |
  * | inbox.item_added | 插入 item |
  * | inbox.item_resolved | resolvedAt = at；已 resolved 则抛错 |
@@ -30,7 +30,7 @@
  * | plan.deadline_changed | P8（1.7.0）：deadline、rev 取载荷，updatedAt = at；计划不存在则抛错 |
  * | host.suspended | P7（1.4.0）：to > from 时 { from, to } 追加到 suspensions（按 seq 顺序）；否则无 |
  * | workitem.created | P7（1.4.0）：item.taskId 非 null、任务在投影里且 workItemId 为 null 时 task.workItemId = item.workItemId（计划 rev、任务 planRev 不变；同一任务第一份工作项为准）；否则无 |
- * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* / session.observed / project.convention_changed | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
+ * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* / session.observed / project.convention_changed / notification.read | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
  */
 import type {
   Assignment,
@@ -276,6 +276,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
             ? event.payload.sessionTokens
             : current.tokensAtStart,
           tokensAtEnd: event.payload.sessionTokens ?? current.tokensAtEnd,
+          ...(event.payload.progress === undefined ? {} : { progress: event.payload.progress }),
         })
         break
       }
@@ -360,6 +361,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       // P8（1.7.0）：会话观测与项目约定不在 Projection 里（见 plan-timeline.ts、project-memory.ts）。
       case 'session.observed':
       case 'project.convention_changed':
+      case 'notification.read':
         break
       default:
         unknownEvent(event)
