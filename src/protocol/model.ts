@@ -74,7 +74,20 @@ export interface Policy {
   /** 能用配置强制时，对应的配置键（例如子代理模型策略）；只能靠提示词时为 `null`。 */
   readonly enforcedBy: string | null
   readonly createdAt: IsoTime
+  /** P8（1.8.0）：能从会话工具调用记录机械判定时的检查；有它，看门狗才会记违反（policy_violation）。 */
+  readonly check?: PolicyCheck
 }
+
+/**
+ * 规则的机械检查（P8，1.8.0），按会话最近的工具调用判定，规则见 src/core/policy-check.ts：
+ * - forbid_path：写了 paths 里的路径（目录以 / 结尾，按前缀）；
+ * - forbid_command：命令里出现 pattern（按子串）；
+ * - require_before：命令里出现 trigger（例如 `gh pr merge`）之前，同一会话没有出现过退出码 0 的 required（例如 `npm run check`）。
+ */
+export type PolicyCheck =
+  | { readonly kind: 'forbid_path'; readonly paths: readonly RepoPath[] }
+  | { readonly kind: 'forbid_command'; readonly pattern: string }
+  | { readonly kind: 'require_before'; readonly trigger: string; readonly required: string }
 
 // ---------------------------------------------------------------------------
 // 用户中途插话（P7，协议 1.3.0）
@@ -250,6 +263,8 @@ export interface TaskEstimate {
   readonly size: TaskSize
   /** 预计消耗的会话 token。 */
   readonly tokens: number
+  /** P8（1.8.0）：规划器给的分钟估时（列表「预计 45 分」、甘特条长）；缺省按 SIZE_ESTIMATE_MINUTES[size]。 */
+  readonly minutes?: number
 }
 
 /** 任务风险：是否触碰高敏感路径（按 dsh-cowork AGENTS.md 的敏感度划分）。 */
@@ -357,6 +372,8 @@ export interface Assignment {
   readonly tokensAtEnd: number | null
   /** 释放时间（P3，甘特与运行观测用）；未释放为 `null`。 */
   readonly releasedAt: IsoTime | null
+  /** P8（1.8.0）：主题最近一次 progress 上报给的完成度 0–1（DAG「72%」）；没报过缺省。 */
+  readonly progress?: number
 }
 
 // ---------------------------------------------------------------------------

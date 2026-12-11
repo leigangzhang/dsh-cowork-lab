@@ -22,7 +22,7 @@ import {
   type Viewport,
 } from '@xyflow/react'
 import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
-import { dagLayout, effectiveRunParams, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
+import { dagLayout, effectiveRunParams, taskEstimateMinutes, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
 import { openWorkItem } from '../host/host-sim.ts'
 import { patchOverlay, type NodeDiff } from './patch-preview.ts'
 import { Button } from '../shared/ui/button.tsx'
@@ -174,6 +174,7 @@ export function PlanDag({
         activeMinutes: null,
         tokens: null,
         estimateTokens: task.contract.estimate.tokens,
+        estimateMinutes: taskEstimateMinutes(task.contract.estimate),
       })
     }
     return map

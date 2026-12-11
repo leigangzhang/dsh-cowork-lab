@@ -17,6 +17,7 @@ import type {
   MessagePriority,
   Plan,
   PlanId,
+  PolicyCheck,
   ProjectId,
   RunParams,
   SessionId,
@@ -26,12 +27,12 @@ import type {
 } from './model.ts'
 import type { DomainEvent } from './events.ts'
 import type { PatchProposal } from './patch.ts'
-import type { PlanTimeline, ProjectMemoryView, RuntimeView } from './observe.ts'
+import type { DocumentSummary, DocumentView, NotificationsView, PlanTimeline, ProjectMemoryView, RuntimeView } from './observe.ts'
 import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）。 */
-export const PROTOCOL_VERSION = '1.7.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）。 */
+export const PROTOCOL_VERSION = '1.8.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -234,7 +235,8 @@ export interface PanelRoutes {
   'GET /memory': { readonly query: { readonly sessionId: SessionId }; readonly response: ProjectMemoryView }
   /** P8（1.7.0）：项目记忆「新增规则」：加到指定计划（不给则加到最近更新的未结束计划）；来源记为 panel。 */
   'POST /memory/policies': {
-    readonly body: { readonly sessionId: SessionId; readonly planId?: PlanId; readonly text: string; readonly enforcedBy?: string | null }
+    /** P8（1.8.0）：可带 check（机械检查，见 PolicyCheck）。 */
+    readonly body: { readonly sessionId: SessionId; readonly planId?: PlanId; readonly text: string; readonly enforcedBy?: string | null; readonly check?: PolicyCheck }
     readonly response: { readonly ok: boolean; readonly policyId: string | null; readonly rev: number | null }
   }
   /** P8（1.7.0）：项目记忆移除一条规则。 */
@@ -251,6 +253,22 @@ export interface PanelRoutes {
     readonly body: { readonly sessionId: SessionId }
     readonly response: { readonly ok: boolean }
   }
+  /** P8（1.8.0）：通知流（新的在前，limit 缺省 20）。收到会生成通知的事件后重拉。 */
+  'GET /notifications': {
+    readonly query: { readonly sessionId: SessionId; readonly limit?: number }
+    readonly response: NotificationsView
+  }
+  /** P8（1.8.0）：把 seq ≤ upToSeq 的通知标为已读；upToSeq 不大于当前游标时不写事件。 */
+  'POST /notifications/read': {
+    readonly body: { readonly sessionId: SessionId; readonly upToSeq: number }
+    readonly response: { readonly ok: boolean; readonly readUpToSeq: number }
+  }
+  /** P8（1.8.0）：只读文档列表（计划全文、补丁差异、任务契约、交接），按 at 降序；可按 planId、taskId、kind 过滤。 */
+  'GET /documents': {
+    readonly query: { readonly sessionId: SessionId; readonly planId?: PlanId; readonly taskId?: TaskId; readonly kind?: string }
+    readonly response: { readonly documents: readonly DocumentSummary[] }
+  }
+  'GET /documents/:docId': { readonly query: { readonly sessionId: SessionId }; readonly response: DocumentView }
   'GET /events': {
     readonly query: { readonly sessionId: SessionId; readonly after?: number }
     /** text/event-stream，每条 data 是一个 {@link PanelStreamEvent}。 */

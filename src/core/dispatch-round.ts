@@ -16,7 +16,7 @@
  *           workItemId: task.workItemId, state: 'reserved', lockedPaths: reservation.lockedPaths,
  *           reservedAt: now, dispatchedAt: null, startedAt: null,
  *           leaseUntil: now + params.deadlines.dispatchToStartMinutes 分钟（ISO，毫秒精度，同 Date#toISOString）,
- *           deadlines: { ...params.deadlines, startToDoneMinutes: SIZE_ESTIMATE_MINUTES[estimate.size] × 2 },
+ *           deadlines: { ...params.deadlines, startToDoneMinutes: taskEstimateMinutes(estimate) × 2（P8：规划器给了 minutes 就用它） },
  *           lastProgressAt: null, stalls: 0, resets: 0, tokensAtStart: null, tokensAtEnd: null, releasedAt: null }
  *      b. task.status_changed { from: 'ready', to: 'reserved', cause: 'scheduled', note: null }
  *      并记入 dispatches { assignmentId, taskId, featureId, route }。
@@ -26,7 +26,6 @@
  * 6. 输出：events 按上面的顺序；dispatches、waiting 按 reservations 顺序；skipped 原样取调度器的。
  */
 import {
-  SIZE_ESTIMATE_MINUTES,
   type Assignment,
   type AssignmentId,
   type Feature,
@@ -43,6 +42,7 @@ import {
 } from '../protocol/index.ts'
 import type { RouteCandidateScore, RouteDecision } from './router.ts'
 import { routeTask } from './router.ts'
+import { taskEstimateMinutes } from './plan-observe.ts'
 import { scheduleRound, type SchedulerDecision } from './scheduler.ts'
 
 export interface DispatchRoundInput {
@@ -167,7 +167,7 @@ export function planDispatchRound(input: DispatchRoundInput): DispatchRound {
       leaseUntil,
       deadlines: {
         ...input.params.deadlines,
-        startToDoneMinutes: SIZE_ESTIMATE_MINUTES[task.contract.estimate.size] * 2,
+        startToDoneMinutes: taskEstimateMinutes(task.contract.estimate) * 2,
       },
       lastProgressAt: null,
       stalls: 0,

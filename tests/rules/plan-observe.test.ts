@@ -263,6 +263,7 @@ function observation(overrides: Partial<TaskObservation> & Pick<TaskObservation,
     activeMinutes: null,
     tokens: null,
     estimateTokens: 50_000,
+    estimateMinutes: 90,
     ...overrides,
   }
 }
@@ -315,7 +316,7 @@ test('运行观测：按任务的时间、会话与 token，计划汇总只看�
     }),
   )
   assert.deepEqual(obs.tasks[2], observation({ taskId: 'T3', status: 'pending' }))
-  assert.deepEqual(obs.tasks[3], observation({ taskId: 'T4', status: 'cancelled', estimateTokens: 20_000 }))
+  assert.deepEqual(obs.tasks[3], observation({ taskId: 'T4', status: 'cancelled', estimateTokens: 20_000, estimateMinutes: 30 }))
 })
 
 test('运行观测：计划已完成时耗时截到最后一个任务完成', opts, () => {
