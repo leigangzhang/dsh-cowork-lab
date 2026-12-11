@@ -4,6 +4,7 @@
  * Google 文档式：浅灰蓝底、白色圆角面板、下划线标签、少边框。
  */
 import { CWK_CSS } from './shared/ui/styles.ts'
+import { DESIGN_TOKENS_CSS } from './kit/design-tokens.ts'
 import { KIT_CSS } from './kit/kit-styles.ts'
 import { DAG_CSS } from './panel/plan-dag-styles.ts'
 import { DIAGRAM_CSS } from './panel/diagram-view-styles.ts'
@@ -29,9 +30,30 @@ function hostTokens(pick: (role: CoworkColorRole) => string): string {
     .map((role) => `  --dsw-${COWORK_ALIASES[role].token}: ${pick(role)};`)
     .join('\n')
 }
+/** 设计稿亮色值（design/README.md），覆盖 theme.ts 的兜底值；暗色仍走 COWORK_DARK_OVERRIDES。 */
+const DESIGN_LIGHT_OVERRIDES: Readonly<Record<CoworkColorRole, string>> = Object.freeze({
+  ink: '#1f1f1f',
+  muted: '#444746',
+  soft: '#5f6368',
+  border: '#c4c7c5',
+  borderSoft: '#e3e3e3',
+  surface: '#ffffff',
+  surfaceMuted: '#f0f4f9',
+  page: '#f0f4f9',
+  accent: '#175cd3',
+  accentSoft: '#e8f0fe',
+  success: '#0d652d',
+  successSoft: '#e6f4ea',
+  warn: '#b06000',
+  warnSoft: '#fef7e0',
+  danger: '#b3261e',
+  dangerSoft: '#fce8e6',
+  model: '#6941c6',
+  modelSoft: '#efedff',
+})
 const HOST_TOKENS_CSS = [
   'body {',
-  hostTokens((role) => COWORK_ALIASES[role].fallback),
+  hostTokens((role) => DESIGN_LIGHT_OVERRIDES[role]),
   '}',
   'body[data-ds-dark-theme] {',
   hostTokens((role) => COWORK_DARK_OVERRIDES[role]),
@@ -128,7 +150,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
   padding: 8px 12px;
   border-top: 0.5px solid var(--cwk-borderSoft);
   color: var(--cwk-soft);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 `
 
@@ -153,4 +175,4 @@ const GALLERY_CSS = `
 }
 `
 
-export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${DAG_CSS}\n${DIAGRAM_CSS}\n${CANVAS_CSS}\n${ARTIFACT_STUDIO_CSS}\n${ANNOTATION_CSS}\n${BLOCK_EDITOR_CSS}\n${WORK_ITEM_LIST_CSS}\n${ACTIVITY_STREAM_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`
+export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${DESIGN_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${DAG_CSS}\n${DIAGRAM_CSS}\n${CANVAS_CSS}\n${ARTIFACT_STUDIO_CSS}\n${ANNOTATION_CSS}\n${BLOCK_EDITOR_CSS}\n${WORK_ITEM_LIST_CSS}\n${ACTIVITY_STREAM_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`

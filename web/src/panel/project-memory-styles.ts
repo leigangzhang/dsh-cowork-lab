@@ -40,14 +40,14 @@ export const PROJECT_MEMORY_CSS = `
 }
 .cwl-mem-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .cwl-mem-card-title { flex: 1; min-width: 0; margin: 0; color: var(--cwk-ink); font-size: 13px; font-weight: 400; line-height: 1.6; overflow-wrap: anywhere; }
-.cwl-mem-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--cwk-soft); font-size: 11.5px; line-height: 1.6; }
+.cwl-mem-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--cwk-soft); font-size: 11px; line-height: 1.6; }
 .cwl-mem-card-meta .cwl-chip { height: 18px; font-size: 11px; }
 .cwl-mem-card .cwl-btn.cwl-memory-link { color: var(--cwk-accent); }
 
-.cwl-mem-empty { margin: 0; padding: 8px 2px; color: var(--cwk-muted); font-size: 12.5px; line-height: 1.6; }
+.cwl-mem-empty { margin: 0; padding: 8px 2px; color: var(--cwk-muted); font-size: 12px; line-height: 1.6; }
 .cwl-mem-placeholder {
   margin: 0; padding: 12px 14px; border: 1px dashed var(--cwk-border);
-  border-radius: var(--cwk-radius-md); color: var(--cwk-muted); font-size: 12.5px; line-height: 1.7;
+  border-radius: var(--cwk-radius-md); color: var(--cwk-muted); font-size: 12px; line-height: 1.7;
 }
 
 @container (max-width: 599px) {
@@ -56,12 +56,12 @@ export const PROJECT_MEMORY_CSS = `
   .cwl-mem-nav-list { flex-direction: row; gap: 0; overflow-x: auto; border-bottom: 0.5px solid var(--cwk-borderSoft); }
   .cwl-btn.cwl-mem-nav-item {
     flex: 0 0 auto; width: auto; padding: 10px 4px 8px;
-    border-radius: 0; border-bottom: 2px solid transparent; font-size: 12.5px;
+    border-radius: 0; border-bottom: 2px solid transparent; font-size: 12px;
   }
   .cwl-btn.cwl-mem-nav-item:not([aria-pressed="true"]):hover:not(:disabled) { background: transparent; color: var(--cwk-ink); }
   .cwl-btn.cwl-mem-nav-item[aria-pressed="true"]:hover:not(:disabled) { background: transparent; }
   .cwl-btn.cwl-mem-nav-item[aria-pressed="true"] { background: transparent; border-bottom-color: var(--cwk-accent); }
-  .cwl-mem-nav-count { margin-left: 0; font-size: 11.5px; }
+  .cwl-mem-nav-count { margin-left: 0; font-size: 11px; }
   .cwl-mem-note { margin: 8px 0 8px; }
   .cwl-mem-main { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px 24px; }
   .cwl-mem-section { margin-top: 20px; }
