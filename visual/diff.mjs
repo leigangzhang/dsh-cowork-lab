@@ -9,9 +9,10 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { LIMITS, VIEWS } from './targets.mjs'
-import { OUT_DIR, REF_DIR, ROOT, assertEnvironment, collectStyles, compare, launch, newPage, pickTargets, readPng, settle, sideBySide } from './lib.mjs'
+import { OUT_DIR, ROOT, collectStyles, compare, diffRefDir, launch, newPage, pickTargets, readPng, settle, sideBySide } from './lib.mjs'
 
-assertEnvironment()
+const REF_DIR = diffRefDir()
+console.log(`参考图：${REF_DIR}`)
 const argv = process.argv.slice(2)
 const targets = pickTargets(argv)
 // 专用端口，不与 npm run dev / e2e 的 4173 相撞，也就不会误测别处的旧构建。

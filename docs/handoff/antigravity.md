@@ -6,10 +6,23 @@
 
 ## 1. 环境
 
-在 `/Users/ray/Workspace/dsh-cowork-lab` 开工，只用 macOS（脚本会拒绝别的系统，字体渲染不同，数字没有意义）。
+Antigravity 和 Claude 不在同一台电脑上，靠 GitHub 交换代码。首次准备（需要 Node ≥ 22.19）：
+
+1. 克隆 `https://github.com/leigangzhang/dsh-cowork-lab`，用 Antigravity 打开这个文件夹。
+2. 把设计稿的 13 个 `*.dc.html` 复制到 `design/html/`（不入库，文件名不要改，`WorkItems.dc.html` 不用），核对版本：`cd design/html && shasum -a 256 -c ../html.sha256`。对不上就停下来告诉用户。
+3. 安装依赖，生成本机参考图：
 
 ```bash
 npm ci
+npx playwright install chromium
+npm run visual:ref -- --local
+```
+
+本机参考图让设计稿和应用用同一台电脑的字体渲染。最终以 Claude 那台 Mac 对入库参考图跑出的数字为准。
+
+日常命令：
+
+```bash
 npm run visual:diff                          # 全部 14 页
 npm run visual:diff -- --only plan-list      # 单页；可用逗号隔开多个
 npm run visual:diff -- --only plan-list --check   # 没过就退出码 1
@@ -80,7 +93,7 @@ npm run visual:diff -- --only plan-list --check   # 没过就退出码 1
 
 1. `npm run visual:diff -- --only <id> --check` 通过，之前已通过的页面没有退步。
 2. `npm run check` 全过。
-3. `npm run e2e` 全过；改过的 darwin 基线逐张看过。
+3. `npm run e2e` 全过；改过的 darwin 基线逐张看过。开发电脑不是 macOS 时只要求行为用例通过，截图基线由 Claude 更新。
 4. 暗色和窄屏没有看不清的字、溢出或重叠。
 5. 只改了第 2 节允许的文件；鼠标、键盘操作和 `data-testid` 照旧可用。
 
@@ -95,7 +108,7 @@ npm run visual:diff -- --only plan-list --check   # 没过就退出码 1
 
 PR 说明写：差异数字（改前 → 改后）、compare 图、`check` 与 `e2e` 输出尾部、更新了哪些基线、第 2 节要写的缺口。
 
-Claude 的复核：在同一台 Mac 上重跑上面的命令，看 compare 图、暗色与窄屏截图，再看 diff 有没有越界。不过就在 PR 里写明哪条没过。
+Claude 的复核：拉下 PR 分支，在 Claude 那台 Mac 上重跑上面的命令，看 compare 图、暗色与窄屏截图，再看 diff 有没有越界。不过就在 PR 里写明哪条没过。
 
 ## 5. 已知风险
 
