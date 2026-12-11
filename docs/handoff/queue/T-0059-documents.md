@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: accepted
 writeSet: [src/core/documents.ts, tests/rules/documents.pending]
 accept: [npm run check]
 dependsOn: []
@@ -25,4 +25,14 @@ created: 2026-12-11
 
 ## 交付
 
+### 2026-12-11 第 1 轮（DSH，dsh/p8b）
+
+- 实现：`documentList`（plan / patch / contract / handoff 四类，按 at 降序）、`documentView`（计划全文、补丁差异、契约差异、交接正文与 refs）、`contractMarkdown`、`lineDiff`（LCS，改动先 remove 后 add）。
+- 分支：`dsh/p8b`。提交：本工单提交，提交信息含 `T-0059`（`git log --grep T-0059`）。
+- `npm run check`：exit 0；`# tests 704` / `# pass 700` / `# fail 0` / `# skipped 1` / `# todo 3`。本轮只含 T-0059；T-0060 的改动暂时移出，todo 含它的 `.pending` 与 T-0057 跳过的 1 条。
+- diff 摘要：`src/core/documents.ts` 补四个实现；删除 `tests/rules/documents.pending`。未改导出类型/签名、`src/protocol/`、用例期望值。
+- 用例异议：无。协议缺口：无。
+
 ## 评审
+
+云端 Claude 2026-12-11：对照文件头规则读过实现，写集合未越界；合并后独立跑 `npm run check`：704 / pass 704 / fail 0。验收通过。

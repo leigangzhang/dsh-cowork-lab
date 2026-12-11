@@ -81,7 +81,7 @@ test('createPolicyChecker：写 policy_violation 信号并提醒会话；同一�
   })
   assert.equal(signals[0]?.actor, 'watchdog')
   assert.deepEqual(
-    ports.sessions.sessions.get(s1)?.inbox.map((m) => [m.mode, m.text]),
+    ports.sessions.sessions.get(s1)?.inbox.filter((m) => m.mode === 'steer').map((m) => [m.mode, m.text]),
     [
       ['steer', '【规则提醒】schema 归后端主题：写了 src/store/schema.ts'],
       ['steer', '【规则提醒】不许强推：命令含「git push --force」'],

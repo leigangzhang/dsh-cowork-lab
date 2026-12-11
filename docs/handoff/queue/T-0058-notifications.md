@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: accepted
 writeSet: [src/core/notifications.ts, tests/rules/notifications.pending]
 accept: [npm run check]
 dependsOn: []
@@ -25,4 +25,14 @@ created: 2026-12-11
 
 ## 交付
 
+### 2026-12-11 第 1 轮（DSH，dsh/p8b）
+
+- 实现：`notificationsView`（merged / rotated / started / plan_done / patch_applied 五种通知、主题名与主语、seq 降序截断、已读水位与全部未读计数）与 `createNotificationCommands.markRead`（只前进、不前进不写事件）。
+- 分支：`dsh/p8b`。提交：本工单提交，提交信息含 `T-0058`（`git log --grep T-0058`）。
+- `npm run check`：exit 0；`# tests 704` / `# pass 694` / `# fail 0` / `# skipped 1` / `# todo 9`。本轮只含 T-0058；T-0059/T-0060 的改动暂时移出，todo 含它们的 `.pending` 与 T-0057 跳过的 1 条。
+- diff 摘要：`src/core/notifications.ts` 补两个实现；删除 `tests/rules/notifications.pending`。未改导出类型/签名、`src/protocol/`、用例期望值。
+- 用例异议：无。协议缺口：无。
+
 ## 评审
+
+云端 Claude 2026-12-11：对照文件头规则读过实现，写集合未越界；合并后独立跑 `npm run check`：704 / pass 704 / fail 0。验收通过。
