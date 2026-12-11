@@ -7,3 +7,11 @@ playwright-report/
 visual/out/
 design/html/
 design/ref-local/
+# 截图与参考图不入库，用 npm run shots 在两台 Mac 之间同步
+.baselines/
+e2e/__screenshots__/
+design/ref/*.png
+docs/**/*.png
+# 编辑器历史与设计稿原件（仓库是公开的）
+.design/
+.history/
