@@ -132,12 +132,14 @@ test('工作室：拖文件进来登记为未绑定输入资料', async ({ page 
   await expect(page.getByTestId('studio-card-input:SA4')).toContainText('未绑定')
 })
 
-test('工作室：点工作项在右侧栏打开工作项标签；工作项卡只有查看', async ({ page }) => {
+test('工作室：点工作项在右侧栏打开工作项标签；打开来源切到计划并选中对应任务', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
   await expect(page.getByTestId('studio-open-work-item:W1')).toHaveText('查看')
-  // 打开来源要「切到计划并选中任务」，当前 openCoworkPanel 只支持 tab + 收件箱项，没有任务选中入口。
-  await expect(page.getByTestId('studio-source-work-item:W1')).toHaveCount(0)
+  await expect(page.getByTestId('studio-source-work-item:W1')).toHaveText('打开来源')
+  await page.getByTestId('studio-source-work-item:W1').click()
+  await expect(page.getByTestId('dag-detail')).toBeVisible()
+  await expect(page.getByTestId('dag-detail')).toContainText('T4')
   await page.getByTestId('studio-open-work-item:W1').click()
   await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('annotated-document')).toBeVisible()

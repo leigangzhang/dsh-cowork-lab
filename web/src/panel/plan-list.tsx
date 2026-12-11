@@ -22,7 +22,7 @@
  * - 「上下文」列、组头的主题名 / 续 N、只看关键路径：要协议或核心数据，工单第 7 条已说先不做。
  * 窄屏（容器 ≤ 360px）只留任务、状态、用时、预计。
  */
-import { Fragment, useMemo, useState, type ReactElement } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactElement } from 'react'
 import {
   DEFAULT_RUN_PARAMS,
   SIZE_ESTIMATE_MINUTES,
@@ -148,9 +148,17 @@ function groupTasks(data: PlanViewData): readonly TaskGroup[] {
 
 export interface PlanListProps {
   readonly data: PlanViewData
+  readonly focusTaskId?: string | null
+  readonly focusNonce?: number
+  readonly onFocusInbox?: (itemId: string) => void
 }
 
-export function PlanList({ data }: PlanListProps): ReactElement {
+export function PlanList({
+  data,
+  focusTaskId = null,
+  focusNonce = 0,
+  onFocusInbox,
+}: PlanListProps): ReactElement {
   const utcOffset = effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params.utcOffsetMinutes
   const observations = useMemo(
     () => new Map(data.observation.tasks.map((observation) => [observation.taskId, observation])),
@@ -160,10 +168,31 @@ export function PlanList({ data }: PlanListProps): ReactElement {
     () => taskPredecessors({ features: data.features, tasks: data.tasks }),
     [data.features, data.tasks],
   )
+  const successors = useMemo(() => {
+    const map = new Map<TaskId, TaskId[]>()
+    for (const task of data.tasks) {
+      for (const pred of predecessors.get(task.taskId) ?? []) {
+        const list = map.get(pred.taskId) ?? []
+        list.push(task.taskId)
+        map.set(pred.taskId, list)
+      }
+    }
+    return map
+  }, [data.tasks, predecessors])
+  const criticalSet = useMemo(() => new Set(data.criticalPath), [data.criticalPath])
   const [filter, setFilter] = useState<TaskFilter>('all')
+  const [criticalOnly, setCriticalOnly] = useState(false)
   const [sort, setSort] = useState<SortState | null>(null)
   const [expandedTaskId, setExpandedTaskId] = useState<TaskId | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<FeatureId>>(new Set())
+
+  useEffect(() => {
+    if (focusNonce > 0 && focusTaskId !== null) {
+      setFilter('all')
+      setCriticalOnly(false)
+      setExpandedTaskId(focusTaskId)
+    }
+  }, [focusTaskId, focusNonce])
 
   if (data.tasks.length === 0) {
     return (
@@ -186,7 +215,9 @@ export function PlanList({ data }: PlanListProps): ReactElement {
     .map((group) => ({
       ...group,
       tasks: sortTasks(
-        group.tasks.filter((task) => matchesFilter(filter, task.status)),
+        group.tasks.filter(
+          (task) => matchesFilter(filter, task.status) && (!criticalOnly || criticalSet.has(task.taskId)),
+        ),
         observations,
         sort,
       ),
@@ -246,6 +277,21 @@ export function PlanList({ data }: PlanListProps): ReactElement {
             </span>
           </Button>
         ))}
+        {data.criticalPath.length > 0 ? (
+          <Button
+            variant="secondary"
+            className="cwl-btn cwl-pl-filter cwl-pl-filter-cp"
+            testId="plan-list-filter-critical"
+            ariaPressed={criticalOnly}
+            onClick={() => {
+              setCriticalOnly((on) => !on)
+              setExpandedTaskId(null)
+            }}
+          >
+            只看关键路径
+            <span className="cwl-pl-filter-count">{data.criticalPath.length}</span>
+          </Button>
+        ) : null}
       </div>
 
       <div className="cwl-plan-row cwl-plan-list-head" data-testid="plan-list-head">
@@ -325,12 +371,16 @@ export function PlanList({ data }: PlanListProps): ReactElement {
                     .join('、') || '—'
                   const workItemId = task.workItemId
                   const sessionId = observation.sessionId
+                  const pendingInbox = data.pendingInboxByTask.get(task.taskId) ?? null
+                  const onCritical = criticalSet.has(task.taskId)
+                  const succText = (successors.get(task.taskId) ?? []).join('、') || '—'
                   return (
                     <Fragment key={task.taskId}>
                       <li
                         className="cwl-plan-row"
                         data-testid={`plan-list-task-${task.taskId}`}
                         data-expanded={expanded ? 'true' : undefined}
+                        data-critical={onCritical ? 'true' : undefined}
                         onClick={() => toggleTask(task.taskId)}
                       >
                         <span className="cwl-pl-task">
@@ -380,6 +430,20 @@ export function PlanList({ data }: PlanListProps): ReactElement {
                           {relativeUpdate(observation.lastProgressAt, data.now)}
                         </span>
                         <span className="cwl-pl-col-entry" data-testid={`plan-list-entry-${task.taskId}`}>
+                          {pendingInbox !== null && onFocusInbox !== undefined ? (
+                            <Button
+                              variant="ghost"
+                              className="cwl-btn cwl-plan-open cwl-plan-open-inbox"
+                              testId={`plan-open-inbox-${task.taskId}`}
+                              title={pendingInbox.title}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                onFocusInbox(pendingInbox.itemId)
+                              }}
+                            >
+                              收件箱
+                            </Button>
+                          ) : null}
                           {workItemId !== null ? (
                             <Button
                               variant="ghost"
@@ -393,9 +457,9 @@ export function PlanList({ data }: PlanListProps): ReactElement {
                             >
                               会话
                             </Button>
-                          ) : sessionId !== null ? (
+                          ) : pendingInbox === null && sessionId !== null ? (
                             <span className="cwl-pl-entry-text" title={sessionId}>会话</span>
-                          ) : '—'}
+                          ) : pendingInbox === null ? '—' : null}
                         </span>
                       </li>
                       {expanded ? (
@@ -414,6 +478,10 @@ export function PlanList({ data }: PlanListProps): ReactElement {
                               value={`${formatTokens(observation.tokens)} / ${formatTokens(observation.estimateTokens)}`}
                             />
                             <Fact label="派发" value={`${observation.attempts} 次`} />
+                            <Fact label="后继" value={succText} />
+                            {task.contract.inScope.length > 0 ? (
+                              <Fact label="写集合" value={task.contract.inScope.join('、')} />
+                            ) : null}
                           </dl>
                         </li>
                       ) : null}

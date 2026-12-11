@@ -5,9 +5,29 @@
  * - 状态的中文标签和色调三种视图一致，统一从这里取，不在各视图里各写一份。
  * - 宿主睡眠区间（host.suspended）P7（1.4.0）起在投影里（projection.suspensions，GET /snapshot 带 suspensions），缺省就用它。
  */
-import type { Assignment, Feature, IsoTime, PatchProposal, Plan, PlanId, Task, TaskStatus } from '../../../src/protocol/index.ts'
-import { observePlan, type PlanObservation, type Projection, type Suspension } from '../../../src/core/index.ts'
-import type { ChipTone } from '../shared/ui/chip.tsx'
+import {
+  SIZE_ESTIMATE_MINUTES,
+  type Assignment,
+  type Feature,
+  type InboxItem,
+  type IsoTime,
+  type MessagePriority,
+  type PatchProposal,
+  type Plan,
+  type PlanId,
+  type Task,
+  type TaskId,
+  type TaskStatus,
+} from '../../../src/protocol/index.ts'
+import {
+  ganttLayout,
+  observePlan,
+  taskPredecessors,
+  type PlanObservation,
+  type Projection,
+  type Suspension,
+} from '../../../src/core/index.ts'
+type ChipTone = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' | 'model'
 
 export const PLAN_VIEWS = [
   { id: 'list', label: '列表' },
@@ -30,6 +50,73 @@ export interface PlanViewData {
   readonly observation: PlanObservation
   /** P5：本计划待批准的补丁提案（status = open，取最新一份）；没有为 null。DAG 叠加预览。 */
   readonly proposal: PatchProposal | null
+  /** P7：按 taskId 索引的未处理收件箱条目（取优先级最高、最早的一条），供列表/甘特/DAG 跳转。 */
+  readonly pendingInboxByTask: ReadonlyMap<TaskId, InboxItem>
+  /** P7：关键路径上的任务 ID（按依赖顺序，总耗时最长的非取消链）。 */
+  readonly criticalPath: readonly TaskId[]
+  /** P7：预计完成时间（来自 ganttLayout.to，没有任务条时为 null）。 */
+  readonly estimatedFinishAt: IsoTime | null
+}
+
+const PRIORITY_RANK: Readonly<Record<MessagePriority, number>> = { urgent: 0, high: 1, normal: 2, low: 3 }
+
+/** 计算计划的关键路径：在非 cancelled 任务 DAG 上，按「实际或预计分钟数」求最长路径。 */
+export function computeCriticalPath(
+  features: readonly Feature[],
+  tasks: readonly Task[],
+  observation: PlanObservation,
+): readonly TaskId[] {
+  const activeTasks = tasks.filter((t) => t.status !== 'cancelled')
+  if (activeTasks.length === 0) return []
+  const obsById = new Map(observation.tasks.map((o) => [o.taskId, o]))
+  const preds = taskPredecessors({ features, tasks: activeTasks })
+  const weight = new Map<TaskId, number>()
+  for (const task of activeTasks) {
+    const obs = obsById.get(task.taskId)
+    const est = SIZE_ESTIMATE_MINUTES[task.contract.estimate.size]
+    const w = task.status === 'done'
+      ? Math.max(1, obs?.activeMinutes ?? est)
+      : Math.max(est, obs?.activeMinutes ?? 0)
+    weight.set(task.taskId, w)
+  }
+
+  const dist = new Map<TaskId, number>()
+  const prev = new Map<TaskId, TaskId | null>()
+  const visit = (id: TaskId, stack: Set<TaskId>): number => {
+    const cached = dist.get(id)
+    if (cached !== undefined) return cached
+    if (stack.has(id)) return weight.get(id) ?? 1
+    stack.add(id)
+    let bestPred: TaskId | null = null
+    let bestDist = 0
+    for (const p of preds.get(id) ?? []) {
+      const d = visit(p.taskId, stack)
+      if (d > bestDist) {
+        bestDist = d
+        bestPred = p.taskId
+      }
+    }
+    stack.delete(id)
+    const total = bestDist + (weight.get(id) ?? 1)
+    dist.set(id, total)
+    prev.set(id, bestPred)
+    return total
+  }
+
+  let endTask: TaskId | null = null
+  let maxDist = -1
+  for (const task of activeTasks) {
+    const d = visit(task.taskId, new Set())
+    if (d > maxDist) {
+      maxDist = d
+      endTask = task.taskId
+    }
+  }
+  const path: TaskId[] = []
+  for (let cur = endTask; cur !== null; cur = prev.get(cur) ?? null) {
+    path.push(cur)
+  }
+  return path.reverse()
 }
 
 export function planViewData(
@@ -49,7 +136,38 @@ export function planViewData(
     (proposal) => proposal.planId === planId && proposal.status === 'open',
   )
   const proposal = open[open.length - 1] ?? null
-  return { plan, features, tasks, assignments, now, observation, proposal }
+
+  const pendingInboxByTask = new Map<TaskId, InboxItem>()
+  const openInbox = [...projection.inbox.values()]
+    .filter((item) => item.resolvedAt === null && item.taskId !== null && taskIds.has(item.taskId))
+    .sort(
+      (a, b) =>
+        PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
+        || Date.parse(a.createdAt) - Date.parse(b.createdAt),
+    )
+  for (const item of openInbox) {
+    if (item.taskId !== null && !pendingInboxByTask.has(item.taskId)) {
+      pendingInboxByTask.set(item.taskId, item)
+    }
+  }
+
+  const criticalPath = computeCriticalPath(features, tasks, observation)
+  const gantt = ganttLayout({ now, features, tasks, assignments })
+  const hasBars = gantt.rows.some((row) => row.bar !== null)
+  const estimatedFinishAt = hasBars ? gantt.to : null
+
+  return {
+    plan,
+    features,
+    tasks,
+    assignments,
+    now,
+    observation,
+    proposal,
+    pendingInboxByTask,
+    criticalPath,
+    estimatedFinishAt,
+  }
 }
 
 export const TASK_STATUS_LABEL: Readonly<Record<TaskStatus, string>> = {

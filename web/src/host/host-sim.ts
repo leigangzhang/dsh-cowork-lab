@@ -146,21 +146,27 @@ export function openWorkItem(workItemId: string, title: string): void {
   sidebarRightTabs.open(workItemTabFactory(workItemId, title))
 }
 
-/** 右侧 Cowork 面板的切换请求：工作室的报告卡切到计划 / 收件箱条目。 */
+/** 右侧 Cowork 面板的切换请求：工作室的报告卡 / 工作项卡切到计划 / 收件箱条目 / 选中任务。 */
 export interface CoworkPanelRequest {
   readonly tab: string
   readonly focusInboxItemId: string | null
+  readonly focusTaskId: string | null
   /** 每次请求 +1；同一个 tab 连续请求也能触发。 */
   readonly nonce: number
 }
 
-const INITIAL_COWORK_REQUEST: CoworkPanelRequest = { tab: 'plan', focusInboxItemId: null, nonce: 0 }
+const INITIAL_COWORK_REQUEST: CoworkPanelRequest = {
+  tab: 'plan',
+  focusInboxItemId: null,
+  focusTaskId: null,
+  nonce: 0,
+}
 let coworkPanelRequest: CoworkPanelRequest = INITIAL_COWORK_REQUEST
 const coworkPanelListeners = new Set<() => void>()
 
 export const coworkPanelNavigation = {
-  open(tab: string, focusInboxItemId: string | null = null): void {
-    coworkPanelRequest = { tab, focusInboxItemId, nonce: coworkPanelRequest.nonce + 1 }
+  open(tab: string, focusInboxItemId: string | null = null, focusTaskId: string | null = null): void {
+    coworkPanelRequest = { tab, focusInboxItemId, focusTaskId, nonce: coworkPanelRequest.nonce + 1 }
     for (const listener of coworkPanelListeners) listener()
   },
   subscribe(listener: () => void): () => void {
@@ -196,9 +202,13 @@ export const mainAreaNavigation = {
 }
 
 /** 工作室等左侧入口：先保证右侧栏停在 Cowork，再请求内部标签。 */
-export function openCoworkPanel(tab: string, focusInboxItemId: string | null = null): void {
+export function openCoworkPanel(
+  tab: string,
+  focusInboxItemId: string | null = null,
+  focusTaskId: string | null = null,
+): void {
   sidebarRightTabs.activate('cowork')
-  coworkPanelNavigation.open(tab, focusInboxItemId)
+  coworkPanelNavigation.open(tab, focusInboxItemId, focusTaskId)
 }
 
 export function readHostContext(search: string): HostContext & { readonly heartbeatMs: number } {

@@ -22,9 +22,6 @@ import {
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import { ensureProjectMemoryStyles } from './project-memory-styles.ts'
-
-ensureProjectMemoryStyles()
 
 export interface ProjectMemoryProps {
   readonly plans: readonly Plan[]

@@ -76,4 +76,28 @@ ${FLOW_BASE_CSS}
 .cwl-dag-node[data-diff] .cwl-dag-node-meta { color: var(--cwk-ink); }
 .cwl-dag-canvas .cwl-dag-edge-added .react-flow__edge-path { stroke: var(--cwk-success); stroke-width: 1.75; }
 .cwl-dag-canvas .cwl-dag-edge-removed .react-flow__edge-path { stroke: var(--cwk-danger); stroke-dasharray: 3 3; opacity: 0.7; }
+
+/* P7 设计稿对齐：工具条、关键路径、图例、可点依赖 */
+.cwl-dag-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.cwl-dag-zoom { display: inline-flex; align-items: center; gap: 4px; }
+.cwl-btn.cwl-dag-tool-btn { height: 24px; padding: 0 8px; font-size: 11px; font-weight: 400; }
+.cwl-btn.cwl-dag-tool-btn[aria-pressed="true"] { background: var(--cwk-warnSoft); color: var(--cwk-warn); font-weight: 500; }
+.cwl-dag-zoom-pct { min-width: 36px; text-align: center; font-size: 11px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
+.cwl-dag-node[data-critical="true"] { outline: 1.5px solid var(--cwk-warn); outline-offset: -1.5px; }
+.cwl-dag-canvas .cwl-dag-edge-critical .react-flow__edge-path { stroke: var(--cwk-warn); stroke-width: 2; }
+.cwl-dag-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 11px; color: var(--cwk-muted); }
+.cwl-dag-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.cwl-dag-legend-dot { width: 7px; height: 7px; border-radius: var(--cwk-radius-xs); background: var(--cwk-border); }
+.cwl-dag-legend-dot[data-tone="ok"] { background: var(--cwk-success); }
+.cwl-dag-legend-dot[data-tone="accent"] { background: var(--cwk-accent); }
+.cwl-dag-legend-dot[data-tone="model"] { background: var(--cwk-model); }
+.cwl-dag-legend-dot[data-tone="danger"] { background: var(--cwk-danger); }
+.cwl-dag-legend-note { margin-left: auto; color: var(--cwk-soft); }
+.cwl-dag-links { display: flex; flex-wrap: wrap; gap: 4px; }
+.cwl-dag-link {
+  border: 0; padding: 0 5px; border-radius: var(--cwk-radius-xs);
+  background: var(--cwk-surface); color: var(--cwk-accent); font: inherit; font-size: 11px; cursor: pointer;
+}
+.cwl-dag-link:hover { background: var(--cwk-accentSoft); }
+.cwl-dag-fact-wide { grid-column: 1 / -1; }
 `

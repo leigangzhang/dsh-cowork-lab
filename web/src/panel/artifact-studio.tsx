@@ -689,6 +689,16 @@ export function ArtifactStudio({
                         查看
                       </Button>
                     ) : null}
+                    {entry.category === 'work-item' && itemView?.item.taskId != null ? (
+                      <Button
+                        variant="ghost"
+                        className="cwl-studio-action"
+                        testId={`studio-source-${entry.entryId}`}
+                        onClick={() => openCoworkPanel('plan', null, itemView.item.taskId)}
+                      >
+                        打开来源
+                      </Button>
+                    ) : null}
                     {entry.category === 'report' ? (
                       <Button
                         variant="ghost"

@@ -21,9 +21,9 @@ export const VIEWS = {
   /** 右侧栏内容（不含宿主标签）。 */
   panel: PANEL,
   /** 计划卡片单独铺满。 */
-  plan: `${PANEL}.cwl-panel-tabs,.cwl-panel-status{display:none!important}.cwl-panel-body>:not([data-testid="plan-views"]){display:none!important}`,
+  plan: `${PANEL}.cwl-panel-tabs,.cwl-panel-status,.cwl-plan-layout-side{display:none!important}.cwl-plan-layout{display:block!important;padding:0!important}.cwl-plan-layout-main{padding:0!important}.cwl-plan-layout-main>:not([data-testid="plan-views"]){display:none!important}`,
   /** 收件箱列单独铺满。 */
-  inbox: `${PANEL}.cwl-panel-tabs,.cwl-panel-status{display:none!important}.cwl-panel-body>:not([data-testid="inbox"]){display:none!important}`,
+  inbox: `${PANEL}.cwl-panel-tabs,.cwl-panel-status,.cwl-plan-layout-main{display:none!important}.cwl-plan-layout{display:block!important;padding:0!important}.cwl-plan-layout-side{padding:0!important;border:0!important}.cwl-plan-layout-side>:not([data-testid="inbox"]){display:none!important}`,
   /** 运行参数对话框铺满：设计稿只画了对话框本身。 */
   dialog: `${PANEL}[data-testid="run-params-dialog"]{position:fixed!important;inset:0!important;width:100vw!important;max-width:none!important;height:100vh!important;max-height:none!important;border-radius:0!important;margin:0!important;box-sizing:border-box!important}`,
   /** 左侧主区。 */
@@ -39,7 +39,7 @@ export const TARGETS = [
   { id: 'plan-list', title: '计划 · 列表', board: 'PlanList', query: DESIGN, view: 'plan', steps: ['plan-view-tab-list'], notes: ['点行展开同 DAG'] },
   { id: 'plan-gantt', title: '计划 · 甘特', board: 'PlanGantt', query: DESIGN, view: 'plan', steps: ['plan-view-tab-gantt'], notes: ['预计段随调度器'] },
   { id: 'inbox', title: '收件箱列表', board: 'Inbox', clip: 'section[aria-label="收件箱列表"]', query: DESIGN, view: 'inbox', wait: 'inbox' },
-  { id: 'topics', title: '主题', board: 'Topics', query: 'hb=0&demo=p1', view: 'panel', steps: ['panel-tab-topics'], wait: 'topic-list' },
+  { id: 'topics', title: '主题', board: 'Topics', query: DESIGN, view: 'panel', steps: ['panel-tab-topics'], wait: 'topic-list' },
   { id: 'memory', title: '项目记忆', board: 'Memory', query: DESIGN, view: 'panel', steps: ['panel-tab-memory'], wait: 'project-memory' },
   { id: 'run-params', title: '运行参数', board: 'Settings', query: DESIGN, view: 'dialog', steps: ['run-params-edit'], wait: 'run-params-dialog' },
   { id: 'studio', title: 'Artifact 工作室', board: 'Studio', clip: 'section[aria-label="Artifact 工作室"]', query: `${DESIGN}&main=cowork`, view: 'main', wait: 'artifact-studio' },

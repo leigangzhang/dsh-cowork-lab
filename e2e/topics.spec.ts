@@ -36,6 +36,18 @@ test('没有演示数据时主题标签页保持空状态', async ({ page }) => 
   await expect(page.getByTestId('panel-empty')).toContainText('还没有主题')
 })
 
+test('live 主题页按状态分组，点行跳到计划并选中对应任务（P7）', async ({ page }) => {
+  await page.goto('/?hb=0&demo=live')
+  await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+  await page.getByTestId('panel-tab-topics').click()
+  await expect(page.getByTestId('topic-list')).toBeVisible()
+  await expect(page.getByTestId('topic-group-blocked')).toBeVisible()
+  await expect(page.getByTestId('topic-group-done-toggle')).toBeVisible()
+  await page.getByTestId('topic-group-blocked').locator('li').first().click()
+  await expect(page.getByTestId('panel-tab-plan')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('dag-detail')).toBeVisible()
+})
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     test(`截图基线：${theme} / ${size}`, async ({ page }) => {

@@ -565,8 +565,14 @@ export function DiagramView({ view, actions, utcOffsetMinutes }: DiagramViewProp
           variant="secondary"
           className="cwl-btn cwl-diagram-convert"
           testId="diagram-convert"
-          disabled={actions === null || converting || !attempt.ok}
-          title={attempt.ok ? '用当前源码生成一份可自由编辑的 Excalidraw 画布' : '源码有错误，修好后再转换'}
+          disabled={actions === null || converting || dirty || !attempt.ok}
+          title={
+            dirty
+              ? '有未保存改动，请先保存或放弃后再转为画布'
+              : attempt.ok
+                ? '用当前源码生成一份可自由编辑的 Excalidraw 画布'
+                : '源码有错误，修好后再转换'
+          }
           onClick={convert}
         >
           {converting ? '正在转换…' : '转为画布'}

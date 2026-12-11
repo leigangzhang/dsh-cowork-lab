@@ -55,6 +55,19 @@ test('DAG：有工作项的任务在详情条里打开文档（P4）', async ({ 
   await expect(page.getByTestId('annotated-document')).toBeVisible()
 })
 
+test('DAG：关键路径高亮、缩放控制与图例（P7）', async ({ page }) => {
+  await openLive(page)
+  await expect(page.getByTestId('plan-critical-path')).toContainText('关键路径')
+  await expect(page.getByTestId('dag-legend')).toBeVisible()
+  await page.getByTestId('dag-critical-toggle').click()
+  await expect(page.getByTestId('dag-critical-toggle')).toHaveAttribute('aria-pressed', 'true')
+  const beforePct = await page.getByTestId('dag-zoom-pct').textContent()
+  await page.getByTestId('dag-zoom-in').click()
+  await expect(page.getByTestId('dag-zoom-pct')).not.toHaveText(beforePct ?? '')
+  await page.getByTestId('dag-zoom-fit').click()
+  await expect(page.getByTestId('dag-zoom-pct')).toHaveText(beforePct ?? '')
+})
+
 for (const theme of ['light', 'dark'] as const) {
   for (const [size, viewport] of Object.entries(VIEWPORTS)) {
     test(`截图基线：DAG / ${theme} / ${size}`, async ({ page }) => {
