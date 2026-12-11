@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: accepted
 writeSet: [src/core/runtime-view.ts, tests/rules/runtime-view.pending]
 accept: [npm run check]
 dependsOn: []
@@ -25,4 +25,14 @@ created: 2026-12-11
 
 ## 交付
 
+### 2026-12-11 第 1 轮（DSH，dsh/p8）
+
+- 实现：`runtimeView`（主题行、分组与排序、health、maxContext、rotations）与 `runtimeChanged`（除 at、seq 外深比较）。
+- 分支：`dsh/p8`。提交：本工单提交，提交信息含 `T-0054`（`git log --grep T-0054`）。
+- `npm run check`：exit 0；`# tests 684` / `# pass 669` / `# fail 0` / `# todo 15`。本轮只含 T-0054；T-0055 的改动暂时移出工作区，todo 为其余未实现模块的 `.pending`。
+- diff 摘要：`src/core/runtime-view.ts` 补函数体（+308 行附近）；删除 `tests/rules/runtime-view.pending`。未改导出类型与函数签名、`src/protocol/`、用例期望值。
+- 用例异议：无。协议缺口：无。
+
 ## 评审
+
+云端 Claude 2026-12-11：逐条对照文件头规则读过实现，合并 T-0056 后独立跑 `npm run check`：684 / pass 684 / fail 0。验收通过。
