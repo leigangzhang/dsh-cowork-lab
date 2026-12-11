@@ -42,7 +42,15 @@
  * 四、lineDiff(a, b)：按 \n 切行，求最长公共子序列；输出按顺序的 same / remove / add 行，同一处改动先 remove 后 add。
  *  有多个最长公共子序列时取任意一个（用例只用唯一解的输入）。
  */
-import type { DiffLine, DocumentSummary, DocumentView, DomainEvent, Task } from '../protocol/index.ts'
+import type {
+  DiffLine,
+  DocumentSummary,
+  DocumentView,
+  DomainEvent,
+  Plan,
+  Task,
+  TaskHandoff,
+} from '../protocol/index.ts'
 import type { Projection } from './plan-projection.ts'
 
 export interface DocumentsInput {
@@ -50,18 +58,253 @@ export interface DocumentsInput {
   readonly events: readonly DomainEvent[]
 }
 
-export function documentList(_input: DocumentsInput): readonly DocumentSummary[] {
-  throw new Error('documentList 尚未实现（tests/rules/documents.pending）')
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
 }
 
-export function documentView(_docId: string, _input: DocumentsInput): DocumentView | null {
-  throw new Error('documentView 尚未实现（tests/rules/documents.pending）')
+function orderedEvents(events: readonly DomainEvent[]): DomainEvent[] {
+  return [...events].sort((left, right) => left.seq - right.seq)
 }
 
-export function contractMarkdown(_task: Task): string {
-  throw new Error('contractMarkdown 尚未实现（tests/rules/documents.pending）')
+/** 事件里的任务快照：plan.created / plan.patched 的 tasks 中找到该任务时给出。 */
+function taskSnapshot(event: DomainEvent, taskId: string): Task | undefined {
+  if (event.type !== 'plan.created' && event.type !== 'plan.patched') return undefined
+  return event.payload.tasks.find((task) => task.taskId === taskId)
 }
 
-export function lineDiff(_a: string, _b: string): readonly DiffLine[] {
-  throw new Error('lineDiff 尚未实现（tests/rules/documents.pending）')
+function contractAt(task: Task, input: DocumentsInput): string {
+  let at: string | null = null
+  for (const event of orderedEvents(input.events)) {
+    const snapshot = taskSnapshot(event, task.taskId)
+    if (snapshot !== undefined) at = event.at
+  }
+  return at ?? input.projection.plans.get(task.planId)?.createdAt ?? ''
+}
+
+function planSummary(plan: Plan): DocumentSummary {
+  return {
+    docId: `plan:${plan.planId}`,
+    kind: 'plan',
+    title: `计划 v${plan.rev} · ${plan.goal}`,
+    planId: plan.planId,
+    taskId: null,
+    at: plan.updatedAt,
+  }
+}
+
+function contractSummary(task: Task, input: DocumentsInput): DocumentSummary {
+  return {
+    docId: `contract:${task.taskId}`,
+    kind: 'contract',
+    title: `契约 · ${task.taskId} ${task.title}`,
+    planId: task.planId,
+    taskId: task.taskId,
+    at: contractAt(task, input),
+  }
+}
+
+export function documentList(input: DocumentsInput): readonly DocumentSummary[] {
+  const { projection } = input
+  const summaries: DocumentSummary[] = []
+  for (const plan of projection.plans.values()) summaries.push(planSummary(plan))
+  for (const proposal of projection.proposals.values()) {
+    summaries.push({
+      docId: `patch:${proposal.proposalId}`,
+      kind: 'patch',
+      title: `补丁 v${proposal.patch.baseRev + 1}：${proposal.patch.reason}`,
+      planId: proposal.planId,
+      taskId: null,
+      at: proposal.resolvedAt ?? proposal.createdAt,
+    })
+  }
+  for (const task of projection.tasks.values()) summaries.push(contractSummary(task, input))
+  for (const event of orderedEvents(input.events)) {
+    if (event.type !== 'message.posted' || event.payload.handoff === undefined) continue
+    const message = event.payload.message
+    const task = message.taskId === null ? undefined : projection.tasks.get(message.taskId)
+    summaries.push({
+      docId: `handoff:${message.msgId}`,
+      kind: 'handoff',
+      title: message.taskId === null ? '交接' : `交接 · ${message.taskId}`,
+      planId: task?.planId ?? null,
+      taskId: message.taskId,
+      at: event.at,
+    })
+  }
+  return summaries.sort((left, right) => {
+    const byAt = Date.parse(right.at) - Date.parse(left.at)
+    if (byAt !== 0) return byAt
+    return compareText(left.docId, right.docId)
+  })
+}
+
+function appendItems(lines: string[], items: readonly string[], emptyText: string): void {
+  if (items.length === 0) {
+    lines.push(emptyText)
+    return
+  }
+  for (const item of items) lines.push(`- ${item}`)
+}
+
+export function contractMarkdown(task: Task): string {
+  const contract = task.contract
+  const lines: string[] = [`# 契约 · ${task.taskId} ${task.title}`, '', '## 目标', contract.objective, '', '## 验收']
+  appendItems(lines, contract.acceptance, '（未列出）')
+  lines.push('', '## 写集合')
+  appendItems(lines, contract.inScope, '（只读）')
+  if (contract.outOfScope.length > 0) {
+    lines.push('', '## 不改')
+    appendItems(lines, contract.outOfScope, '')
+  }
+  if (contract.outputs.length > 0) {
+    lines.push('', '## 产物')
+    appendItems(lines, contract.outputs, '')
+  }
+  const estimate = contract.estimate
+  const minutes = estimate.minutes === undefined ? '' : ` · ${estimate.minutes} 分`
+  lines.push(
+    '',
+    `估计：${estimate.size} · ${estimate.tokens} token${minutes} · 风险 ${contract.risk} · 评审 ${contract.reviewPolicy}`,
+  )
+  return lines.join('\n')
+}
+
+export function lineDiff(a: string, b: string): readonly DiffLine[] {
+  const left = a.split('\n')
+  const right = b.split('\n')
+  const lengths = Array.from({ length: left.length + 1 }, () => new Array<number>(right.length + 1).fill(0))
+  for (let i = left.length - 1; i >= 0; i--) {
+    for (let j = right.length - 1; j >= 0; j--) {
+      const row = lengths[i] as number[]
+      const nextRow = lengths[i + 1] as number[]
+      row[j] = left[i] === right[j] ? (nextRow[j + 1] as number) + 1 : Math.max(nextRow[j] as number, row[j + 1] as number)
+    }
+  }
+  const result: DiffLine[] = []
+  let i = 0
+  let j = 0
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) {
+      result.push({ op: 'same', text: left[i] as string })
+      i++
+      j++
+    } else if ((lengths[i + 1] as number[])[j] >= (lengths[i] as number[])[j + 1]) {
+      result.push({ op: 'remove', text: left[i] as string })
+      i++
+    } else {
+      result.push({ op: 'add', text: right[j] as string })
+      j++
+    }
+  }
+  while (i < left.length) {
+    result.push({ op: 'remove', text: left[i] as string })
+    i++
+  }
+  while (j < right.length) {
+    result.push({ op: 'add', text: right[j] as string })
+    j++
+  }
+  return result
+}
+
+function planText(plan: Plan, input: DocumentsInput): string {
+  const { projection } = input
+  const lines: string[] = [
+    `# 计划 v${plan.rev} · ${plan.goal}`,
+    '',
+    `状态：${plan.status} · 批准：${plan.autonomy}`,
+  ]
+  for (const feature of projection.features.values()) {
+    if (feature.planId !== plan.planId) continue
+    lines.push('', `## ${feature.title}`)
+    const tasks = [...projection.tasks.values()].filter((task) => task.featureId === feature.featureId)
+    if (tasks.length === 0) {
+      lines.push('（没有任务）')
+      continue
+    }
+    for (const task of tasks) {
+      const dependencies = task.dependsOn.length === 0 ? '' : `，依赖 ${task.dependsOn.join('、')}`
+      lines.push(`- ${task.taskId} ${task.title}（${task.status}）${dependencies}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+function previousContract(taskId: string, input: DocumentsInput): Task | undefined {
+  const events = orderedEvents(input.events)
+  let lastContainingIndex = -1
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index]
+    if (event !== undefined && taskSnapshot(event, taskId) !== undefined) lastContainingIndex = index
+  }
+  for (let index = lastContainingIndex - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event === undefined) continue
+    const snapshot = taskSnapshot(event, taskId)
+    if (snapshot !== undefined) return snapshot
+  }
+  return undefined
+}
+
+function handoffText(taskId: string | null, handoff: TaskHandoff): string {
+  const lines: string[] = [taskId === null ? '# 交接' : `# 交接 · ${taskId}`, '', handoff.summary, '', `HEAD：${handoff.head ?? '（无）'}`, '', '## 改动']
+  for (const path of handoff.changedPaths) lines.push(`- ${path}`)
+  if (handoff.changedPaths.length === 0) lines.push('（无）')
+  lines.push('', '## 命令')
+  for (const command of handoff.commands) lines.push(`- ${command.command} → ${command.exitCode}`)
+  if (handoff.commands.length === 0) lines.push('（无）')
+  lines.push('', '## 未决问题')
+  for (const question of handoff.openQuestions) lines.push(`- ${question}`)
+  if (handoff.openQuestions.length === 0) lines.push('（无）')
+  return lines.join('\n')
+}
+
+export function documentView(docId: string, input: DocumentsInput): DocumentView | null {
+  const summary = documentList(input).find((entry) => entry.docId === docId)
+  if (summary === undefined) return null
+  const { projection } = input
+
+  if (summary.kind === 'plan') {
+    const plan = summary.planId === null ? undefined : projection.plans.get(summary.planId)
+    if (plan === undefined) return null
+    return { ...summary, text: planText(plan, input), diff: null, refs: [] }
+  }
+
+  if (summary.kind === 'patch') {
+    const proposalId = docId.slice('patch:'.length)
+    const proposal = projection.proposals.get(proposalId)
+    if (proposal === undefined) return null
+    const diff: DiffLine[] = []
+    for (const taskId of proposal.cancelledTaskIds) {
+      const task = projection.tasks.get(taskId)
+      diff.push({ op: 'remove', text: task === undefined ? taskId : `${taskId} ${task.title}` })
+    }
+    for (const task of proposal.tasks) diff.push({ op: 'add', text: `${task.taskId} ${task.title}` })
+    return {
+      ...summary,
+      text: `# 补丁 v${proposal.patch.baseRev + 1}\n\n${proposal.patch.reason}\n\n状态：${proposal.status}`,
+      diff,
+      refs: [],
+    }
+  }
+
+  if (summary.kind === 'contract') {
+    const taskId = docId.slice('contract:'.length)
+    const task = projection.tasks.get(taskId)
+    if (task === undefined) return null
+    const previous = previousContract(taskId, input)
+    const text = contractMarkdown(task)
+    const previousText = previous === undefined ? null : contractMarkdown(previous)
+    const diff = previousText === null || previousText === text ? null : lineDiff(previousText, text)
+    return { ...summary, text, diff, refs: task.contract.inputs }
+  }
+
+  const msgId = docId.slice('handoff:'.length)
+  let handoff: TaskHandoff | undefined
+  for (const event of orderedEvents(input.events)) {
+    if (event.type !== 'message.posted' || event.payload.message.msgId !== msgId) continue
+    handoff = event.payload.handoff
+  }
+  if (handoff === undefined) return null
+  return { ...summary, text: handoffText(summary.taskId, handoff), diff: null, refs: handoff.outputs }
 }
