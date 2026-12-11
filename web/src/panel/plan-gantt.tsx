@@ -39,6 +39,10 @@ const LEGEND = [
   { kind: 'active', label: '实际运行' },
   { kind: 'done', label: '已完成' },
   { kind: 'estimated', label: '预计' },
+  { kind: 'idle', label: '空闲未上报' },
+  { kind: 'wait', label: '等审批' },
+  { kind: 'block', label: '阻塞' },
+  { kind: 'critical', label: '关键路径' },
   { kind: 'cancelled', label: '取消' },
 ] as const
 type GanttScale = 'hour' | 'day'
@@ -221,29 +225,27 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
         <span className="cwl-gantt-eta">
           预计完成 <span className="cwl-gantt-eta-value" data-testid="gantt-eta">{eta}</span>
         </span>
-        <div className="cwl-gantt-controls">
-          <div className="cwl-gantt-scale" role="group" aria-label="时间刻度">
-            <Button
-              variant="secondary"
-              className="cwl-btn cwl-gantt-scale-btn"
-              testId="gantt-scale-hour"
-              ariaPressed={activeScale === 'hour'}
-              onClick={() => setScale('hour')}
-            >
-              小时
-            </Button>
-            <Button
-              variant="secondary"
-              className="cwl-btn cwl-gantt-scale-btn"
-              testId="gantt-scale-day"
-              ariaPressed={activeScale === 'day'}
-              disabled={!dayEnabled}
-              title={dayEnabled ? '按天刻度' : '跨度不足一天，不能按天'}
-              onClick={() => setScale('day')}
-            >
-              天
-            </Button>
-          </div>
+        <div className="cwl-gantt-controls" role="group" aria-label="时间刻度与视图缩放">
+          <Button
+            variant="secondary"
+            className="cwl-btn cwl-gantt-scale-btn"
+            testId="gantt-scale-hour"
+            ariaPressed={activeScale === 'hour'}
+            onClick={() => setScale('hour')}
+          >
+            小时
+          </Button>
+          <Button
+            variant="secondary"
+            className="cwl-btn cwl-gantt-scale-btn"
+            testId="gantt-scale-day"
+            ariaPressed={activeScale === 'day'}
+            disabled={!dayEnabled}
+            title={dayEnabled ? '按天刻度' : '跨度不足一天，不能按天'}
+            onClick={() => setScale('day')}
+          >
+            天
+          </Button>
           <Button
             variant="secondary"
             className="cwl-btn cwl-gantt-fit"
@@ -258,17 +260,19 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
       <div className="cwl-gantt-scroll" data-testid="gantt-scroll" ref={scrollRef}>
         <div className="cwl-gantt-inner" data-testid="gantt-inner">
           <div className="cwl-gantt-labels">
-            <div className="cwl-gantt-axis-spacer" />
+            <div className="cwl-gantt-axis-spacer">任务</div>
             {groups.map((group) => (
               <Fragment key={group.featureId}>
                 <div className="cwl-gantt-group" title={group.title}>{group.title}</div>
                 {group.rows.map((row) => {
                   const note = notePlacements.get(row.taskId)
+                  const waiting = row.status === 'pending' || row.status === 'ready'
                   return (
                     <div
                       className="cwl-gantt-label"
                       data-testid={`gantt-label-${row.taskId}`}
                       data-note-below={note?.placement === 'below' ? 'true' : undefined}
+                      data-waiting={waiting ? 'true' : undefined}
                       key={row.taskId}
                     >
                       <span className="cwl-gantt-id">{row.taskId}</span>
@@ -280,15 +284,30 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
             ))}
           </div>
           <div className="cwl-gantt-time">
+            <div className="cwl-gantt-grid" aria-hidden="true">
+              <span className="cwl-gantt-gridline" style={{ left: '0%' }} />
+              {ticks.map((tick) => {
+                const left = percentOf(tick, fromMs, span)
+                if (left <= 0.1 || left >= 99.9) return null
+                return (
+                  <span
+                    className="cwl-gantt-gridline"
+                    key={tick}
+                    style={{ left: `${left}%` }}
+                  />
+                )
+              })}
+            </div>
             <div className="cwl-gantt-axis" data-testid="gantt-axis">
               {ticks.map((tick) => {
                 const left = percentOf(tick, fromMs, span)
-                const anchor = left < 5 ? 'translateX(0)' : left > 95 ? 'translateX(-100%)' : 'translateX(-50%)'
+                if (left >= 93) return null
+                if (left < nowPercent ? nowPercent - left < 6.5 : left - nowPercent < 3.5) return null
                 return (
                   <span
                     className="cwl-gantt-tick"
                     key={tick}
-                    style={{ left: `${left}%`, transform: anchor }}
+                    style={{ left: `${left}%` }}
                   >
                     {activeScale === 'day'
                       ? formatDay(tick, utcOffset)
@@ -314,6 +333,7 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
                       + ` · 活跃 ${formatMinutes(active)}`
                       + ` · 前驱 ${predecessorsText} · 后继 ${successorsText}`
                   const note = notePlacements.get(row.taskId)
+                  const isCritical = criticalSet.has(row.taskId)
                   return (
                     <div
                       className="cwl-gantt-track"
@@ -340,7 +360,7 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
                               data-end={row.bar.end}
                               data-expected-end={row.expectedEnd ?? undefined}
                               data-blocked={row.status === 'blocked' ? 'true' : undefined}
-                              data-critical={criticalSet.has(row.taskId) ? 'true' : undefined}
+                              data-critical={isCritical ? 'true' : undefined}
                             />
                           </Tooltip>
                         </span>
@@ -348,6 +368,7 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
                       {row.bar?.kind === 'active' && row.expectedEnd !== null ? (
                         <span
                           className="cwl-gantt-rem"
+                          data-critical={isCritical ? 'true' : undefined}
                           style={borderStyle(
                             Date.parse(row.bar.end),
                             Date.parse(row.expectedEnd),
@@ -389,6 +410,7 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
                             <span
                               className="cwl-gantt-note"
                               data-testid={`gantt-note-${row.taskId}`}
+                              data-cancelled="true"
                               data-placement={note.placement}
                               style={noteStyle(note.placement, note.start, note.end)}
                             >
@@ -426,6 +448,16 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
                 })}
               </Fragment>
             ))}
+            <span
+              className="cwl-gantt-now-badge"
+              style={{
+                left: `${nowPercent}%`,
+                transform: nowPercent < 5 ? 'translateX(0)' : nowPercent > 95 ? 'translateX(-100%)' : 'translateX(-50%)',
+              }}
+              aria-hidden="true"
+            >
+              {formatClock(data.now, utcOffset)}
+            </span>
             <span
               className="cwl-gantt-now"
               data-testid="gantt-now"
