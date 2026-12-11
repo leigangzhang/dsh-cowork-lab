@@ -33,7 +33,7 @@ export const ANNOTATION_CSS = `
   border-radius: var(--cwk-radius-xs);
   background: var(--cwk-successSoft);
   color: var(--cwk-success);
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 16px;
   text-decoration: underline;
   pointer-events: none;
@@ -46,7 +46,7 @@ export const ANNOTATION_CSS = `
   border-radius: var(--cwk-radius-sm);
   background: var(--cwk-surface);
   box-shadow: 0 0 0 0.5px var(--cwk-border);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .cwl-anno-gutter .cwl-anno-summary { position: absolute; left: 0; right: 0; margin: 0; box-sizing: border-box; transition: top 120ms ease-out; }
@@ -62,7 +62,7 @@ export const ANNOTATION_CSS = `
   border-radius: var(--cwk-radius-sm);
   background: var(--cwk-surface);
   box-shadow: 0 0 0 0.5px var(--cwk-border);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   cursor: pointer;
   transition: top 120ms ease-out;
@@ -112,9 +112,9 @@ export const ANNOTATION_CSS = `
 .cwl-anno-comment + .cwl-anno-comment { margin-top: 8px; }
 .cwl-anno-comment-head { display: flex; align-items: baseline; gap: 6px; margin: 0; }
 .cwl-anno-author { font-weight: 500; color: var(--cwk-ink); }
-.cwl-anno-time { color: var(--cwk-soft); font-size: 11.5px; }
+.cwl-anno-time { color: var(--cwk-soft); font-size: 11px; }
 .cwl-anno-body { margin: 2px 0 0; color: var(--cwk-ink); overflow-wrap: anywhere; }
-.cwl-anno-more { margin: 4px 0 0; color: var(--cwk-muted); font-size: 11.5px; }
+.cwl-anno-more { margin: 4px 0 0; color: var(--cwk-muted); font-size: 11px; }
 .cwl-anno-quote {
   margin: 0 0 6px;
   padding: 2px 6px;
@@ -132,7 +132,7 @@ export const ANNOTATION_CSS = `
   border-radius: var(--cwk-radius-xs);
   background: var(--cwk-surfaceMuted);
 }
-.cwl-anno-linked-head { margin: 0; color: var(--cwk-muted); font-size: 11.5px; }
+.cwl-anno-linked-head { margin: 0; color: var(--cwk-muted); font-size: 11px; }
 .cwl-anno-diff { margin: 2px 0 0; overflow-wrap: anywhere; }
 .cwl-anno-del {
   color: var(--cwk-danger);
@@ -163,7 +163,7 @@ export const ANNOTATION_CSS = `
   padding: 8px 10px;
   border-radius: var(--cwk-radius-sm);
   background: var(--cwk-surfaceMuted);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .cwl-sugg-item[data-selected="true"] { box-shadow: 0 0 0 1px var(--cwk-accent); }
