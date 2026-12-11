@@ -26,11 +26,12 @@ import type {
 } from './model.ts'
 import type { DomainEvent } from './events.ts'
 import type { PatchProposal } from './patch.ts'
+import type { PlanTimeline, ProjectMemoryView, RuntimeView } from './observe.ts'
 import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认。 */
-export const PROTOCOL_VERSION = '1.6.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）。 */
+export const PROTOCOL_VERSION = '1.7.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -213,6 +214,43 @@ export interface PanelRoutes {
     readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
     readonly response: { readonly revision: number; readonly mergedFrom: number | null; readonly conflicts: readonly string[] }
   }
+  /** P8（1.7.0）：主题与会话运行态（主题页、列表上下文列、DAG 选中详情、运行总览健康）。之后靠 SSE 的 runtime 推送。 */
+  'GET /runtime': { readonly query: { readonly sessionId: SessionId }; readonly response: RuntimeView }
+  /**
+   * P8（1.7.0）：计划时间线（甘特区间、截止、轮换刻度；运行总览 token 时间线与按主题时间线）。
+   * token 桶覆盖 [from, to)，缺省 from = 计划第一次派发（没有则 now − 60 分钟）、to = now、bucketMinutes = 5。
+   * 面板在收到本计划的 task.status_changed、assignment.*、session.observed、plan.deadline_changed 后重拉。
+   */
+  'GET /plans/:planId/timeline': {
+    readonly query: { readonly sessionId: SessionId; readonly from?: string; readonly to?: string; readonly bucketMinutes?: number }
+    readonly response: PlanTimeline
+  }
+  /** P8（1.7.0）：改计划截止时间；null 取消。计划已结束或时间不是合法 ISO 时 ok false。 */
+  'POST /plans/:planId/deadline': {
+    readonly body: { readonly sessionId: SessionId; readonly deadline: string | null }
+    readonly response: { readonly ok: boolean; readonly rev: number }
+  }
+  /** P8（1.7.0）：项目记忆的规则（带来源、送达、违反）、约定与所有权、计划摘要。收到 plan.policy_changed、project.convention_changed、plan.status_changed 后重拉。 */
+  'GET /memory': { readonly query: { readonly sessionId: SessionId }; readonly response: ProjectMemoryView }
+  /** P8（1.7.0）：项目记忆「新增规则」：加到指定计划（不给则加到最近更新的未结束计划）；来源记为 panel。 */
+  'POST /memory/policies': {
+    readonly body: { readonly sessionId: SessionId; readonly planId?: PlanId; readonly text: string; readonly enforcedBy?: string | null }
+    readonly response: { readonly ok: boolean; readonly policyId: string | null; readonly rev: number | null }
+  }
+  /** P8（1.7.0）：项目记忆移除一条规则。 */
+  'POST /memory/policies/:policyId/remove': {
+    readonly body: { readonly sessionId: SessionId }
+    readonly response: { readonly ok: boolean }
+  }
+  /** P8（1.7.0）：新增项目约定。 */
+  'POST /memory/conventions': {
+    readonly body: { readonly sessionId: SessionId; readonly text: string; readonly paths?: readonly string[]; readonly topicId?: string | null }
+    readonly response: { readonly conventionId: string }
+  }
+  'POST /memory/conventions/:conventionId/remove': {
+    readonly body: { readonly sessionId: SessionId }
+    readonly response: { readonly ok: boolean }
+  }
   'GET /events': {
     readonly query: { readonly sessionId: SessionId; readonly after?: number }
     /** text/event-stream，每条 data 是一个 {@link PanelStreamEvent}。 */
@@ -233,6 +271,8 @@ export type PanelStreamEvent =
   | { readonly type: 'hello'; readonly protocolVersion: typeof PROTOCOL_VERSION; readonly seq: number }
   /** 领域事件原样推送；面板自己合进本地投影。 */
   | { readonly type: 'event'; readonly event: DomainEvent }
+  /** P8（1.7.0）：运行态有变化（每个看门狗 tick 后算一次，和上次不同才推）。 */
+  | { readonly type: 'runtime'; readonly runtime: RuntimeView }
   /** 服务端认为客户端落后太多，要求重拉快照。 */
   | { readonly type: 'resync'; readonly reason: string }
   /** 心跳，默认 15 秒一次。 */

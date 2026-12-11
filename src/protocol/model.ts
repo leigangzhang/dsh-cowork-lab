@@ -104,6 +104,8 @@ export interface Interjection {
   readonly taskId: TaskId | null
   readonly effect: InterjectionEffect
   readonly createdAt: IsoTime
+  /** P8（1.7.0）：说这句话的会话（master 所在的主会话，取 ToolCaller.sessionId）；1.7.0 之前的记录缺省。 */
+  readonly sessionId?: SessionId | null
 }
 
 /** 宿主睡眠区间（host.suspended，P3）；P7（1.4.0）起进面板投影与快照，运行观测按活跃时间算。 */
@@ -171,8 +173,27 @@ export interface Plan {
   readonly runParams: Partial<RunParams>
   /** 用户优先级，越大越先；跨计划比较。默认 0。 */
   readonly priority: number
+  /** P8（1.7.0）：计划截止时间（甘特「截止 周五 18:00」）；没有截止为 null 或缺省。改它走 plan.deadline_changed。 */
+  readonly deadline?: IsoTime | null
   readonly createdAt: IsoTime
   readonly updatedAt: IsoTime
+}
+
+// ---------------------------------------------------------------------------
+// 项目约定（P8，协议 1.7.0）
+// ---------------------------------------------------------------------------
+
+/**
+ * 项目记忆「约定与所有权」里的约定：不是计划规则（Policy 随计划投递给主题），而是项目级的长期说明，
+ * 例如「schema.ts 归后端主题，前端只读」「导出文档放 docs/」。paths 给出它涉及的路径，可以为空。
+ * 所有权那一半由 Feature.ownedScope 与主题绑定得出（见 observe.ts OwnershipEntry），不在这里存。
+ */
+export interface Convention {
+  readonly conventionId: string
+  readonly text: string
+  readonly paths: readonly RepoPath[]
+  readonly topicId: TopicId | null
+  readonly createdAt: IsoTime
 }
 
 // ---------------------------------------------------------------------------

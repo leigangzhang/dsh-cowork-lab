@@ -27,9 +27,10 @@
  * | inbox.item_added | 插入 item |
  * | inbox.item_resolved | resolvedAt = at；已 resolved 则抛错 |
  * | project.run_params_changed | P7（1.5.0）：projectRunParams = 载荷 runParams（整体替换） |
+ * | plan.deadline_changed | P8（1.7.0）：deadline、rev 取载荷，updatedAt = at；计划不存在则抛错 |
  * | host.suspended | P7（1.4.0）：to > from 时 { from, to } 追加到 suspensions（按 seq 顺序）；否则无 |
  * | workitem.created | P7（1.4.0）：item.taskId 非 null、任务在投影里且 workItemId 为 null 时 task.workItemId = item.workItemId（计划 rev、任务 planRev 不变；同一任务第一份工作项为准）；否则无 |
- * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
+ * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* / session.observed / project.convention_changed | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
  */
 import type {
   Assignment,
@@ -213,6 +214,11 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
         })
         break
       }
+      case 'plan.deadline_changed': {
+        const current = requirePlan(plans, event.seq, event.payload.planId)
+        plans.set(event.payload.planId, { ...current, rev: event.payload.rev, deadline: event.payload.deadline, updatedAt: event.at })
+        break
+      }
       case 'feature.topic_bound': {
         const current = requireFeature(features, event.seq, event.payload.featureId)
         features.set(event.payload.featureId, { ...current, topicId: event.payload.topicId })
@@ -351,6 +357,9 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       case 'studio.asset_removed':
       case 'studio.asset_updated':
       case 'suggestion.resolved':
+      // P8（1.7.0）：会话观测与项目约定不在 Projection 里（见 plan-timeline.ts、project-memory.ts）。
+      case 'session.observed':
+      case 'project.convention_changed':
         break
       default:
         unknownEvent(event)

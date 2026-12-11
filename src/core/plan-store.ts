@@ -17,6 +17,8 @@
  *               budgets: { ...DEFAULT_BUDGETS, ...draft.budgets }, policies: [], policiesRev: 0,
  *               source: { kind: 给了 planId ? 'planner' : 'import', ref: sourceRef }, runParams: draft.runParams ?? {},
  *               priority: draft.priority ?? 0, createdAt: now, updatedAt: now }
+ *      P8（1.7.0）：draft.deadline 非 null 时 plan 另带 deadline = new Date(draft.deadline).toISOString()；否则不带这个字段
+ *      （用例在 tests/rules/plan-timeline.test.ts）。
  *      features：按草稿顺序，{ featureId, planId, title, dependsOn, topicId: draft.topicId ?? null, ownedScope, status: 'pending' }
  *      tasks：按草稿顺序，{ taskId, planId, featureId, title, contract: { ...draft.contract, policiesRev: 0 }, dependsOn,
  *               status: 'pending', gate: risk = high ? 'pending' : 'none', attempts: 0, planRev: 1,

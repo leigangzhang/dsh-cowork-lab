@@ -48,6 +48,7 @@ import type {
   PlanId,
   Policy,
   ProjectId,
+  SessionId,
   Task,
   TaskId,
 } from '../protocol/index.ts'
@@ -81,6 +82,8 @@ export interface Interjections {
     readonly kind: InterjectionKind
     readonly text: string
     readonly taskId?: TaskId
+    /** P8（1.7.0）：说这句话的会话（handleCoworkPlan 传 caller.sessionId）；记进 Interjection.sessionId，缺省为 null。 */
+    readonly sessionId?: SessionId | null
   }): Promise<CoworkPlanResult>
   revoke(interjectionId: string): Promise<void>
 }

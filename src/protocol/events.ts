@@ -7,6 +7,7 @@
  */
 import type {
   Assignment,
+  Convention,
   AssignmentId,
   Autonomy,
   Feature,
@@ -118,6 +119,10 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
     readonly added: Policy | null
     readonly removedPolicyId: string | null
   }
+  /** P8（1.7.0）：计划截止时间整体替换（null = 取消截止）；rev + 1。 */
+  'plan.deadline_changed': { readonly planId: PlanId; readonly rev: number; readonly deadline: IsoTime | null }
+  /** P8（1.7.0）：项目约定增删；added 与 removedConventionId 恰好一个非 null。 */
+  'project.convention_changed': { readonly added: Convention | null; readonly removedConventionId: string | null }
   /** P7（1.5.0）：项目级运行参数默认（覆盖 DEFAULT_RUN_PARAMS 的那部分）整体替换。计划覆盖在它之上再合并。 */
   'project.run_params_changed': { readonly runParams: Partial<RunParams> }
   /** 本计划覆盖的运行参数整体替换（P2）；rev + 1。 */
@@ -186,6 +191,19 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
     readonly inboxItemId: InboxItemId | null
     /** kind = session_pattern 时命中的规则（P7，1.5.0）；其他信号不带。 */
     readonly rule?: SessionRule
+    /** P8（1.7.0）：这条信号说明违反了哪条计划规则（项目记忆的「违反 N 次」）；不涉及规则时缺省。 */
+    readonly policyId?: string
+  }
+  /**
+   * P8（1.7.0）：对账观察到会话的运行态变了（running 或 pendingApprovalSince 与上一条本事件不同，或第一次见到这个会话）。
+   * 只记变化，不是每个 tick 一条。计划时间线的空闲 / 等审批区间、按主题时间线、主题的状态起始时间都由它得出。
+   * 规则见 src/core/plan-timeline.ts 第一节。
+   */
+  'session.observed': {
+    readonly sessionId: SessionId
+    readonly running: boolean
+    readonly pendingApprovalSince: IsoTime | null
+    readonly lastEventAt: IsoTime | null
   }
   /**
    * 宿主在 from 到 to 之间没有跑看门狗 tick（睡眠或卡住，P3）。这段不计入活跃时间：
@@ -208,6 +226,8 @@ export const EVENT_TYPES = [
   'plan.policy_changed',
   'plan.run_params_changed',
   'project.run_params_changed',
+  'plan.deadline_changed',
+  'project.convention_changed',
   'feature.topic_bound',
   'task.status_changed',
   'assignment.reserved',
@@ -225,6 +245,7 @@ export const EVENT_TYPES = [
   'timer.fired',
   'timer.cleared',
   'watchdog.signal',
+  'session.observed',
   'host.suspended',
   'inbox.item_added',
   'inbox.item_resolved',

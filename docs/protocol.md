@@ -1,4 +1,4 @@
-# 协议 v1.5.0
+# 协议 v1.7.0
 
 代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
 
@@ -16,6 +16,7 @@
 | `events.ts` | 事件目录（21 种，P2 加 `plan.run_params_changed`）、DomainEvent 信封、看门狗信号（P2 加 `approval_pending`、`WATCHDOG_ACTIONS`，`watchdog.signal` 载荷加 key / action / sessionId / dryRun / inboxItemId） |
 | `panel.ts` | 收件箱条目（P2 加可选 `sessionId`）、面板快照、HTTP 路由、SSE 事件、`PROTOCOL_VERSION` |
 | `defaults.ts` | 运行参数与预算的默认值 |
+| `observe.ts` | P8：运行态 `RuntimeView`（主题行 `TopicView`、`SESSION_STATES`、`TOPIC_GROUPS`、健康）、计划时间线 `PlanTimeline`（区间、轮换刻度、token 桶、按主题时间线）、项目记忆 `ProjectMemoryView`（`RuleView` 与 `PolicySource`、所有权、`PlanSummary`） |
 | `work-item.ts` | P4：工作项（Markdown 文档）、文字锚点 `TextAnchor`、批注串、建议、8 种工作项事件载荷、`WorkItemView` |
 
 前后端只从 `src/protocol/index.ts` 导入。协议只有类型和常量，不依赖 Node 或 DOM。
@@ -82,6 +83,14 @@
 
 项目级运行参数默认（P7，1.5.0）：事件 `project.run_params_changed { runParams }`（整体替换覆盖 `DEFAULT_RUN_PARAMS` 的部分），投影 `projectRunParams`，快照 `PanelSnapshot.projectRunParams`（`runParams` 已按它与计划覆盖合并），路由 `POST /run-params/defaults`。存在事件日志而不是 KvStore（面板要经 SSE 收到变化）。规则见 `src/core/run-params.ts` 第四条。
 
+运行观测（P8，1.7.0）：设计稿列表的上下文列、甘特的截止与等审批 / 空闲未上报 / 阻塞区间、DAG 选中详情的会话状态、主题页、项目记忆、运行总览要的数据。分三组，都不进 `PanelSnapshot`：
+
+- **运行态** `RuntimeView`：来自宿主 session/list 与主题目录，不是事件投影。插件每个看门狗 tick 后用 `runtimeView` 算一次，`runtimeChanged` 为真才经 SSE 推 `{ type: 'runtime' }`；首屏读 `GET /runtime`。主题行带会话状态与起始时间、分组、当前任务、续 N（rotate 派发次数）、一行摘要（最近一条上行消息首行）、上下文用量、待审数。列表上下文列、DAG 会话状态按 `currentTaskId` 或 assignment 的 topicId 对上主题行。
+- **计划时间线** `PlanTimeline`：要读事件历史，走 `GET /plans/:planId/timeline`。新事件 `session.observed { sessionId, running, pendingApprovalSince, lastEventAt }` 只在会话运行态变化时写（`createSessionObserver().observe()`，宿主每个 tick 调，和对账并列），空闲 / 等审批区间与按主题时间线由它得出；阻塞区间来自 `task.status_changed`；轮换刻度来自 route = rotate 的 `assignment.dispatched`；token 桶来自派发与进展的 sessionTokens 读数差。`Plan.deadline`（可选）由 `PlanDraft.deadline` 带入，`POST /plans/:planId/deadline` 改，事件 `plan.deadline_changed`（rev + 1）。
+- **项目记忆** `ProjectMemoryView`：`GET /memory`。规则来源由事件推出（插话 → user，带原话与 `Interjection.sessionId`；面板加的 → panel；master → master；随计划来的 → plan），不改 `Policy` 形状；送达 = 在途会话里契约或补发的 policiesRev 已覆盖该规则的数量；违反 = 带 `watchdog.signal.policyId` 的信号数（1.7.0 还没有检测器写它，先为 0）。约定是新对象 `Convention`，事件 `project.convention_changed`，路由 `POST /memory/conventions`、`/remove`；所有权由 Feature 写集合与主题绑定得出；计划摘要在计划 done / cancelled 后由 `observePlan` 与事件算出。「新增规则」走 `POST /memory/policies`。
+
+规则见 `src/core/runtime-view.ts`、`plan-timeline.ts`、`project-memory.ts`。设计稿里暂不做的：通知计数与通知流（放哪待用户定）、「合并中 72%」进度、合并队列位次、分钟级估时（`预计 45 分`、`预计 21:22 完成`）、运行参数禁开时段作为规则显示。
+
 P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信封不变。
 
 ## 6. 面板接口与 SSE
@@ -146,5 +155,6 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 | 1.4.0 | 2026-12-06 | 决策记录：`DECISION_CLASSES`、`DECISION_STATUSES`、`DecisionRecord`、事件 `decision.proposed / resolved`、`cowork_plan decision_propose / decision_resolve`、`CoworkPlanResult.decision`；`workitem.revised` 加可选 `path`；`HostSuspension`、`PanelSnapshot.suspensions`；`workitem.created` 同步 `Task.workItemId`。规则见 `src/core/decision.ts`、`src/core/plan-projection.ts` |
 | 1.5.0 | 2026-12-06 | 会话巡检：`session_pattern` 信号、`hint` 处置、`SESSION_RULES`、`watchdog.signal.rule`；端口 `SessionToolCall`、`recentToolCalls`、`ApprovalSignal`；项目级运行参数默认：事件 `project.run_params_changed`、`PanelSnapshot.projectRunParams`、路由 `POST /run-params/defaults`。规则见 `src/core/session-inspect.ts`、`approval-tracker.ts`、`run-params.ts` |
 | 1.6.0 | 2026-12-06 | 运行参数按设计稿（`docs/design/p7/run-params.png`）补齐：`RunParams` 加 `featureBindsTopic`、`subagentModel`、`router { model, effort }`（`ROUTER_EFFORTS`）、`lowRiskSelfMerge`；`MODEL_PROFILE_DEFAULT`。批准模式并进「计划与补丁的批准」（`autonomy`）：propose 缺省 autonomy 取项目默认，approval 缺省按 autonomy 推出，全自动不因高风险进收件箱；计划覆盖的 autonomy 同步到 `Plan.autonomy`。保存后补发在跑任务；`runParamChanges` 给项目记忆的变更记录。规则见 `src/core/run-params.ts` 第五条、`plan-propose.ts`、`plan-projection.ts` |
+| 1.7.0 | 2026-12-11 | 运行观测（P8）：新文件 `observe.ts`；`Plan.deadline?`、`PlanDraft.deadline?`、`Interjection.sessionId?`、`Convention`；事件 `plan.deadline_changed`、`project.convention_changed`、`session.observed`，`watchdog.signal.policyId?`；路由 `GET /runtime`、`GET /plans/:planId/timeline`、`POST /plans/:planId/deadline`、`GET /memory`、`POST /memory/policies`、`/memory/policies/:policyId/remove`、`/memory/conventions`、`/memory/conventions/:conventionId/remove`；SSE `{ type: 'runtime' }`。规则见 `src/core/runtime-view.ts`、`plan-timeline.ts`、`project-memory.ts` |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。
