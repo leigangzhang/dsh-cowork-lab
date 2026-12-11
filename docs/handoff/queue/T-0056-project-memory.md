@@ -5,7 +5,7 @@ from: claude
 to: claude
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [src/core/project-memory.ts, src/core/interjection.ts, src/core/plan-tool.ts, tests/rules/project-memory.pending]
 accept: [npm run check]
 dependsOn: []

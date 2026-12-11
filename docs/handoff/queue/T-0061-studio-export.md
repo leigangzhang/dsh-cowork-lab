@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [src/core/studio-export.ts, tests/rules/studio-export.pending]
 accept: [npm run check]
 dependsOn: []
@@ -34,3 +34,5 @@ created: 2026-12-11
 - 用例异议：无。协议缺口：无。
 
 ## 评审
+
+云端 Claude 2026-12-11：对照文件头规则读过实现，写集合未越界；合并后独立跑 `npm run check` 全过。验收通过。
