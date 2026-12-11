@@ -413,7 +413,27 @@ export function planTimeline(input: PlanTimelineInput): PlanTimeline {
     tokenBuckets,
     tokenBudget: plan.budgets.tokens,
     lanes,
+    mergeQueue: mergeQueue(tasks, orderedEvents),
   }
+}
+
+/** 第二节 mergeQueue：merge_ready 的任务按最后一次进入 merge_ready 的 seq；没有这条事件的排最后，按 taskId。 */
+function mergeQueue(tasks: readonly Task[], orderedEvents: readonly DomainEvent[]): readonly TaskId[] {
+  const ready = new Set(tasks.filter((task) => task.status === 'merge_ready').map((task) => task.taskId))
+  const enteredAt = new Map<TaskId, number>()
+  for (const event of orderedEvents) {
+    if (event.type === 'task.status_changed' && event.payload.to === 'merge_ready' && ready.has(event.payload.taskId)) {
+      enteredAt.set(event.payload.taskId, event.seq)
+    }
+  }
+  return [...ready].sort((left, right) => {
+    const l = enteredAt.get(left)
+    const r = enteredAt.get(right)
+    if (l !== undefined && r !== undefined) return l - r
+    if (l !== undefined) return -1
+    if (r !== undefined) return 1
+    return compareText(left, right)
+  })
 }
 
 export interface DeadlineDeps {
