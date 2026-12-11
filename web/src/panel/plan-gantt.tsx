@@ -146,9 +146,10 @@ function noteStyle(placement: NotePlacement, startPercent: number, endPercent: n
 
 export interface PlanGanttProps {
   readonly data: PlanViewData
+  readonly onFocusInbox?: (itemId: string) => void
 }
 
-export function PlanGantt({ data }: PlanGanttProps): ReactElement {
+export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement {
   const utcOffset = effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params.utcOffsetMinutes
   const [scale, setScale] = useState<GanttScale>('hour')
   const [fit, setFit] = useState(false)
@@ -199,9 +200,11 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
   }, [activeScale, fit])
 
   const notePlacements = new Map<TaskId, NotePlacementInfo>()
+  const criticalSet = new Set(data.criticalPath)
   for (const row of layout.rows) {
     if (row.bar === null) continue
-    if (row.status !== 'blocked' && row.bar.kind !== 'cancelled') continue
+    const hasPendingInbox = data.pendingInboxByTask.has(row.taskId)
+    if (row.status !== 'blocked' && row.bar.kind !== 'cancelled' && !hasPendingInbox) continue
     const start = percentOf(Date.parse(row.bar.start), fromMs, span)
     const end = percentOf(Date.parse(row.expectedEnd ?? row.bar.end), fromMs, span)
     notePlacements.set(row.taskId, { placement: placeNote(start, end, visibleRightPercent), start, end })
@@ -337,6 +340,7 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
                               data-end={row.bar.end}
                               data-expected-end={row.expectedEnd ?? undefined}
                               data-blocked={row.status === 'blocked' ? 'true' : undefined}
+                              data-critical={criticalSet.has(row.taskId) ? 'true' : undefined}
                             />
                           </Tooltip>
                         </span>
@@ -353,26 +357,70 @@ export function PlanGantt({ data }: PlanGanttProps): ReactElement {
                           aria-hidden="true"
                         />
                       ) : null}
-                      {row.status === 'blocked' && row.bar !== null && note !== undefined ? (
-                        <span
-                          className="cwl-gantt-note cwl-gantt-note-danger"
-                          data-testid={`gantt-note-${row.taskId}`}
-                          data-placement={note.placement}
-                          style={noteStyle(note.placement, note.start, note.end)}
-                        >
-                          受阻
-                        </span>
-                      ) : null}
-                      {row.bar?.kind === 'cancelled' && note !== undefined ? (
-                        <span
-                          className="cwl-gantt-note"
-                          data-testid={`gantt-note-${row.taskId}`}
-                          data-placement={note.placement}
-                          style={noteStyle(note.placement, note.start, note.end)}
-                        >
-                          已取消
-                        </span>
-                      ) : null}
+                      {(() => {
+                        if (row.bar === null || note === undefined) return null
+                        const pendingInbox = data.pendingInboxByTask.get(row.taskId) ?? null
+                        if (row.status === 'blocked') {
+                          const text = pendingInbox !== null ? '受阻 · 待审核' : '受阻'
+                          return pendingInbox !== null && onFocusInbox !== undefined ? (
+                            <button
+                              type="button"
+                              className="cwl-gantt-note cwl-gantt-note-danger cwl-gantt-note-btn"
+                              data-testid={`gantt-note-${row.taskId}`}
+                              data-placement={note.placement}
+                              style={noteStyle(note.placement, note.start, note.end)}
+                              onClick={() => onFocusInbox(pendingInbox.itemId)}
+                            >
+                              {text}
+                            </button>
+                          ) : (
+                            <span
+                              className="cwl-gantt-note cwl-gantt-note-danger"
+                              data-testid={`gantt-note-${row.taskId}`}
+                              data-placement={note.placement}
+                              style={noteStyle(note.placement, note.start, note.end)}
+                            >
+                              {text}
+                            </span>
+                          )
+                        }
+                        if (row.bar.kind === 'cancelled') {
+                          return (
+                            <span
+                              className="cwl-gantt-note"
+                              data-testid={`gantt-note-${row.taskId}`}
+                              data-placement={note.placement}
+                              style={noteStyle(note.placement, note.start, note.end)}
+                            >
+                              已取消
+                            </span>
+                          )
+                        }
+                        if (pendingInbox !== null) {
+                          return onFocusInbox !== undefined ? (
+                            <button
+                              type="button"
+                              className="cwl-gantt-note cwl-gantt-note-warn cwl-gantt-note-btn"
+                              data-testid={`gantt-note-${row.taskId}`}
+                              data-placement={note.placement}
+                              style={noteStyle(note.placement, note.start, note.end)}
+                              onClick={() => onFocusInbox(pendingInbox.itemId)}
+                            >
+                              待审核
+                            </button>
+                          ) : (
+                            <span
+                              className="cwl-gantt-note cwl-gantt-note-warn"
+                              data-testid={`gantt-note-${row.taskId}`}
+                              data-placement={note.placement}
+                              style={noteStyle(note.placement, note.start, note.end)}
+                            >
+                              待审核
+                            </span>
+                          )
+                        }
+                        return null
+                      })()}
                     </div>
                   )
                 })}

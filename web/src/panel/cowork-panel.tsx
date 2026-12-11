@@ -6,17 +6,19 @@
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import type { DecisionRecord, PanelStreamEvent } from '../../../src/protocol/index.ts'
-import { projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
-import { coworkPanelNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
+import type { ActivityEntry, DecisionRecord, PanelStreamEvent } from '../../../src/protocol/index.ts'
+import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
+import { effectiveRunParams, projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
+import { coworkPanelNavigation, mainAreaNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
-import { planViewData } from './plan-view-data.ts'
+import { PlanObserveBar } from './plan-observe-bar.tsx'
+import { formatClock, planViewData } from './plan-view-data.ts'
 import { PlanViews } from './plan-views.tsx'
 import { ProjectMemory } from './project-memory.tsx'
 import { RunParamsCard } from './run-params.tsx'
-import { TopicList } from './topic-list.tsx'
+import { LiveTopicList, TopicList } from './topic-list.tsx'
 import { WorkItemList } from './work-item-list.tsx'
 import { ActivityStream } from './activity-stream.tsx'
 
@@ -78,28 +80,47 @@ export function CoworkPanel({
   const livePlanView = live !== null && livePlan !== null
     ? planViewData(liveState.projection, livePlan.planId, live.now())
     : null
+  const [focusTask, setFocusTask] = useState<{ readonly taskId: string; readonly nonce: number }>({
+    taskId: '',
+    nonce: 0,
+  })
+  const focusInboxItem = (itemId: string): void => {
+    setActive('plan')
+    window.setTimeout(() => {
+      const row = document.querySelector(`[data-testid="inbox-row-${CSS.escape(itemId)}"]`)
+      if (!(row instanceof HTMLElement)) return
+      row.scrollIntoView({ block: 'center' })
+      if (row.getAttribute('aria-expanded') !== 'true') row.click()
+    }, 50)
+  }
+  const focusPlanTask = (taskId: string): void => {
+    setActive('plan')
+    setFocusTask((prev) => ({ taskId, nonce: prev.nonce + 1 }))
+  }
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
   const request = useSyncExternalStore(coworkPanelNavigation.subscribe, coworkPanelNavigation.getSnapshot)
   useEffect(() => {
     if (request.nonce === 0) return undefined
     const target = PANEL_TABS.find((entry) => entry.id === request.tab)
     if (target !== undefined) setActive(target.id)
+    if (request.focusTaskId !== null) {
+      setFocusTask({ taskId: request.focusTaskId, nonce: request.nonce })
+    }
     if (request.focusInboxItemId === null) return undefined
     const itemId = request.focusInboxItemId
     const timer = window.setTimeout(() => {
       const row = document.querySelector(`[data-testid="inbox-row-${CSS.escape(itemId)}"]`)
       if (!(row instanceof HTMLElement)) return
       row.scrollIntoView({ block: 'center' })
-      row.click()
+      if (row.getAttribute('aria-expanded') !== 'true') row.click()
     }, 50)
     return () => window.clearTimeout(timer)
   }, [request])
-  // live 的计划页与项目记忆有真实投影时不再显示通用空状态；演示数据保持现行基线。
-  // 工作项标签（T-0045）：live 时由列表接管（列表自己显示空状态）。
+  // live 的计划页、主题页、项目记忆、工作项、活动流有真实投影时不再显示通用空状态；演示数据保持现行基线。
   const emptyHidden = (tab.id === 'plan' && live !== null)
     || (tab.id === 'work-items' && live !== null)
     || (tab.id === 'activity' && live !== null)
-    || (tab.id === 'topics' && demo !== null)
+    || (tab.id === 'topics' && (demo !== null || (live !== null && livePlan !== null)))
     || (tab.id === 'memory' && live !== null)
   return (
     <section
@@ -126,34 +147,63 @@ export function CoworkPanel({
         ))}
       </div>
       <div className="cwl-panel-body" id={`cwl-panel-${tab.id}`} role="tabpanel" data-testid={`panel-body-${tab.id}`}>
-        {tab.id === 'plan' && live !== null && livePlan !== null ? (
-          <>
-            <Inbox
-              items={[...liveState.projection.inbox.values()]}
-              onResolve={(itemId, actionId, note) => {
-                void live.resolveInbox(itemId, actionId, note).catch((error: unknown) => {
-                  console.error('收件箱操作失败', error)
-                })
-              }}
-            />
-            {livePlanView === null ? null : (
-              <PlanViews
-                data={livePlanView}
-                onResolveInbox={(itemId, actionId) => {
-                  void live.resolveInbox(itemId, actionId, '').catch((error: unknown) => {
-                    console.error('补丁操作失败', error)
-                  })
-                }}
-              />
-            )}
-            <RunParamsCard
-              plan={livePlan}
-              defaults={projectRunParamsDefaults(liveState.projection.projectRunParams)}
-              onSave={(patch) => live.setRunParams(livePlan.planId, patch)}
-              onSaveDefaults={(patch) => live.setProjectRunParams(patch)}
-            />
-          </>
-        ) : null}
+        {tab.id === 'plan' && live !== null && livePlan !== null ? (() => {
+          const allInbox = [...liveState.projection.inbox.values()]
+          const pendingInboxCount = allInbox.filter((item) => item.resolvedAt === null).length
+          const defaults = projectRunParamsDefaults(liveState.projection.projectRunParams)
+          const utcOffset = effectiveRunParams(defaults, livePlan).params.utcOffsetMinutes
+          return (
+            <div className="cwl-plan-layout" data-testid="plan-layout">
+              <div className="cwl-plan-layout-main">
+                {livePlanView === null ? null : (
+                  <>
+                    <PlanViews
+                      data={livePlanView}
+                      focusTaskId={focusTask.nonce > 0 ? focusTask.taskId : null}
+                      focusNonce={focusTask.nonce}
+                      onFocusInbox={focusInboxItem}
+                      onResolveInbox={(itemId, actionId) => {
+                        void live.resolveInbox(itemId, actionId, '').catch((error: unknown) => {
+                          console.error('补丁操作失败', error)
+                        })
+                      }}
+                    />
+                    <PlanObserveBar
+                      data={livePlanView}
+                      projectDefaults={defaults}
+                      pendingInboxCount={pendingInboxCount}
+                    />
+                  </>
+                )}
+                <RunParamsCard
+                  plan={livePlan}
+                  defaults={defaults}
+                  onSave={(patch) => live.setRunParams(livePlan.planId, patch)}
+                  onSaveDefaults={(patch) => live.setProjectRunParams(patch)}
+                />
+              </div>
+              <aside className="cwl-plan-layout-side" aria-label="收件箱与通知">
+                <Inbox
+                  items={allInbox}
+                  onResolve={(itemId, actionId, note) => {
+                    void live.resolveInbox(itemId, actionId, note).catch((error: unknown) => {
+                      console.error('收件箱操作失败', error)
+                    })
+                  }}
+                  onSelectTask={focusPlanTask}
+                />
+                <PlanNotifications
+                  live={live}
+                  seq={liveState.projection.seq}
+                  utcOffsetMinutes={utcOffset}
+                  onOpenAll={() => setActive('activity')}
+                  onFocusInbox={focusInboxItem}
+                  onSelectTask={focusPlanTask}
+                />
+              </aside>
+            </div>
+          )
+        })() : null}
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
         {tab.id === 'memory' && live !== null && liveState.loaded ? (
           <LiveProjectMemory live={live} projection={liveState.projection} emptyText={tab.empty} />
@@ -163,6 +213,16 @@ export function CoworkPanel({
         ) : null}
         {tab.id === 'activity' && live !== null ? (
           <ActivityStream live={live} seq={liveState.projection.seq} emptyText={tab.empty} />
+        ) : null}
+        {tab.id === 'topics' && live !== null && livePlan !== null ? (
+          <LiveTopicList
+            projection={liveState.projection}
+            planId={livePlan.planId}
+            now={live.now()}
+            emptyText={tab.empty}
+            onSelectTask={focusPlanTask}
+            onFocusInbox={focusInboxItem}
+          />
         ) : null}
         {tab.id === 'topics' && demo !== null ? <TopicList items={demo.topics} /> : null}
         {/* 主题页有演示数据时列表替换空状态；计划页 live 有投影时不再显示空状态。 */}
@@ -183,6 +243,83 @@ export function CoworkPanel({
         <span className="cwl-dot" aria-hidden="true">·</span>
         <span data-testid="stream-heartbeats" data-count={state.heartbeats}>心跳 {state.heartbeats}</span>
       </footer>
+    </section>
+  )
+}
+
+/** 计划页右下「通知」区（对齐设计稿 Artboard 01）：从实时活动流取最新动态，点击「通知 N ›」跳活动页。 */
+function PlanNotifications({
+  live,
+  seq,
+  utcOffsetMinutes = DEFAULT_RUN_PARAMS.utcOffsetMinutes,
+  onOpenAll,
+  onFocusInbox,
+  onSelectTask,
+}: {
+  readonly live: LiveCore
+  readonly seq: number
+  readonly utcOffsetMinutes?: number
+  readonly onOpenAll: () => void
+  readonly onFocusInbox: (itemId: string) => void
+  readonly onSelectTask: (taskId: string) => void
+}): ReactElement | null {
+  const [entries, setEntries] = useState<readonly ActivityEntry[]>([])
+  useEffect(() => {
+    let alive = true
+    void live.activity().then(
+      (loaded) => {
+        if (alive) setEntries(loaded)
+      },
+      () => {
+        if (alive) setEntries([])
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [live, seq])
+
+  if (entries.length === 0) return null
+  const recent = entries.slice(0, 4)
+
+  const openEntry = (entry: ActivityEntry): void => {
+    const target = entry.target
+    if (target !== null) {
+      if (target.kind === 'inbox') {
+        onFocusInbox(target.itemId)
+        return
+      }
+      if (target.kind === 'work-item') {
+        void live.workItem(target.workItemId).then((view) => {
+          openWorkItem(target.workItemId, view?.item.title ?? entry.text)
+        })
+        return
+      }
+      if (target.kind === 'asset') {
+        mainAreaNavigation.open('cowork')
+        return
+      }
+    }
+    if (entry.taskId !== null) onSelectTask(entry.taskId)
+  }
+
+  return (
+    <section className="cwl-notif" data-testid="plan-notifications" aria-label="通知">
+      <button type="button" className="cwl-notif-head" data-testid="plan-notifications-all" onClick={onOpenAll}>
+        <span>通知 {entries.length}</span>
+        <span aria-hidden="true">›</span>
+      </button>
+      <ul className="cwl-notif-list">
+        {recent.map((entry) => (
+          <li key={entry.seq}>
+            <button type="button" className="cwl-notif-item" onClick={() => openEntry(entry)}>
+              <span className="cwl-notif-dot" data-category={entry.category} aria-hidden="true" />
+              <span className="cwl-notif-text" title={entry.text}>{entry.text}</span>
+              <span className="cwl-notif-time">· {formatClock(entry.at, utcOffsetMinutes)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }

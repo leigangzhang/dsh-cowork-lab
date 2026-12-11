@@ -57,13 +57,21 @@ export const PLAN_GANTT_CSS = `
 .cwl-gantt-legend-swatch[data-kind="cancelled"] { background: var(--cwk-surfaceMuted); box-shadow: inset 0 0 0 1px var(--cwk-border); }
 
 .cwl-gantt-bar[data-blocked="true"] { box-shadow: inset 0 0 0 1.5px var(--cwk-danger); }
+.cwl-gantt-bar[data-critical="true"] { outline: 1px solid var(--cwk-warn); outline-offset: 1px; }
 .cwl-gantt .cwl-gantt-note { padding-left: 6px; }
 .cwl-gantt-note[data-placement="before"] { padding-left: 0; padding-right: 6px; }
 .cwl-gantt-note[data-placement="below"] { top: 23px; padding-left: 4px; }
 /* 状态文字放到条下方时这一行加高，避免压到下一行的条。 */
 .cwl-gantt-label[data-note-below="true"],
 .cwl-gantt-track[data-note-below="true"] { height: 40px; }
-.cwl-gantt-note-danger { color: var(--cwk-danger); text-decoration: none; }
+.cwl-gantt .cwl-gantt-note-danger { color: var(--cwk-danger); text-decoration: none; }
+.cwl-gantt .cwl-gantt-note-warn { color: var(--cwk-warn); text-decoration: none; }
+.cwl-gantt .cwl-gantt-note-btn {
+  border: 0; padding: 0 0 0 6px; background: transparent;
+  font: inherit; font-size: 11px; line-height: 1.2; cursor: pointer;
+}
+.cwl-gantt .cwl-gantt-note-btn[data-placement="before"] { padding: 0 6px 0 0; }
+.cwl-gantt .cwl-gantt-note-btn:hover { text-decoration: underline; }
 `
 
 /** 挂一次样式；用 data 标记避免热重载 / 重复 import 时重复挂。 */

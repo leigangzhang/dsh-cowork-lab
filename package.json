@@ -26,6 +26,7 @@
     "@codemirror/view": "6.43.15",
     "@excalidraw/excalidraw": "0.18.1",
     "@excalidraw/mermaid-to-excalidraw": "3.6.0",
+    "@lezer/highlight": "1.2.5",
     "@playwright/test": "1.65.1",
     "@types/node": "^24.13.3",
     "@types/react": "18.3.32",

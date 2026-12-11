@@ -16,14 +16,18 @@ import { Chip, type ChipTone } from '../shared/ui/chip.tsx'
 import { Input } from '../shared/ui/field.tsx'
 import type { InboxItem, InboxKind, MessagePriority } from '../../../src/protocol/index.ts'
 
-const KIND_LABEL: Readonly<Record<InboxKind, { readonly label: string; readonly tone: ChipTone }>> = {
-  'plan-approval': { label: '待批准', tone: 'accent' },
-  question: { label: '提问', tone: 'model' },
-  blocker: { label: '受阻', tone: 'danger' },
-  conflict: { label: '冲突', tone: 'warn' },
-  replan: { label: '重规划', tone: 'model' },
-  'merge-high-risk': { label: '高风险合并', tone: 'warn' },
-  alert: { label: '告警', tone: 'warn' },
+const KIND_LABEL: Readonly<Record<InboxKind, { readonly label: string; readonly tone: ChipTone; readonly glyph: string }>> = {
+  'plan-approval': { label: '待批准', tone: 'accent', glyph: '计' },
+  question: { label: '提问', tone: 'model', glyph: '问' },
+  blocker: { label: '受阻', tone: 'danger', glyph: '阻' },
+  conflict: { label: '冲突', tone: 'warn', glyph: '冲' },
+  replan: { label: '重规划', tone: 'accent', glyph: '补' },
+  'merge-high-risk': { label: '高风险合并', tone: 'warn', glyph: '合' },
+  alert: { label: '告警', tone: 'warn', glyph: '看' },
+}
+
+function firstLine(body: string): string {
+  return body.split('\n').map((s) => s.trim()).find((s) => s !== '') ?? ''
 }
 
 const PRIORITY_RANK: Readonly<Record<MessagePriority, number>> = { urgent: 0, high: 1, normal: 2, low: 3 }
@@ -47,14 +51,22 @@ export interface InboxProps {
   readonly items: readonly InboxItem[]
   readonly onResolve?: (itemId: string, actionId: string, note: string) => void
   readonly onOpenSession?: (sessionId: string) => void
+  readonly onSelectTask?: (taskId: string) => void
 }
 
-export function Inbox({ items, onResolve, onOpenSession }: InboxProps): ReactElement | null {
+type InboxFilter = 'pending' | 'done'
+
+export function Inbox({ items, onResolve, onOpenSession, onSelectTask }: InboxProps): ReactElement | null {
   const [open, setOpen] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [resolved, setResolved] = useState<readonly string[]>([])
+  const [tab, setTab] = useState<InboxFilter>('pending')
   const visible = sortInbox(items.filter((item) => item.resolvedAt === null && !resolved.includes(item.itemId)))
-  if (visible.length === 0 && resolved.length === 0) return null
+  const doneItems = sortInbox(items.filter((item) => item.resolvedAt !== null || resolved.includes(item.itemId)))
+  const doneCount = Math.max(resolved.length, doneItems.length)
+  if (visible.length === 0 && doneCount === 0) return null
+
+  const activeList = tab === 'done' && doneItems.length > 0 ? doneItems : visible
 
   const toggle = (itemId: string | null): void => {
     setOpen(itemId)
@@ -62,79 +74,162 @@ export function Inbox({ items, onResolve, onOpenSession }: InboxProps): ReactEle
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    const target = event.target
+    const typing = target instanceof HTMLElement
+      && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
     if (event.key === 'Escape' && open !== null) {
       event.stopPropagation()
       toggle(null)
+      return
+    }
+    if (typing || activeList.length === 0) return
+    if (event.key === 'j' || event.key === 'J' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      const idx = open === null ? -1 : activeList.findIndex((item) => item.itemId === open)
+      const next = activeList[(idx + 1) % activeList.length]
+      if (next !== undefined) toggle(next.itemId)
+    } else if (event.key === 'k' || event.key === 'K' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const idx = open === null ? 0 : activeList.findIndex((item) => item.itemId === open)
+      const prev = activeList[(idx - 1 + activeList.length) % activeList.length]
+      if (prev !== undefined) toggle(prev.itemId)
     }
   }
 
   return (
     <section className="cwl-inbox" aria-label="收件箱" data-testid="inbox" onKeyDown={onKeyDown}>
-      <h2 className="cwl-inbox-h">
-        收件箱 <span className="cwl-inbox-count">{visible.length}</span>
-      </h2>
-      <ul className="cwl-inbox-list">
-        {visible.map((item) => {
-          const kind = KIND_LABEL[item.kind]
-          const expanded = open === item.itemId
-          const sessionId = item.sessionId ?? null
-          const wantsNote = item.actions.some((action) => NOTE_ACTIONS.has(action.actionId))
-          return (
-            <li key={item.itemId} className="cwl-inbox-item" data-open={expanded ? 'true' : undefined} data-testid={`inbox-item-${item.itemId}`}>
-              <Button
-                className="cwl-inbox-row"
-                ariaExpanded={expanded}
-                ariaControls={`cwl-inbox-body-${item.itemId}`}
-                testId={`inbox-row-${item.itemId}`}
-                onClick={() => toggle(expanded ? null : item.itemId)}
+      <div className="cwl-inbox-head">
+        <div className="cwl-inbox-head-left">
+          <h2 className="cwl-inbox-h">收件箱</h2>
+          <Chip className="cwl-chip cwl-inbox-pending-chip" tone={visible.length > 0 ? 'warn' : 'neutral'}>
+            待审核 <span className="cwl-inbox-count">{visible.length}</span>
+          </Chip>
+        </div>
+        {doneItems.length > 0 ? (
+          <div className="cwl-inbox-tabs" role="tablist" aria-label="收件箱分类">
+            <Button
+              role="tab"
+              variant="ghost"
+              className="cwl-btn cwl-inbox-tab"
+              testId="inbox-tab-pending"
+              ariaSelected={tab === 'pending'}
+              onClick={() => {
+                setTab('pending')
+                toggle(null)
+              }}
+            >
+              待审核 {visible.length}
+            </Button>
+            <Button
+              role="tab"
+              variant="ghost"
+              className="cwl-btn cwl-inbox-tab"
+              testId="inbox-tab-done"
+              ariaSelected={tab === 'done'}
+              onClick={() => {
+                setTab('done')
+                toggle(null)
+              }}
+            >
+              已处理 {doneItems.length}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+      {activeList.length === 0 ? (
+        <p className="cwl-inbox-empty" data-testid="inbox-empty">没有待审核条目。</p>
+      ) : (
+        <ul className="cwl-inbox-list">
+          {activeList.map((item) => {
+            const kind = KIND_LABEL[item.kind]
+            const expanded = open === item.itemId
+            const sessionId = item.sessionId ?? null
+            const isDone = item.resolvedAt !== null || resolved.includes(item.itemId)
+            const wantsNote = !isDone && item.actions.some((action) => NOTE_ACTIONS.has(action.actionId))
+            const preview = firstLine(item.body)
+            return (
+              <li
+                key={item.itemId}
+                className="cwl-inbox-item"
+                data-open={expanded ? 'true' : undefined}
+                data-done={isDone ? 'true' : undefined}
+                data-testid={`inbox-item-${item.itemId}`}
               >
-                <Chip className="cwl-chip" tone={kind.tone}>{kind.label}</Chip>
-                <span className="cwl-inbox-title">{item.title}</span>
-                {item.taskId === null ? null : <span className="cwl-inbox-task">{item.taskId}</span>}
-              </Button>
-              {expanded ? (
-                <div className="cwl-inbox-body" id={`cwl-inbox-body-${item.itemId}`} data-testid={`inbox-body-${item.itemId}`}>
-                  <div className="cwl-inbox-text">{item.body}</div>
-                  {sessionId === null ? null : (
-                    <div className="cwl-inbox-meta" data-testid={`inbox-session-${item.itemId}`}>
-                      会话 {sessionId}
+                <Button
+                  className="cwl-inbox-row"
+                  ariaExpanded={expanded}
+                  ariaControls={`cwl-inbox-body-${item.itemId}`}
+                  testId={`inbox-row-${item.itemId}`}
+                  onClick={() => toggle(expanded ? null : item.itemId)}
+                >
+                  <span className="cwl-inbox-ic" data-tone={isDone ? 'neutral' : kind.tone} aria-hidden="true">
+                    {kind.glyph}
+                  </span>
+                  <span className="cwl-inbox-row-main">
+                    <span className="cwl-inbox-row-top">
+                      <span className="cwl-inbox-title">{item.title}</span>
+                      <Chip className="cwl-chip" tone={isDone ? 'neutral' : kind.tone}>{kind.label}</Chip>
+                      {item.taskId === null ? null : <span className="cwl-inbox-task">{item.taskId}</span>}
+                    </span>
+                    {!expanded && preview !== '' ? (
+                      <span className="cwl-inbox-preview">{preview}</span>
+                    ) : null}
+                  </span>
+                </Button>
+                {expanded ? (
+                  <div className="cwl-inbox-body" id={`cwl-inbox-body-${item.itemId}`} data-testid={`inbox-body-${item.itemId}`}>
+                    <div className="cwl-inbox-text">{item.body}</div>
+                    {sessionId === null ? null : (
+                      <div className="cwl-inbox-meta" data-testid={`inbox-session-${item.itemId}`}>
+                        会话 {sessionId}
+                      </div>
+                    )}
+                    {wantsNote ? (
+                      <Input
+                        className="cwl-input cwl-inbox-note"
+                        label="留言"
+                        placeholder="写给主题的话"
+                        value={note}
+                        onValue={setNote}
+                        testId={`inbox-note-${item.itemId}`}
+                      />
+                    ) : null}
+                    <div className="cwl-inbox-actions">
+                      {!isDone ? item.actions.map((action) => (
+                        <Button
+                          key={action.actionId}
+                          className="cwl-btn"
+                          variant={action.primary ? 'primary' : 'secondary'}
+                          testId={`inbox-action-${item.itemId}-${action.actionId}`}
+                          disabled={action.actionId === 'answer' && note.trim() === ''}
+                          onClick={() => {
+                            if (action.actionId === 'open_session' && sessionId !== null) onOpenSession?.(sessionId)
+                            setResolved((r) => [...r, item.itemId])
+                            toggle(null)
+                            onResolve?.(item.itemId, action.actionId, note.trim())
+                          }}
+                        >
+                          {action.label}
+                        </Button>
+                      )) : null}
+                      {item.taskId !== null && onSelectTask !== undefined ? (
+                        <Button
+                          className="cwl-btn"
+                          variant="ghost"
+                          testId={`inbox-jump-task-${item.itemId}`}
+                          onClick={() => onSelectTask(item.taskId!)}
+                        >
+                          查看任务 {item.taskId}
+                        </Button>
+                      ) : null}
                     </div>
-                  )}
-                  {wantsNote ? (
-                    <Input
-                      className="cwl-input cwl-inbox-note"
-                      label="留言"
-                      placeholder="写给主题的话"
-                      value={note}
-                      onValue={setNote}
-                      testId={`inbox-note-${item.itemId}`}
-                    />
-                  ) : null}
-                  <div className="cwl-inbox-actions">
-                    {item.actions.map((action) => (
-                      <Button
-                        key={action.actionId}
-                        className="cwl-btn"
-                        variant={action.primary ? 'primary' : 'secondary'}
-                        testId={`inbox-action-${item.itemId}-${action.actionId}`}
-                        disabled={action.actionId === 'answer' && note.trim() === ''}
-                        onClick={() => {
-                          if (action.actionId === 'open_session' && sessionId !== null) onOpenSession?.(sessionId)
-                          setResolved((r) => [...r, item.itemId])
-                          toggle(null)
-                          onResolve?.(item.itemId, action.actionId, note.trim())
-                        }}
-                      >
-                        {action.label}
-                      </Button>
-                    ))}
                   </div>
-                </div>
-              ) : null}
-            </li>
-          )
-        })}
-      </ul>
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {resolved.length === 0 ? null : (
         <p className="cwl-inbox-done" role="status" data-testid="inbox-resolved">
           已处理 {resolved.length} 项

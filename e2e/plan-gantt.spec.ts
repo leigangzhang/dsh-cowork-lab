@@ -83,12 +83,13 @@ test('甘特：悬停条显示前驱 / 后继', async ({ page }) => {
   expect(t2Title).toContain('后继 —')
 })
 
-test('甘特：受阻条加 danger 标记并写「受阻」；待审核标记没有 inbox 数据，不做', async ({ page }) => {
+test('甘特：受阻条加 danger 标记并写「受阻 · 待审核」，点击跳到收件箱', async ({ page }) => {
   await openGantt(page)
   await expect(page.getByTestId('gantt-bar-T1')).toHaveAttribute('data-blocked', 'true')
-  await expect(page.getByTestId('gantt-note-T1')).toHaveText('受阻')
+  await expect(page.getByTestId('gantt-note-T1')).toHaveText('受阻 · 待审核')
   await expect(page.getByTestId('gantt-note-T1')).toHaveAttribute('data-placement', 'after')
-  await expect(page.getByTestId('plan-gantt')).not.toContainText('待审核')
+  await page.getByTestId('gantt-note-T1').click()
+  await expect(page.getByTestId('inbox').locator('[aria-expanded="true"]')).toHaveCount(1)
 })
 
 test('甘特：适应把时间轴缩到面板宽度、不横向滚动', async ({ page }) => {

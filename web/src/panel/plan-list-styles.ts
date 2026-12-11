@@ -8,8 +8,8 @@
  */
 export const PLAN_LIST_CSS = `
 .cwl-pl-filters {
-  display: flex; flex-wrap: nowrap; align-items: center; gap: 4px;
-  padding: 0 2px 2px; min-width: 0; overflow-x: auto;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  padding: 0 2px 2px; min-width: 0;
 }
 .cwl-btn.cwl-pl-filter {
   flex: 0 0 auto; height: 24px; padding: 0 7px; white-space: nowrap;
@@ -29,7 +29,7 @@ export const PLAN_LIST_CSS = `
 
 /* 七列：任务、状态、依赖、用时、预计、更新、入口。 */
 .cwl-plan-list .cwl-plan-row {
-  grid-template-columns: minmax(0, 1fr) 50px 46px 38px 36px 44px 36px;
+  grid-template-columns: minmax(0, 1fr) 50px 40px 38px 36px 42px minmax(36px, auto);
   gap: 6px; padding: 5px 8px;
 }
 .cwl-plan-list .cwl-plan-row { cursor: pointer; }
@@ -72,8 +72,11 @@ export const PLAN_LIST_CSS = `
 }
 .cwl-pl-time[data-over="true"] { color: var(--cwk-warn); }
 .cwl-pl-col-deps { color: var(--cwk-soft); }
-.cwl-pl-col-entry { display: flex; align-items: center; min-width: 0; }
+.cwl-pl-col-entry { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; white-space: nowrap; }
 .cwl-pl-entry-text { color: var(--cwk-accent); font-size: 11px; }
+.cwl-btn.cwl-plan-open.cwl-plan-open-inbox { color: var(--cwk-warn); }
+.cwl-plan-list .cwl-plan-row[data-critical="true"] { box-shadow: inset 2px 0 0 var(--cwk-warn); }
+.cwl-btn.cwl-pl-filter-cp[aria-pressed="true"] { background: var(--cwk-warnSoft); color: var(--cwk-warn); }
 .cwl-plan-list .cwl-plan-row[data-expanded="true"] { background: var(--cwk-accentSoft); }
 
 .cwl-pl-detail {
