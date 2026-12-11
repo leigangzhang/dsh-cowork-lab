@@ -26,14 +26,23 @@
  *     - replans = 本计划 plan.patched 的条数；tasksDone / tasksCancelled = 本计划任务 done / cancelled 的个数。
  *     - openInboxItemIds = projection.inbox 里 resolvedAt 为 null、planId 等于本计划或 taskId 属于本计划任务的，按 createdAt 升序。
  *     排序：finishedAt 降序，再 planId 升序。
+ *  5. runParamRules（1.8.0，禁开时段显示为规则）：先项目层，再计划层。
+ *     - 项目层：projectRunParamsDefaults(projection.projectRunParams).blackoutWindows 的每一项，planId = null；
+ *     - 计划层：status 不是 done / cancelled 的计划按 Map 顺序，plan.runParams.blackoutWindows 不是 undefined 时，它的每一项，
+ *       planId = 计划（覆盖为 [] 时没有行）。
+ *     每项 { field: 'blackoutWindows', text: `<from>–<to> 不开新会话（UTC±H[:MM]）`, planId }；时区取同一层生效的
+ *     utcOffsetMinutes（计划层 = plan.runParams.utcOffsetMinutes ?? 项目层的值），480 → `UTC+8`，-330 → `UTC-5:30`，0 → `UTC+0`。
  *
  * 二、createMemoryCommands({ projectId, ports, store, newPolicyId, newConventionId })：事件 actor 'user'，at = clock.now()，
  *  projectId = deps.projectId，一次 append，写入后逐条推送。
- *  - addPolicy({ planId?, text, enforcedBy? }) = POST /memory/policies：
+ *  - addPolicy({ planId?, text, enforcedBy?, check? }) = POST /memory/policies：
  *    text 去首尾空白为空 → { ok: false, policyId: null, rev: null }；
  *    planId 给了：计划不存在或已 done / cancelled → 同上拒绝；没给：取 status 不是 done / cancelled 的计划里 updatedAt 最晚的
  *    （同时刻 planId 大的），没有 → 同上拒绝。
- *    policy = { policyId: newPolicyId(), text（去空白）, enforcedBy: enforcedBy ?? null, createdAt: now }；
+ *    check（1.8.0）给了时先校验，不合格 → 同上拒绝：forbid_path 的 paths 非空且每项去空白后非空；forbid_command 的 pattern、
+ *    require_before 的 trigger 与 required 去空白后非空；kind 不在这三种之内也拒绝。
+ *    policy = { policyId: newPolicyId(), text（去空白）, enforcedBy: enforcedBy ?? null, createdAt: now }，check 给了时再带上
+ *    check（字符串去首尾空白后存；没给就不带这个字段，旧用例不变）；
  *    plan.policy_changed { planId, rev: rev + 1, policiesRev: policiesRev + 1, added: policy, removedPolicyId: null }
  *    → { ok: true, policyId, rev: rev + 1 }。在跑会话由看门狗 policies_behind 补发，这里不投递。
  *  - removePolicy(policyId) = POST /memory/policies/:policyId/remove：在 status 不是 done / cancelled 的计划里找；找不到 →
@@ -57,18 +66,22 @@ import type {
   Plan,
   PlanId,
   PlanSummary,
+  Policy,
+  PolicyCheck,
   ProjectId,
   ProjectMemoryView,
   RuleView,
+  RunParamRule,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
 import type { Projection } from './plan-projection.ts'
 import type { PlanStore } from './plan-store.ts'
 import { observePlan } from './plan-observe.ts'
+import { projectRunParamsDefaults } from './run-params.ts'
 
 export interface ProjectMemoryInput {
   readonly now: IsoTime
-  readonly projection: Pick<Projection, 'plans' | 'features' | 'tasks' | 'assignments' | 'inbox' | 'suspensions'>
+  readonly projection: Pick<Projection, 'plans' | 'features' | 'tasks' | 'assignments' | 'inbox' | 'suspensions' | 'projectRunParams'>
   readonly events: readonly DomainEvent[]
 }
 
@@ -209,7 +222,54 @@ export function projectMemoryView(input: ProjectMemoryInput): ProjectMemoryView 
   }
   planSummaries.sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt) || compare(a.planId, b.planId))
 
-  return { rules, conventions, ownership, planSummaries }
+  // 5. 运行参数规则
+  const defaults = projectRunParamsDefaults(projection.projectRunParams)
+  const runParamRules: RunParamRule[] = defaults.blackoutWindows.map((window) => ({
+    field: 'blackoutWindows',
+    text: blackoutText(window.from, window.to, defaults.utcOffsetMinutes),
+    planId: null,
+  }))
+  for (const plan of plans) {
+    if (isClosed(plan) || plan.runParams.blackoutWindows === undefined) continue
+    const offset = plan.runParams.utcOffsetMinutes ?? defaults.utcOffsetMinutes
+    for (const window of plan.runParams.blackoutWindows) {
+      runParamRules.push({ field: 'blackoutWindows', text: blackoutText(window.from, window.to, offset), planId: plan.planId })
+    }
+  }
+
+  return { rules, runParamRules, conventions, ownership, planSummaries }
+}
+
+/** 第一节第 5 步的文字：`09:00–12:00 不开新会话（UTC+8）`。 */
+export function blackoutText(from: string, to: string, utcOffsetMinutes: number): string {
+  const sign = utcOffsetMinutes < 0 ? '-' : '+'
+  const abs = Math.abs(utcOffsetMinutes)
+  const hours = Math.floor(abs / 60)
+  const minutes = abs % 60
+  const zone = `UTC${sign}${hours}${minutes === 0 ? '' : `:${String(minutes).padStart(2, '0')}`}`
+  return `${from}–${to} 不开新会话（${zone}）`
+}
+
+/** 第二节 addPolicy 的 check 校验；不合格为 null。 */
+function normalizeCheck(check: PolicyCheck): PolicyCheck | null {
+  switch (check.kind) {
+    case 'forbid_path': {
+      if (!Array.isArray(check.paths) || check.paths.length === 0) return null
+      const paths = check.paths.map((path) => path.trim())
+      return paths.some((path) => path === '') ? null : { kind: 'forbid_path', paths }
+    }
+    case 'forbid_command': {
+      const pattern = typeof check.pattern === 'string' ? check.pattern.trim() : ''
+      return pattern === '' ? null : { kind: 'forbid_command', pattern }
+    }
+    case 'require_before': {
+      const trigger = typeof check.trigger === 'string' ? check.trigger.trim() : ''
+      const required = typeof check.required === 'string' ? check.required.trim() : ''
+      return trigger === '' || required === '' ? null : { kind: 'require_before', trigger, required }
+    }
+    default:
+      return null
+  }
 }
 
 function compare(a: string, b: string): number {
@@ -242,7 +302,12 @@ export interface AddPolicyResult {
 }
 
 export interface MemoryCommands {
-  addPolicy(input: { readonly planId?: PlanId; readonly text: string; readonly enforcedBy?: string | null }): Promise<AddPolicyResult>
+  addPolicy(input: {
+    readonly planId?: PlanId
+    readonly text: string
+    readonly enforcedBy?: string | null
+    readonly check?: PolicyCheck
+  }): Promise<AddPolicyResult>
   removePolicy(policyId: string): Promise<{ readonly ok: boolean }>
   addConvention(input: { readonly text: string; readonly paths?: readonly string[]; readonly topicId?: string | null }): Promise<{ readonly conventionId: string }>
   removeConvention(conventionId: string): Promise<{ readonly ok: boolean }>
@@ -261,6 +326,8 @@ export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
     async addPolicy(input) {
       const text = input.text.trim()
       if (text === '') return REJECTED
+      const check = input.check === undefined ? undefined : normalizeCheck(input.check)
+      if (check === null) return REJECTED
       const snapshot = await store.snapshot()
       let plan: Plan | undefined
       if (input.planId !== undefined) {
@@ -279,7 +346,13 @@ export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
       }
       if (plan === undefined || isClosed(plan)) return REJECTED
       const now = ports.clock.now()
-      const policy = { policyId: deps.newPolicyId(), text, enforcedBy: input.enforcedBy ?? null, createdAt: now }
+      const policy: Policy = {
+        policyId: deps.newPolicyId(),
+        text,
+        enforcedBy: input.enforcedBy ?? null,
+        createdAt: now,
+        ...(check === undefined ? {} : { check }),
+      }
       await append([{
         at: now,
         projectId,
