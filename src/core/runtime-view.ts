@@ -41,7 +41,18 @@
  *  插件在每个看门狗 tick 后算一次，runtimeChanged 为 true 才推 SSE。
  */
 import type { ObservedSession } from '../ports/index.ts'
-import type { DomainEvent, IsoTime, RuntimeView, TopicProfile } from '../protocol/index.ts'
+import {
+  TOPIC_GROUPS,
+  type DomainEvent,
+  type IsoTime,
+  type RuntimeView,
+  type SessionState,
+  type Task,
+  type TaskId,
+  type TopicGroup,
+  type TopicProfile,
+  type TopicView,
+} from '../protocol/index.ts'
 import type { Projection } from './plan-projection.ts'
 
 export interface RuntimeViewInput {
@@ -52,10 +63,297 @@ export interface RuntimeViewInput {
   readonly events: readonly DomainEvent[]
 }
 
-export function runtimeView(_input: RuntimeViewInput): RuntimeView {
-  throw new Error('runtimeView 尚未实现（tests/rules/runtime-view.pending）')
+const SUMMARY_MAX_CODE_POINTS = 60
+const ENDED_TASK_STATUSES: readonly Task['status'][] = ['done', 'cancelled']
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
 }
 
-export function runtimeChanged(_prev: RuntimeView | null, _next: RuntimeView): boolean {
-  throw new Error('runtimeChanged 尚未实现（tests/rules/runtime-view.pending）')
+function timeOf(value: IsoTime): number {
+  return Date.parse(value)
+}
+
+function truncateSummary(body: string): string {
+  const firstLine = body.trim().split('\n')[0]?.trim() ?? ''
+  const codePoints = Array.from(firstLine)
+  if (codePoints.length <= SUMMARY_MAX_CODE_POINTS) return firstLine
+  return `${codePoints.slice(0, SUMMARY_MAX_CODE_POINTS - 1).join('')}…`
+}
+
+/** 按 seq 取最后一条满足条件的事件。 */
+function lastEvent(
+  events: readonly DomainEvent[],
+  predicate: (event: DomainEvent) => boolean,
+): DomainEvent | null {
+  let latest: DomainEvent | null = null
+  for (const event of events) {
+    if (!predicate(event)) continue
+    if (latest === null || event.seq > latest.seq) latest = event
+  }
+  return latest
+}
+
+interface TopicComputation {
+  readonly view: TopicView
+  readonly hasInFlightAssignment: boolean
+}
+
+function computeTopic(
+  topic: TopicProfile,
+  input: RuntimeViewInput,
+  sessionsById: ReadonlyMap<string, ObservedSession>,
+  events: readonly DomainEvent[],
+): TopicComputation {
+  const { projection } = input
+  const featureIds: string[] = []
+  for (const feature of projection.features.values()) {
+    if (feature.topicId === topic.topicId) featureIds.push(feature.featureId)
+  }
+  const featureIdSet = new Set(featureIds)
+
+  const taskIdsOfFeatures = new Set<TaskId>()
+  for (const task of projection.tasks.values()) {
+    if (featureIdSet.has(task.featureId)) taskIdsOfFeatures.add(task.taskId)
+  }
+
+  let inFlight: { readonly taskId: TaskId; readonly reservedAt: IsoTime } | null = null
+  for (const assignment of projection.assignments.values()) {
+    if (assignment.topicId !== topic.topicId) continue
+    if (assignment.state === 'released') continue
+    if (inFlight === null || timeOf(assignment.reservedAt) >= timeOf(inFlight.reservedAt)) {
+      inFlight = { taskId: assignment.taskId, reservedAt: assignment.reservedAt }
+    }
+  }
+  const hasInFlightAssignment = inFlight !== null
+
+  let currentTaskId: TaskId | null = null
+  if (inFlight !== null) {
+    currentTaskId = inFlight.taskId
+  } else {
+    for (const task of projection.tasks.values()) {
+      if (!featureIdSet.has(task.featureId)) continue
+      if (ENDED_TASK_STATUSES.includes(task.status)) continue
+      currentTaskId = task.taskId
+      break
+    }
+  }
+  const currentTask = currentTaskId === null ? undefined : projection.tasks.get(currentTaskId)
+
+  const sessionId = topic.sessionId
+  const session = sessionId === null ? undefined : sessionsById.get(sessionId)
+
+  let sessionState: SessionState
+  let sessionStateSince: IsoTime | null = null
+  if (sessionId === null) {
+    sessionState = 'none'
+  } else if (topic.archived || session === undefined || session.archived) {
+    sessionState = 'archived'
+  } else if (session.pendingApprovalSince !== null) {
+    sessionState = 'awaiting_approval'
+    sessionStateSince = session.pendingApprovalSince
+  } else if (currentTask?.status === 'suspect' && hasInFlightAssignment) {
+    sessionState = 'unresponsive'
+    const changed = lastEvent(
+      events,
+      (event) => event.type === 'task.status_changed'
+        && event.payload.taskId === currentTaskId
+        && event.payload.to === 'suspect',
+    )
+    sessionStateSince = changed?.at ?? null
+  } else if (session.running) {
+    sessionState = 'running'
+    const observed = lastEvent(
+      events,
+      (event) => event.type === 'session.observed'
+        && event.payload.sessionId === sessionId
+        && event.payload.running === session.running,
+    )
+    sessionStateSince = observed?.at ?? null
+  } else {
+    sessionState = 'idle'
+    const observed = lastEvent(
+      events,
+      (event) => event.type === 'session.observed'
+        && event.payload.sessionId === sessionId
+        && event.payload.running === session.running,
+    )
+    sessionStateSince = observed?.at ?? null
+  }
+
+  let group: TopicGroup
+  if (topic.archived) {
+    group = 'resolved'
+  } else if (currentTask?.status === 'blocked') {
+    group = 'blocked'
+  } else if (hasInFlightAssignment) {
+    group = 'running'
+  } else if (currentTaskId !== null) {
+    group = 'queued'
+  } else if (featureIds.length > 0 && [...taskIdsOfFeatures].every((taskId) => {
+    const task = projection.tasks.get(taskId)
+    return task !== undefined && ENDED_TASK_STATUSES.includes(task.status)
+  })) {
+    group = 'resolved'
+  } else {
+    group = 'idle'
+  }
+
+  let resumeCount = 0
+  let summaryEvent: DomainEvent | null = null
+  for (const event of events) {
+    if (
+      event.type === 'assignment.dispatched'
+      && event.payload.route === 'rotate'
+      && event.payload.topicId === topic.topicId
+    ) {
+      resumeCount++
+    }
+    if (
+      event.type === 'message.posted'
+      && event.payload.message.from.role === 'topic'
+      && event.payload.message.from.topicId === topic.topicId
+      && (summaryEvent === null || event.seq > summaryEvent.seq)
+    ) {
+      summaryEvent = event
+    }
+  }
+  const summary = summaryEvent !== null && summaryEvent.type === 'message.posted'
+    ? truncateSummary(summaryEvent.payload.message.body)
+    : ''
+
+  let pendingInbox = 0
+  for (const item of projection.inbox.values()) {
+    if (item.resolvedAt !== null) continue
+    if (item.taskId === null || !taskIdsOfFeatures.has(item.taskId)) continue
+    pendingInbox++
+  }
+
+  return {
+    view: {
+      topicId: topic.topicId,
+      title: topic.title,
+      sessionId,
+      sessionState,
+      sessionStateSince,
+      group,
+      currentTaskId,
+      featureIds,
+      resumeCount,
+      summary,
+      contextTokens: session?.contextTokens ?? null,
+      contextWindow: session?.contextWindow ?? null,
+      pendingInbox,
+      archived: topic.archived,
+    },
+    hasInFlightAssignment,
+  }
+}
+
+const GROUP_RANK = new Map<TopicGroup, number>(TOPIC_GROUPS.map((group, index) => [group, index]))
+
+function compareTopics(left: TopicView, right: TopicView): number {
+  const byGroup = (GROUP_RANK.get(left.group) ?? TOPIC_GROUPS.length)
+    - (GROUP_RANK.get(right.group) ?? TOPIC_GROUPS.length)
+  if (byGroup !== 0) return byGroup
+  const leftSince = left.sessionStateSince === null ? Number.NEGATIVE_INFINITY : timeOf(left.sessionStateSince)
+  const rightSince = right.sessionStateSince === null ? Number.NEGATIVE_INFINITY : timeOf(right.sessionStateSince)
+  if (leftSince !== rightSince) return rightSince - leftSince
+  return compareText(left.topicId, right.topicId)
+}
+
+export function runtimeView(input: RuntimeViewInput): RuntimeView {
+  const { now, projection, topics, sessions, events } = input
+  const sessionsById = new Map(sessions.map((session) => [session.sessionId, session]))
+  const computed = topics.map((topic) => computeTopic(topic, input, sessionsById, events))
+  const rows = computed.map(({ view }) => view).sort(compareTopics)
+
+  const taskById = new Map(projection.tasks)
+  const inFlightBySession = new Map<string, { readonly suspect: boolean }>()
+  for (const assignment of projection.assignments.values()) {
+    if (assignment.state === 'released') continue
+    if (assignment.dispatchedAt === null || assignment.sessionId === null) continue
+    const task = taskById.get(assignment.taskId)
+    const existing = inFlightBySession.get(assignment.sessionId)
+    inFlightBySession.set(assignment.sessionId, {
+      suspect: (existing?.suspect ?? false) || task?.status === 'suspect',
+    })
+  }
+  const inFlight = inFlightBySession.size
+  const suspect = [...inFlightBySession.values()].filter((entry) => entry.suspect).length
+
+  const pendingApprovalSessions = sessions.filter(
+    (session) => !session.archived && session.pendingApprovalSince !== null,
+  )
+  let oldestApprovalSince: IsoTime | null = null
+  for (const session of pendingApprovalSessions) {
+    if (session.pendingApprovalSince === null) continue
+    if (oldestApprovalSince === null || timeOf(session.pendingApprovalSince) < timeOf(oldestApprovalSince)) {
+      oldestApprovalSince = session.pendingApprovalSince
+    }
+  }
+
+  let maxContext: RuntimeView['maxContext'] = null
+  for (const topic of rows) {
+    if (topic.contextTokens === null || topic.contextWindow === null) continue
+    if (topic.contextWindow <= 0) continue
+    if (maxContext === null) {
+      maxContext = { topicId: topic.topicId, tokens: topic.contextTokens, window: topic.contextWindow }
+      continue
+    }
+    const ratio = topic.contextTokens / topic.contextWindow
+    const bestRatio = maxContext.tokens / maxContext.window
+    if (ratio > bestRatio || (ratio === bestRatio && compareText(topic.topicId, maxContext.topicId) < 0)) {
+      maxContext = { topicId: topic.topicId, tokens: topic.contextTokens, window: topic.contextWindow }
+    }
+  }
+
+  return {
+    at: now,
+    seq: projection.seq,
+    topics: rows,
+    health: {
+      inFlight,
+      normal: inFlight - suspect,
+      suspect,
+      awaitingApproval: pendingApprovalSessions.length,
+      oldestApprovalSince,
+    },
+    maxContext,
+    rotations: countRotations(events),
+  }
+}
+
+function countRotations(events: readonly DomainEvent[]): number {
+  let rotations = 0
+  for (const event of events) {
+    if (event.type === 'assignment.dispatched' && event.payload.route === 'rotate') rotations++
+  }
+  return rotations
+}
+
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right)) return false
+    if (left.length !== right.length) return false
+    return left.every((item, index) => deepEqual(item, right[index]))
+  }
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftRecord)
+  const rightKeys = Object.keys(rightRecord)
+  if (leftKeys.length !== rightKeys.length) return false
+  return leftKeys.every((key) => Object.hasOwn(rightRecord, key) && deepEqual(leftRecord[key], rightRecord[key]))
+}
+
+export function runtimeChanged(prev: RuntimeView | null, next: RuntimeView): boolean {
+  if (prev === null) return true
+  return !(
+    deepEqual(prev.topics, next.topics)
+    && deepEqual(prev.health, next.health)
+    && deepEqual(prev.maxContext, next.maxContext)
+    && prev.rotations === next.rotations
+  )
 }
