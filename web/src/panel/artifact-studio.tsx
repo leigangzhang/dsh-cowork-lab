@@ -151,14 +151,29 @@ function StudioThumbnail({ view }: { readonly view: WorkItemView }): ReactElemen
   return <pre className="cwl-studio-md">{markdownSnippet(item.text)}</pre>
 }
 
-function ReportThumbnail(): ReactElement {
+function ReportThumbnail({ subtype }: { readonly subtype: string }): ReactElement {
+  if (subtype === '重规划') {
+    return (
+      <div className="cwl-studio-replan" role="img" aria-label="重规划缩略图">
+        <span className="cwl-studio-replan-node" />
+        <span className="cwl-studio-replan-line" />
+        <span className="cwl-studio-replan-node" />
+        <span className="cwl-studio-replan-line" />
+        <span className="cwl-studio-replan-node" />
+      </div>
+    )
+  }
   return (
-    <svg className="cwl-studio-report" viewBox="0 0 200 100" role="img" aria-label="报告缩略图">
-      <rect x="28" y="20" width="38" height="20" rx="6" />
-      <rect x="86" y="40" width="38" height="20" rx="6" />
-      <rect x="144" y="20" width="38" height="20" rx="6" />
-      <path d="M66 30 L86 48 M124 48 L144 30" />
-    </svg>
+    <div className="cwl-studio-report-bars" role="img" aria-label="报告缩略图">
+      <span className="cwl-studio-report-bar cwl-studio-report-bar-1" />
+      <span className="cwl-studio-report-bar cwl-studio-report-bar-2" />
+      <span className="cwl-studio-report-bar cwl-studio-report-bar-3" />
+      <span className="cwl-studio-report-blocks">
+        <span className="cwl-studio-report-block" data-tone="ok" />
+        <span className="cwl-studio-report-block" data-tone="ok" />
+        <span className="cwl-studio-report-block" data-tone="warn" />
+      </span>
+    </div>
   )
 }
 
@@ -193,7 +208,7 @@ function Thumbnail({
       ? <span className="cwl-studio-file" data-tone="neutral">工作项</span>
       : <StudioThumbnail view={view} />
   }
-  if (entry.category === 'report') return <ReportThumbnail />
+  if (entry.category === 'report') return <ReportThumbnail subtype={entry.subtype} />
   if (entry.category === 'decision') return <DecisionThumbnail />
   if (entry.category === 'output') {
     return <span className="cwl-studio-file" data-tone="success">{asset === undefined ? '文件' : fileLabel(asset)}</span>
@@ -572,6 +587,7 @@ export function ArtifactStudio({
             </Button>
           ))}
         </div>
+        <div className="cwl-studio-filter-sep" aria-hidden="true" />
         <div className="cwl-studio-sources" role="group" aria-label="来源" data-testid="studio-source-filter">
           <span className="cwl-studio-source-label">来源</span>
           {SOURCE_FILTERS.map((entry) => (
@@ -590,19 +606,26 @@ export function ArtifactStudio({
       </div>
 
       {loading ? (
-        <EmptyState className="cwl-empty" role="status" testId="studio-loading">
-          正在读取工作室…
-        </EmptyState>
+        <div className="cwl-studio-stage">
+          <EmptyState className="cwl-empty" role="status" testId="studio-loading">
+            正在读取工作室…
+          </EmptyState>
+        </div>
       ) : filtered.length === 0 ? (
-        <EmptyState className="cwl-empty" role="status" testId="studio-empty">
-          <span className="cwl-studio-empty-text">{emptyText}</span>
-        </EmptyState>
+        <div className="cwl-studio-stage">
+          <EmptyState className="cwl-empty" role="status" testId="studio-empty">
+            <span className="cwl-studio-empty-text">{emptyText}</span>
+          </EmptyState>
+        </div>
       ) : (
         <div className={view === 'grid' ? 'cwl-studio-grid' : 'cwl-studio-list'} data-testid="studio-entries">
           {filtered.map((entry) => {
             const asset = entry.target.kind === 'asset' ? assets.assets.get(entry.target.assetId) : undefined
             const itemView = entry.target.kind === 'work-item' ? viewById.get(entry.target.workItemId) : undefined
             const isDeleting = deleteId === entry.entryId
+            const chipTone: ChipTone = entry.category === 'report' && entry.subtype === '重规划'
+              ? 'warn'
+              : CATEGORY_TONE[entry.category]
             return (
               <article
                 className="cwl-studio-card"
@@ -610,12 +633,12 @@ export function ArtifactStudio({
                 data-testid={`studio-card-${entry.entryId}`}
                 data-category={entry.category}
               >
-                <div className="cwl-studio-thumb" data-category={entry.category}>
+                <div className="cwl-studio-thumb" data-category={entry.category} data-subtype={entry.subtype}>
                   <Thumbnail entry={entry} view={itemView} asset={asset} />
                 </div>
                 <div className="cwl-studio-card-body">
                   <div className="cwl-studio-card-meta">
-                    <Chip className="cwl-chip" tone={CATEGORY_TONE[entry.category]}>
+                    <Chip className="cwl-chip" tone={chipTone}>
                       {CATEGORY_LABEL[entry.category]} · {entry.subtype}
                     </Chip>
                     <time className="cwl-studio-time" dateTime={entry.at}>
