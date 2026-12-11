@@ -152,6 +152,7 @@ export function createInterjections(deps: InterjectionDeps): Interjections {
         text,
         taskId: input.taskId ?? null,
         createdAt: now,
+        ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
       }
 
       if (input.kind === 'decision') {

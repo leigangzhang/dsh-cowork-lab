@@ -296,6 +296,7 @@ export async function handleCoworkPlan(
         kind: params.kind,
         text: params.text,
         ...(params.taskId === undefined ? {} : { taskId: params.taskId }),
+        sessionId: caller.sessionId,
       })
     case 'decision_propose':
     case 'decision_resolve': {
