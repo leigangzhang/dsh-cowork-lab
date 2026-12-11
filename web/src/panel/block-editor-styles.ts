@@ -13,9 +13,9 @@ export const BLOCK_EDITOR_CSS = `
 }
 .cwl-btn.cwl-block-editor-format {
   height: 24px; min-width: 24px; padding: 0 6px;
-  font-size: 11.5px; line-height: 1;
+  font-size: 11px; line-height: 1;
 }
-.cwl-block-editor-glyph { font-size: 11.5px; font-weight: 500; }
+.cwl-block-editor-glyph { font-size: 11px; font-weight: 500; }
 .cwl-block-editor-glyph-bold { font-weight: 500; }
 .cwl-block-editor-glyph-italic { font-style: italic; }
 .cwl-block-editor-host {
@@ -29,11 +29,11 @@ export const BLOCK_EDITOR_CSS = `
 .cwl-block-editor-hint { color: var(--cwk-soft); font-size: 11px; white-space: nowrap; }
 .cwl-block-editor-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .cwl-btn.cwl-block-editor-cancel, .cwl-btn.cwl-block-editor-save {
-  height: 24px; padding: 0 10px; font-size: 11.5px;
+  height: 24px; padding: 0 10px; font-size: 11px;
 }
 .cwl-block-editor-dirty {
   position: absolute; right: 10px; bottom: 12px;
-  color: var(--cwk-warn); font-size: 10.5px; pointer-events: none;
+  color: var(--cwk-warn); font-size: 10px; pointer-events: none;
 }
 
 /* 演示页（web/src/lab/block-editor-demo.tsx）：与宿主阅读态同一套 token。 */
@@ -49,7 +49,7 @@ export const BLOCK_EDITOR_CSS = `
 .cwl-lab-block-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin-bottom: 4px; }
 .cwl-lab-block-title { margin: 0; font-size: 16px; font-weight: 500; }
 .cwl-lab-block-revision { color: var(--cwk-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.cwl-lab-block-hint { margin: 0 0 14px; color: var(--cwk-soft); font-size: 11.5px; line-height: 1.6; }
+.cwl-lab-block-hint { margin: 0 0 14px; color: var(--cwk-soft); font-size: 11px; line-height: 1.6; }
 .cwl-lab-block { padding: 2px 6px; margin: 0 -6px; border-radius: var(--cwk-radius-sm); cursor: text; }
 .cwl-lab-block:hover { background: var(--cwk-surfaceMuted); }
 .cwl-lab-block .cwl-md > :first-child { margin-top: 0; }

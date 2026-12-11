@@ -31,21 +31,21 @@ export const VIEWS = {
 }
 
 const HOST_TABS = '[aria-label="右侧栏标签"]'
-const LIVE = 'hb=0&demo=live'
+const DESIGN = 'hb=0&demo=design'
 
 export const TARGETS = [
-  { id: 'main-overview', title: '运行总览', board: 'Main', clip: 'section[aria-label="Cowork 面板"]', query: LIVE, view: 'panel', wait: 'plan-views', limits: ENGINE },
-  { id: 'plan-dag', title: '计划 · DAG', board: 'PlanDag', query: LIVE, view: 'plan', steps: ['dag-node-T1'], wait: 'dag-detail', limits: ENGINE },
-  { id: 'plan-list', title: '计划 · 列表', board: 'PlanList', query: LIVE, view: 'plan', steps: ['plan-view-tab-list'], notes: ['点行展开同 DAG'] },
-  { id: 'plan-gantt', title: '计划 · 甘特', board: 'PlanGantt', query: LIVE, view: 'plan', steps: ['plan-view-tab-gantt'], notes: ['预计段随调度器'] },
-  { id: 'inbox', title: '收件箱列表', board: 'Inbox', clip: 'section[aria-label="收件箱列表"]', query: 'hb=0&demo=p2', view: 'inbox', wait: 'inbox' },
+  { id: 'main-overview', title: '运行总览', board: 'Main', clip: 'section[aria-label="Cowork 面板"]', query: DESIGN, view: 'panel', wait: 'plan-views', limits: ENGINE },
+  { id: 'plan-dag', title: '计划 · DAG', board: 'PlanDag', query: DESIGN, view: 'plan', steps: ['dag-node-T2'], wait: 'dag-detail', limits: ENGINE },
+  { id: 'plan-list', title: '计划 · 列表', board: 'PlanList', query: DESIGN, view: 'plan', steps: ['plan-view-tab-list'], notes: ['点行展开同 DAG'] },
+  { id: 'plan-gantt', title: '计划 · 甘特', board: 'PlanGantt', query: DESIGN, view: 'plan', steps: ['plan-view-tab-gantt'], notes: ['预计段随调度器'] },
+  { id: 'inbox', title: '收件箱列表', board: 'Inbox', clip: 'section[aria-label="收件箱列表"]', query: DESIGN, view: 'inbox', wait: 'inbox' },
   { id: 'topics', title: '主题', board: 'Topics', query: 'hb=0&demo=p1', view: 'panel', steps: ['panel-tab-topics'], wait: 'topic-list' },
-  { id: 'memory', title: '项目记忆', board: 'Memory', query: `${LIVE}&runparams=1&decisions=1`, view: 'panel', steps: ['panel-tab-memory'], wait: 'project-memory' },
-  { id: 'run-params', title: '运行参数', board: 'Settings', query: `${LIVE}&runparams=1`, view: 'dialog', steps: ['run-params-edit'], wait: 'run-params-dialog' },
-  { id: 'studio', title: 'Artifact 工作室', board: 'Studio', clip: 'section[aria-label="Artifact 工作室"]', query: `${LIVE}&main=cowork`, view: 'main', wait: 'artifact-studio' },
-  { id: 'activity', title: '活动流', board: 'Studio', clip: 'section[aria-label="Cowork 面板"]', query: LIVE, view: 'panel', steps: ['panel-tab-activity'] },
-  { id: 'work-item-read', title: '工作项 · 阅读', board: 'WorkItemSidebar', clip: 'section[aria-label="右侧栏"]', hide: [HOST_TABS], notes: ['宿主 MarkdownText 渲染', '批注 · 宽度', '左侧 Cowork 区只放'], query: LIVE, view: 'panel', steps: ['panel-tab-work-items', 'work-item-row-W1'], wait: 'work-item-tab' },
-  { id: 'work-item-edit', title: '工作项 · 编辑', board: 'WorkItemDoc', clip: 'section[aria-label="工作项查看器"]', hide: [HOST_TABS], notes: ['批注贴在被批注的位置旁', '粘贴图片自动上传'], query: LIVE, view: 'panel', steps: ['panel-tab-work-items', 'work-item-row-W1', 'work-item-mode-edit', 'edit-block-3'], wait: 'block-editor-input', limits: ENGINE },
-  { id: 'diagram', title: '工作项 · 图表', board: 'Diagram', clip: 'section[aria-label="图表查看器"]', hide: [HOST_TABS], notes: ['新建图表时从 6 类'], query: LIVE, view: 'panel', steps: ['panel-tab-work-items', 'work-item-row-W2', 'diagram-mode-split'], limits: ENGINE },
-  { id: 'canvas', title: '工作项 · 画布', board: 'Excalidraw', clip: 'section[aria-label="画布查看器"]', hide: [HOST_TABS], notes: ['打开时先显示缓存'], query: LIVE, view: 'panel', steps: ['panel-tab-work-items', 'work-item-row-W3', 'canvas-mode-edit'], limits: ENGINE },
+  { id: 'memory', title: '项目记忆', board: 'Memory', query: DESIGN, view: 'panel', steps: ['panel-tab-memory'], wait: 'project-memory' },
+  { id: 'run-params', title: '运行参数', board: 'Settings', query: DESIGN, view: 'dialog', steps: ['run-params-edit'], wait: 'run-params-dialog' },
+  { id: 'studio', title: 'Artifact 工作室', board: 'Studio', clip: 'section[aria-label="Artifact 工作室"]', query: `${DESIGN}&main=cowork`, view: 'main', wait: 'artifact-studio' },
+  { id: 'activity', title: '活动流', board: 'Studio', clip: 'section[aria-label="Cowork 面板"]', query: DESIGN, view: 'panel', steps: ['panel-tab-activity'] },
+  { id: 'work-item-read', title: '工作项 · 阅读', board: 'WorkItemSidebar', clip: 'section[aria-label="右侧栏"]', hide: [HOST_TABS], notes: ['宿主 MarkdownText 渲染', '批注 · 宽度', '左侧 Cowork 区只放'], query: DESIGN, view: 'panel', steps: ['panel-tab-work-items', 'work-item-row-W1'], wait: 'work-item-tab' },
+  { id: 'work-item-edit', title: '工作项 · 编辑', board: 'WorkItemDoc', clip: 'section[aria-label="工作项查看器"]', hide: [HOST_TABS], notes: ['批注贴在被批注的位置旁', '粘贴图片自动上传'], query: DESIGN, view: 'panel', steps: ['panel-tab-work-items', 'work-item-row-W1', 'work-item-mode-edit', 'edit-block-3'], wait: 'block-editor-input', limits: ENGINE },
+  { id: 'diagram', title: '工作项 · 图表', board: 'Diagram', clip: 'section[aria-label="图表查看器"]', hide: [HOST_TABS], notes: ['新建图表时从 6 类'], query: DESIGN, view: 'panel', steps: ['panel-tab-work-items', 'work-item-row-W2', 'diagram-mode-split'], limits: ENGINE },
+  { id: 'canvas', title: '工作项 · 画布', board: 'Excalidraw', clip: 'section[aria-label="画布查看器"]', hide: [HOST_TABS], notes: ['打开时先显示缓存'], query: DESIGN, view: 'panel', steps: ['panel-tab-work-items', 'work-item-row-W3', 'canvas-mode-edit'], limits: ENGINE },
 ]

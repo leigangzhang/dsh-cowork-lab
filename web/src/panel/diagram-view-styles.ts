@@ -39,7 +39,7 @@ export const DIAGRAM_CSS = `
 }
 .cwl-diagram-detail-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--cwk-ink); }
 .cwl-diagram-detail-label { color: var(--cwk-muted); overflow-wrap: anywhere; }
-.cwl-diagram-detail-lines { margin-left: auto; color: var(--cwk-soft); font-size: 11.5px; white-space: nowrap; }
+.cwl-diagram-detail-lines { margin-left: auto; color: var(--cwk-soft); font-size: 11px; white-space: nowrap; }
 
 .cwl-diagram-panes { flex: 1; min-height: 0; display: grid; gap: 12px; }
 .cwl-diagram-panes[hidden] { display: none; }
@@ -69,12 +69,12 @@ export const DIAGRAM_CSS = `
   border-top: 0.5px solid var(--cwk-borderSoft);
   background: var(--cwk-surface);
 }
-.cwl-diagram-src-status { color: var(--cwk-soft); font-size: 11.5px; }
+.cwl-diagram-src-status { color: var(--cwk-soft); font-size: 11px; }
 .cwl-diagram-src-status[data-state="dirty"] { color: var(--cwk-warn); }
 .cwl-diagram-src-status[data-state="saved"] { color: var(--cwk-success); }
 .cwl-btn.cwl-diagram-src-save { margin-left: auto; height: 26px; padding: 0 10px; font-size: 12px; }
 .cwl-btn.cwl-diagram-src-discard { height: 26px; padding: 0 10px; font-size: 12px; }
-.cwl-diagram-src-warn { flex: 1 1 100%; color: var(--cwk-warn); font-size: 11.5px; line-height: 1.5; }
+.cwl-diagram-src-warn { flex: 1 1 100%; color: var(--cwk-warn); font-size: 11px; line-height: 1.5; }
 .cwl-diagram-src-error {
   flex: 0 0 auto;
   margin: 0; padding: 4px 8px 8px;
@@ -148,7 +148,7 @@ export const DIAGRAM_CSS = `
   background: var(--cwk-surfaceMuted);
 }
 .cwl-diagram-threads-h { display: flex; align-items: baseline; gap: 8px; margin: 0; }
-.cwl-diagram-threads-title { font-size: 12.5px; font-weight: 500; color: var(--cwk-ink); }
+.cwl-diagram-threads-title { font-size: 12px; font-weight: 500; color: var(--cwk-ink); }
 .cwl-diagram-threads-close { margin-left: auto; }
 .cwl-diagram-thread { margin-top: 8px; padding-top: 8px; border-top: 0.5px solid var(--cwk-borderSoft); }
 .cwl-diagram-thread:first-of-type { margin-top: 4px; padding-top: 0; border-top: 0; }

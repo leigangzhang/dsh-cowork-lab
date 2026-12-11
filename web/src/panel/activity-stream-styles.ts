@@ -13,12 +13,12 @@ export const ACTIVITY_STREAM_CSS = `
   font: inherit; font-size: inherit; cursor: pointer;
 }
 .cwl-btn.cwl-act-link:hover:not(:disabled) { background: transparent; text-decoration: underline; }
-.cwl-btn.cwl-act-studio { font-size: 12.5px; }
+.cwl-btn.cwl-act-studio { font-size: 12px; }
 .cwl-act-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 14px 4px; }
 .cwl-act-groups { flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 16px; }
 .cwl-act-day {
   display: flex; justify-content: space-between; margin: 12px 0 6px;
-  color: var(--cwk-muted); font-size: 12.5px; font-weight: 400;
+  color: var(--cwk-muted); font-size: 12px; font-weight: 400;
 }
 .cwl-act-day-count { color: var(--cwk-soft); }
 .cwl-act-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
