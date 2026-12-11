@@ -1,5 +1,5 @@
 /** 视觉对比公用：固定的截图环境、像素对比、样式审计。 */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
@@ -8,15 +8,20 @@ import { PNG } from 'pngjs'
 import { TARGETS } from './targets.mjs'
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+/** 入库的参考图（验收用，macOS 生成）；本机参考图（开发用，不入库，visual:ref -- --local 生成）。 */
 export const REF_DIR = join(ROOT, 'design', 'ref')
+export const LOCAL_REF_DIR = join(ROOT, 'design', 'ref-local')
 export const HTML_DIR = join(ROOT, 'design', 'html')
 export const OUT_DIR = join(ROOT, 'visual', 'out')
 /** 与 web/src/styles.ts 的 body 字体一致：字体由宿主决定，设计稿也换成它再截，避免对比里全是字形差异。 */
 const FONT = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "WenQuanYi Zen Hei", sans-serif'
 const STILL = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}'
 
-export function assertEnvironment() {
-  if (process.platform !== 'darwin') throw new Error('视觉对比只在 macOS 上跑：字体渲染与参考图不同，数字没有意义。')
+/** 本机有自己生成的参考图就用它（字体渲染与应用截图一致）；否则用入库的，那只在 macOS 上有意义。 */
+export function diffRefDir() {
+  if (existsSync(LOCAL_REF_DIR)) return LOCAL_REF_DIR
+  if (process.platform !== 'darwin') throw new Error('入库的参考图是 macOS 生成的。先跑 npm run visual:ref -- --local 生成本机参考图。')
+  return REF_DIR
 }
 
 export function pickTargets(argv) {

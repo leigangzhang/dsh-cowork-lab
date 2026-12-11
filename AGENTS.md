@@ -53,7 +53,7 @@
 ```bash
 npm run check   # typecheck（核心 + 前端）+ 单测与规则表格测试
 npm run e2e     # 构建前端 + Playwright 端到端与截图对比
-npm run visual:diff   # 与设计稿的像素对比（只在 macOS）
+npm run visual:diff   # 与设计稿的像素对比
 ```
 
 本机 Chromium 版本与 `@playwright/test` 不一致时：`PW_CHROMIUM_PATH=/path/to/chrome npm run e2e`。

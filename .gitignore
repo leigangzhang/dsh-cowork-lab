@@ -6,3 +6,4 @@ playwright-report/
 .DS_Store
 visual/out/
 design/html/
+design/ref-local/
