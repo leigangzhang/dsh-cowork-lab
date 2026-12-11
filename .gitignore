@@ -4,3 +4,6 @@ test-results/
 playwright-report/
 *.log
 .DS_Store
+visual/out/
+design/html/
+design/ref-local/
