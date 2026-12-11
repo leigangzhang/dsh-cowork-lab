@@ -22,7 +22,7 @@ export const PLAN_GANTT_CSS = `
 .cwl-btn.cwl-gantt-scale-btn {
   height: 24px; padding: 0 8px; border: 0; border-radius: 0;
   background: transparent; color: var(--cwk-muted);
-  font-size: 11.5px; font-weight: 400;
+  font-size: 11px; font-weight: 400;
 }
 .cwl-btn.cwl-gantt-scale-btn:hover:not(:disabled) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
 .cwl-btn.cwl-gantt-scale-btn[aria-pressed="true"] { background: var(--cwk-accentSoft); color: var(--cwk-accent); font-weight: 500; }
@@ -31,7 +31,7 @@ export const PLAN_GANTT_CSS = `
   height: 24px; padding: 0 8px;
   border: 1px solid var(--cwk-borderSoft); border-radius: var(--cwk-radius-sm);
   background: var(--cwk-surface); color: var(--cwk-muted);
-  font-size: 11.5px; font-weight: 400;
+  font-size: 11px; font-weight: 400;
 }
 .cwl-btn.cwl-gantt-fit:hover:not(:disabled) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
 .cwl-btn.cwl-gantt-fit[aria-pressed="true"] {
