@@ -41,11 +41,11 @@ ${FLOW_BASE_CSS}
 .cwl-dag-node[data-selected="true"] { background: var(--cwk-accentSoft); }
 .cwl-dag-node[data-dim="true"] { opacity: 0.45; }
 .cwl-dag-node-h { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.cwl-dag-node-id { font-size: 11.5px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
+.cwl-dag-node-id { font-size: 11px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
 .cwl-dag-node-h .cwl-chip { margin-left: auto; flex-shrink: 0; }
-.cwl-dag-node-title { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-dag-node-title { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cwl-dag-node[data-status="cancelled"] .cwl-dag-node-title { text-decoration: line-through; }
-.cwl-dag-node-meta { font-size: 11.5px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
+.cwl-dag-node-meta { font-size: 11px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
 
 .cwl-dag-canvas .cwl-dag-edge .react-flow__edge-path { stroke: var(--cwk-border); }
 .cwl-dag-canvas .cwl-dag-edge-feature .react-flow__edge-path { stroke-dasharray: 4 4; }
@@ -54,7 +54,7 @@ ${FLOW_BASE_CSS}
 .cwl-dag-hint { margin: 0; font-size: 12px; color: var(--cwk-muted); }
 .cwl-dag-detail { padding: 10px 12px; border-radius: var(--cwk-radius-md); background: var(--cwk-surfaceMuted); }
 .cwl-dag-detail-h { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 6px; }
-.cwl-dag-detail-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.cwl-dag-detail-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .cwl-dag-detail-h .cwl-btn { flex-shrink: 0; height: 24px; padding: 0 8px; }
 .cwl-dag-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 12px; margin: 0; }
 .cwl-dag-fact { display: flex; gap: 6px; min-width: 0; font-size: 12px; }
@@ -66,7 +66,7 @@ ${FLOW_BASE_CSS}
   display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap;
   padding: 6px 8px 6px 10px; border-radius: var(--cwk-radius-md); background: var(--cwk-warnSoft);
 }
-.cwl-dag-patch-title { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--cwk-ink); }
+.cwl-dag-patch-title { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--cwk-ink); }
 .cwl-dag-patch-counts { font-size: 12px; color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
 .cwl-dag-patch .cwl-btn { flex-shrink: 0; height: 26px; padding: 0 10px; }
 .cwl-dag-node[data-diff="added"] { outline: 1.5px dashed var(--cwk-success); outline-offset: -1.5px; background: var(--cwk-successSoft); }

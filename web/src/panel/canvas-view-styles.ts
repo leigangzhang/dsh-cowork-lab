@@ -136,7 +136,7 @@ export const CANVAS_CSS = `
   box-shadow: 0 0 0 0.5px var(--cwk-border), 0 2px 10px color-mix(in srgb, var(--cwk-ink) 14%, transparent);
 }
 .cwl-canvas-threads-h { display: flex; align-items: baseline; gap: 8px; margin: 0; }
-.cwl-canvas-threads-title { font-size: 12.5px; font-weight: 500; color: var(--cwk-ink); }
+.cwl-canvas-threads-title { font-size: 12px; font-weight: 500; color: var(--cwk-ink); }
 .cwl-canvas-threads-close { margin-left: auto; }
 .cwl-canvas-thread { margin-top: 8px; padding-top: 8px; border-top: 0.5px solid var(--cwk-borderSoft); }
 .cwl-canvas-thread:first-of-type { margin-top: 4px; padding-top: 0; border-top: 0; }
@@ -152,9 +152,9 @@ export const CANVAS_CSS = `
   padding: 12px;
   border-radius: var(--cwk-radius-sm);
   background: var(--cwk-dangerSoft); color: var(--cwk-danger);
-  font-size: 12.5px; line-height: 1.5;
+  font-size: 12px; line-height: 1.5;
 }
 .cwl-canvas-error-title { font-weight: 500; }
 .cwl-canvas-error-message { color: var(--cwk-muted); overflow-wrap: anywhere; }
-.cwl-canvas-hint { color: var(--cwk-soft); font-size: 11.5px; }
+.cwl-canvas-hint { color: var(--cwk-soft); font-size: 11px; }
 `
