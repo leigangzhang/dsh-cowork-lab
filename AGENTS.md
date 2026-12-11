@@ -4,6 +4,8 @@
 
 本仓库是 dsh-cowork Super-Agent 的原型。协议和核心代码定稿后原样迁回 dsh-cowork；原型壳、模拟适配器、演示数据可以丢弃。流程从轻：不走 PR 评审，不跑 dsh-cowork 的 invariants、fallow、change-scope、覆盖率门禁。
 
+**Antigravity 看这里**：你的职责、可改范围、流程和验收标准在 [docs/handoff/antigravity.md](docs/handoff/antigravity.md)。它与下面第 1、4、6 节不一致时，对 Antigravity 以它为准；第 2、3、7 节照样遵守。
+
 ## 1. 目录所有权
 
 | 目录 | 谁写 | 说明 |
@@ -18,6 +20,7 @@
 | `web/src/panel/` | DSH（DAG、收件箱原位展开、批注层三个界面由 Claude 写） | 界面原型，定稿后迁回。 |
 | `web/src/shared/` | **不改** | 从 dsh-cowork 复制的共享控件和 theme.ts，见该目录 README。 |
 | `e2e/` | 脚本：两边都可以加；截图基线：按第 4 节更新 | 定稿后原样带回 dsh-cowork 当验收。 |
+| `design/`、`visual/` | 只有 Claude | 设计参考图、设计规则、像素对比脚本与阈值。 |
 | `docs/` | 两边 | `docs/protocol.md` 只有 Claude 改。`docs/super-agent-handoff.md` 与 `docs/handoff/` 两边都补，只追加新决定和状态；改已定的决定要先问用户。 |
 
 并行会话按上表划分写集合；同一时刻一个目录只有一个会话在写。
@@ -45,11 +48,12 @@
 
 ## 5. 检查
 
-只有三类：
+只有三类，界面按设计稿对齐时再加一条像素对比：
 
 ```bash
 npm run check   # typecheck（核心 + 前端）+ 单测与规则表格测试
 npm run e2e     # 构建前端 + Playwright 端到端与截图对比
+npm run visual:diff   # 与设计稿的像素对比
 ```
 
 本机 Chromium 版本与 `@playwright/test` 不一致时：`PW_CHROMIUM_PATH=/path/to/chrome npm run e2e`。
