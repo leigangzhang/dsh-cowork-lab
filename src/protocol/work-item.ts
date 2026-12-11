@@ -210,3 +210,15 @@ export interface WorkItemView {
   /** P6 补充：最近一次「确认」的版本；没确认过为 null。等于 item.revision 才算已确认。 */
   readonly confirmedRevision: number | null
 }
+
+// ---------------------------------------------------------------------------
+// 1.9.0：Markdown 编辑增强的纯文本工具（src/core/markdown-tools.ts）
+// ---------------------------------------------------------------------------
+
+/** 目录的一项：ATX 标题（# 到 ######）。line 从 1 起；slug 用于正文内跳转，同名的加 -1、-2。 */
+export interface OutlineEntry {
+  readonly level: number
+  readonly text: string
+  readonly line: number
+  readonly slug: string
+}

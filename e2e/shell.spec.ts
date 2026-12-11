@@ -52,7 +52,7 @@ test('sessionId 从宿主传入面板', async ({ page }) => {
 test('模拟 SSE：先 hello 再心跳', async ({ page }) => {
   await page.goto('/?hb=100')
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
-  await expect(page.getByTestId('stream-status')).toContainText('协议 1.8.0')
+  await expect(page.getByTestId('stream-status')).toContainText('协议 1.9.0')
   await expect
     .poll(async () => Number(await page.getByTestId('stream-heartbeats').getAttribute('data-count')))
     .toBeGreaterThanOrEqual(2)

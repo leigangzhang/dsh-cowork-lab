@@ -28,11 +28,11 @@ import type {
 import type { DomainEvent } from './events.ts'
 import type { PatchProposal } from './patch.ts'
 import type { DocumentSummary, DocumentView, NotificationsView, PlanTimeline, ProjectMemoryView, RuntimeView } from './observe.ts'
-import type { ActivityCategory, StudioAsset, StudioEntry, StudioTarget } from './studio.ts'
+import type { ActivityCategory, ExportFormat, LibraryItem, StudioAsset, StudioAssetRole, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）。 */
-export const PROTOCOL_VERSION = '1.8.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）。 */
+export const PROTOCOL_VERSION = '1.9.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -184,6 +184,13 @@ export interface PanelRoutes {
     readonly body: { readonly sessionId: SessionId }
     readonly response: { readonly ok: boolean }
   }
+  /** 1.9.0：图表 / 画布的当前版导出进工作室（规则见 src/core/studio-export.ts）。role 缺省 output。 */
+  'POST /work-items/:workItemId/export': {
+    readonly body: { readonly sessionId: SessionId; readonly format: ExportFormat; readonly role?: StudioAssetRole }
+    readonly response: { readonly assetId: string }
+  }
+  /** 1.9.0：素材库。 */
+  'GET /studio/library': { readonly query: { readonly sessionId: SessionId }; readonly response: { readonly items: readonly LibraryItem[] } }
   /** P7（1.3.0）：活动流里撤回一条插话；可撤回的范围见 src/core/interjection.ts。 */
   'POST /interjections/:interjectionId/revoke': {
     readonly body: { readonly sessionId: SessionId }
