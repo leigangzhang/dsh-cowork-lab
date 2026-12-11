@@ -37,7 +37,7 @@
  *    subtitle = `<状态名> · 取消 <cancelledTaskIds 数> 个任务 · 改动 <tasks 数> 个任务`，状态名 open 待审核、applied 已应用、
  *    rejected 已拒绝、stale 已失效；at = resolvedAt ?? createdAt；linked true；
  *    target：open → { kind: 'inbox', itemId: inboxItemId }，否则 { kind: 'plan', planId }；sessionId null；removable false。
- *  - 资料：每个资料一条。category = role；entryId `<role>:<assetId>`；subtype：link → '链接'，upload → '上传'，
+ *  - 资料：每个资料一条。category = role；entryId `<role>:<assetId>`；subtype：link → '链接'，upload → '上传'，export → '导出'（1.9.0），
  *    file → location 最后一个 '/' 之后的部分里最后一个 '.' 之后的扩展名转大写（没有扩展名为 '文件'）；title；
  *    refs = plans.tasks 里状态不是 cancelled、contract.inputs 有 ref === location 的任务 id（字符串升序）；
  *    subtitle = (sessionId !== null ? '已关联会话' : '未绑定') + （refs 非空 → ` · ${refs.join('、')} 的契约输入`；
@@ -132,6 +132,7 @@ function truncate(text: string): string {
 function assetSubtype(asset: StudioAsset): string {
   if (asset.source === 'link') return '链接'
   if (asset.source === 'upload') return '上传'
+  if (asset.source === 'export') return '导出'
   const name = asset.location.slice(asset.location.lastIndexOf('/') + 1)
   const dot = name.lastIndexOf('.')
   return dot === -1 ? '文件' : name.slice(dot + 1).toUpperCase()

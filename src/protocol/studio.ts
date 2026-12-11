@@ -20,8 +20,8 @@ import type { IsoTime, PlanId, SessionId, TaskId, WorkItemId } from './model.ts'
 export const STUDIO_ASSET_ROLES = ['input', 'output'] as const
 export type StudioAssetRole = (typeof STUDIO_ASSET_ROLES)[number]
 
-/** upload：用户上传的文件；link：外部链接；file：主题产出的仓库文件。 */
-export const STUDIO_ASSET_SOURCES = ['upload', 'link', 'file'] as const
+/** upload：用户上传的文件；link：外部链接；file：主题产出的仓库文件；export（1.9.0）：图表 / 画布某一版导出的图片。 */
+export const STUDIO_ASSET_SOURCES = ['upload', 'link', 'file', 'export'] as const
 export type StudioAssetSource = (typeof STUDIO_ASSET_SOURCES)[number]
 
 export interface StudioAsset {
@@ -35,6 +35,32 @@ export interface StudioAsset {
   readonly sessionId: SessionId | null
   /** 产出它的任务；没有为 null。 */
   readonly taskId: TaskId | null
+  readonly createdAt: IsoTime
+  /** 1.9.0：source = export 时非空——从哪个工作项的哪一版、导出成什么格式。其他来源不带这个字段。 */
+  readonly exportOf?: ExportRef
+}
+
+/** 1.9.0：图表导出 SVG，画布导出 SVG 或 PNG。图片由宿主在面板渲染后写到 location，协议只登记。 */
+export const EXPORT_FORMATS = ['svg', 'png'] as const
+export type ExportFormat = (typeof EXPORT_FORMATS)[number]
+
+export interface ExportRef {
+  readonly workItemId: WorkItemId
+  readonly revision: number
+  readonly format: ExportFormat
+}
+
+/**
+ * 1.9.0：素材库——能插进文档正文的图片（编辑器「插入图片」和 / 菜单从这里选）。
+ * 由 src/core/studio-export.ts 的 assetLibrary 从资料里挑出；markdown 是插入正文用的 `![标题](位置)`。
+ */
+export interface LibraryItem {
+  readonly assetId: string
+  readonly title: string
+  readonly location: string
+  readonly source: StudioAssetSource
+  readonly exportOf: ExportRef | null
+  readonly markdown: string
   readonly createdAt: IsoTime
 }
 
