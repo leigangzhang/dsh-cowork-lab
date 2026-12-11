@@ -33,7 +33,7 @@ export const PLAN_LIST_CSS = `
   background: var(--cwl-selected); color: var(--cwl-selected-ink);
 }
 .cwl-pl-filter-count {
-  margin-left: 4px; color: inherit; font-variant-numeric: tabular-nums;
+  margin-left: 3px; color: inherit;
 }
 
 .cwl-pl-tools {
@@ -42,7 +42,7 @@ export const PLAN_LIST_CSS = `
 }
 .cwl-pl-search {
   display: inline-flex; align-items: center; gap: 6px;
-  width: 200px; height: 32px; padding: 0 12px; box-sizing: border-box;
+  width: 224px; height: 32px; padding: 0 12px; box-sizing: border-box;
   border-radius: var(--cwk-radius-md); background: var(--cwk-surfaceMuted);
   color: var(--cwk-soft);
 }
@@ -64,6 +64,7 @@ export const PLAN_LIST_CSS = `
   width: 100%; border-collapse: collapse; table-layout: fixed;
   font-size: 13px; color: var(--cwk-ink);
 }
+.cwl-pl-table th, .cwl-pl-table td { box-sizing: border-box; }
 .cwl-pl-table th {
   font-weight: 500; font-size: 12px; color: var(--cwk-soft);
   text-align: left; padding: 8px 10px;
@@ -92,7 +93,7 @@ export const PLAN_LIST_CSS = `
   padding: 7px 10px; border-bottom: 1px solid var(--cwl-hairline);
 }
 .cwl-btn.cwl-pl-group-toggle {
-  display: flex; align-items: center; gap: 4px; width: 100%; height: auto;
+  display: flex; align-items: center; gap: 3px; width: 100%; height: auto;
   padding: 0; border: 0; border-radius: 0;
   background: transparent; color: var(--cwk-muted);
   font: inherit; font-size: 12px; font-weight: 400; text-align: left; cursor: pointer;
@@ -121,14 +122,14 @@ export const PLAN_LIST_CSS = `
 }
 
 .cwl-btn.cwl-pl-task-btn {
-  display: flex; align-items: center; width: 100%; height: auto;
+  display: flex; align-items: center; gap: 0; width: 100%; height: auto;
   padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--cwk-ink);
   font: inherit; font-size: 13px; font-weight: 400; text-align: left; cursor: pointer;
 }
 .cwl-btn.cwl-pl-task-btn:hover:not(:disabled) { background: transparent; }
 .cwl-plan-row[data-running="true"] .cwl-btn.cwl-pl-task-btn { font-weight: 500; }
 .cwl-plan-row[data-waiting="true"] .cwl-btn.cwl-pl-task-btn { color: var(--cwk-muted); }
-.cwl-pl-id { flex: 0 0 auto; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.cwl-pl-id { flex: 0 0 auto; margin-right: 3.5px; }
 .cwl-pl-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .cwl-pl-status {
@@ -144,7 +145,7 @@ export const PLAN_LIST_CSS = `
 .cwl-pl-status[data-tone="neutral"] { color: var(--cwk-soft); }
 
 .cwl-pl-sub {
-  color: var(--cwk-soft); font-size: 12px; font-variant-numeric: tabular-nums;
+  color: var(--cwk-soft); font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cwl-pl-time-cell { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
@@ -164,15 +165,15 @@ export const PLAN_LIST_CSS = `
   display: flex; align-items: center; justify-content: flex-start; gap: 6px;
   min-width: 0; white-space: nowrap;
 }
-.cwl-btn.cwl-plan-open {
+.cwl-plan-list .cwl-btn.cwl-plan-open {
   height: auto; padding: 0; border: 0; border-radius: 0;
   background: transparent; color: var(--cwk-accent);
   font: inherit; font-size: 12px; font-weight: 400; line-height: 1.5;
 }
-.cwl-btn.cwl-plan-open:hover:not(:disabled) {
+.cwl-plan-list .cwl-btn.cwl-plan-open:hover:not(:disabled) {
   background: transparent; color: var(--cwl-selected-ink); text-decoration: underline;
 }
-.cwl-btn.cwl-plan-open.cwl-plan-open-inbox { color: var(--cwk-accent); }
+.cwl-plan-list .cwl-btn.cwl-plan-open.cwl-plan-open-inbox { color: var(--cwk-accent); }
 .cwl-pl-entry-text { color: var(--cwk-accent); font-size: 12px; }
 .cwl-btn.cwl-plan-open.cwl-pl-hover-only { display: none; }
 .cwl-plan-row:hover .cwl-btn.cwl-plan-open.cwl-pl-hover-only,

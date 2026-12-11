@@ -420,7 +420,7 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-plan-view { min-width: 0; }
 .cwl-plan-empty { margin: 8px 0; color: var(--cwk-muted); font-size: 12px; line-height: 1.6; }
 
-.cwl-plan-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.cwl-plan-list { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .cwl-plan-row {
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) 56px 56px 34px 34px 38px 40px;
