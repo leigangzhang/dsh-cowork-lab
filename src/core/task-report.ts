@@ -167,13 +167,28 @@ export function handleTaskReport(input: TaskReportInput): TaskReportOutcome {
     dedupeKey: flags.dedupeKey,
     createdAt: now,
   }
-  events.push({ at: now, projectId, type: 'message.posted', actor: 'topic', payload: { message } })
+  events.push({
+    at: now,
+    projectId,
+    type: 'message.posted',
+    actor: 'topic',
+    payload: report.kind === 'done' && report.handoff !== undefined
+      ? { message, handoff: report.handoff }
+      : { message },
+  })
+  const progress = report.kind === 'progress'
+    && report.progress !== undefined
+    && Number.isFinite(report.progress)
+    ? Math.min(1, Math.max(0, report.progress))
+    : undefined
   events.push({
     at: now,
     projectId,
     type: 'assignment.progress',
     actor: 'topic',
-    payload: { assignmentId: assignment.assignmentId, at: now, sessionTokens: input.sessionTokens },
+    payload: progress === undefined
+      ? { assignmentId: assignment.assignmentId, at: now, sessionTokens: input.sessionTokens }
+      : { assignmentId: assignment.assignmentId, at: now, sessionTokens: input.sessionTokens, progress },
   })
 
   if (status === 'dispatched') transition('running', 'first_turn')

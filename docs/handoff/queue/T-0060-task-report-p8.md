@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: delivered
 writeSet: [src/core/task-report.ts, tests/rules/task-report-p8.pending]
 accept: [npm run check]
 dependsOn: []
@@ -24,5 +24,13 @@ created: 2026-12-11
 - 不要推 main。
 
 ## 交付
+
+### 2026-12-11 第 1 轮（DSH，dsh/p8b）
+
+- 实现：done 回报的 `message.posted` 载荷带 `handoff`（其他 kind 不带）；progress 且 `report.progress` 为有限数时 `assignment.progress` 载荷带夹到 [0, 1] 的 `progress`（其他情况不带）。
+- 分支：`dsh/p8b`。提交：本工单提交，提交信息含 `T-0060`（`git log --grep T-0060`）。
+- `npm run check`：exit 0；`# tests 704` / `# pass 703` / `# fail 0` / `# skipped 1` / `# todo 0`（skipped 为 T-0057 交付里说明的那一条）。
+- diff 摘要：`src/core/task-report.ts` 两处事件载荷按 1.8.0 增补；删除 `tests/rules/task-report-p8.pending`。原 `task-report.test.ts` 全部保持通过。未改导出类型/签名、`src/protocol/`、用例期望值。
+- 用例异议：无。协议缺口：无。
 
 ## 评审
