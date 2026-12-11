@@ -22,8 +22,21 @@
  *  每条 { assetId, title, location, source, exportOf: asset.exportOf ?? null, markdown: imageMarkdown(title, location), createdAt }。
  *  排序：createdAt 降序，同时刻 assetId 升序。imageMarkdown 见 src/core/markdown-tools.ts。
  */
-import type { ExportFormat, LibraryItem, ProjectId, StudioAsset, StudioAssetRole, WorkItem, WorkItemId } from '../protocol/index.ts'
+import {
+  EXPORT_FORMATS,
+  type ExportFormat,
+  type LibraryItem,
+  type NewDomainEvent,
+  type ProjectId,
+  type StudioAsset,
+  type StudioAssetRole,
+  type WorkItem,
+  type WorkItemId,
+} from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
+import { imageMarkdown } from './markdown-tools.ts'
+import { EMPTY_STUDIO_ASSETS, projectStudioAssets } from './studio.ts'
+import { EMPTY_WORK_ITEMS, projectWorkItems } from './work-item.ts'
 
 export const EXPORT_ERROR_CODES = ['unknown_item', 'not_exportable', 'unsupported_format', 'duplicate'] as const
 export type ExportErrorCode = (typeof EXPORT_ERROR_CODES)[number]
@@ -37,8 +50,12 @@ export class ExportError extends Error {
   }
 }
 
-export function exportLocation(_item: Pick<WorkItem, 'workItemId' | 'path' | 'revision'>, _format: ExportFormat): string {
-  throw new Error('exportLocation 尚未实现（tests/rules/studio-export.pending）')
+export function exportLocation(item: Pick<WorkItem, 'workItemId' | 'path' | 'revision'>, format: ExportFormat): string {
+  const segment = item.path.slice(item.path.lastIndexOf('/') + 1)
+  const dot = segment.lastIndexOf('.')
+  const stem = dot >= 0 ? segment.slice(0, dot) : segment
+  const name = stem === '' ? item.workItemId : stem
+  return `exports/${name}-r${item.revision}.${format}`
 }
 
 export interface ExportCommandDeps {
@@ -55,14 +72,103 @@ export interface ExportCommand {
   }): Promise<{ readonly assetId: string }>
 }
 
-export function createExportCommand(_deps: ExportCommandDeps): ExportCommand {
+export function createExportCommand(deps: ExportCommandDeps): ExportCommand {
   return {
-    exportWorkItem: async () => {
-      throw new Error('exportWorkItem 尚未实现（tests/rules/studio-export.pending）')
+    exportWorkItem: async ({ workItemId, format, role }) => {
+      const events = await deps.ports.events.read()
+      const workItems = projectWorkItems(EMPTY_WORK_ITEMS, events)
+      const assets = projectStudioAssets(EMPTY_STUDIO_ASSETS, events)
+
+      const item = workItems.items.get(workItemId)
+      if (item === undefined) {
+        throw new ExportError('unknown_item', `工作项不存在：${workItemId}`)
+      }
+      if (item.kind === 'markdown') {
+        throw new ExportError('not_exportable', `markdown 工作项不能导出：${workItemId}`)
+      }
+      if (item.kind === 'diagram' && format !== 'svg') {
+        throw new ExportError('unsupported_format', `图表只能导出 SVG：${format}`)
+      }
+      if (!EXPORT_FORMATS.includes(format)) {
+        throw new ExportError('unsupported_format', `不支持的导出格式：${format}`)
+      }
+
+      const revision = item.revision
+      for (const asset of assets.assets.values()) {
+        const exported = asset.exportOf
+        if (
+          exported !== undefined
+          && exported.workItemId === workItemId
+          && exported.revision === revision
+          && exported.format === format
+        ) {
+          throw new ExportError('duplicate', `同一版同一格式已经导出过：${workItemId} r${revision} ${format}`)
+        }
+      }
+
+      const now = deps.ports.clock.now()
+      const location = exportLocation(item, format)
+      for (const asset of assets.assets.values()) {
+        if (asset.location === location) {
+          throw new ExportError('duplicate', `资料位置已被占用：${location}`)
+        }
+      }
+      const asset: StudioAsset = {
+        assetId: deps.newAssetId(),
+        role: role ?? 'output',
+        source: 'export',
+        title: `${item.title} · r${revision}`,
+        location,
+        sessionId: null,
+        taskId: item.taskId,
+        createdAt: now,
+        exportOf: { workItemId, revision, format },
+      }
+      const event: NewDomainEvent = {
+        at: now,
+        projectId: deps.projectId,
+        type: 'studio.asset_added',
+        actor: 'user',
+        payload: { asset },
+      }
+      const written = await deps.ports.events.append([event])
+      for (const writtenEvent of written) {
+        deps.ports.publisher.publish(deps.projectId, { type: 'event', event: writtenEvent })
+      }
+      return { assetId: asset.assetId }
     },
   }
 }
 
-export function assetLibrary(_assets: Iterable<StudioAsset>): readonly LibraryItem[] {
-  throw new Error('assetLibrary 尚未实现（tests/rules/studio-export.pending）')
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp'])
+
+function imageExtension(location: string): string | null {
+  const query = location.indexOf('?')
+  const path = query >= 0 ? location.slice(0, query) : location
+  const segment = path.slice(path.lastIndexOf('/') + 1)
+  const dot = segment.lastIndexOf('.')
+  if (dot < 0) return null
+  return segment.slice(dot + 1).toLowerCase()
+}
+
+export function assetLibrary(assets: Iterable<StudioAsset>): readonly LibraryItem[] {
+  const items: LibraryItem[] = []
+  for (const asset of assets) {
+    const extension = imageExtension(asset.location)
+    if (extension === null || !IMAGE_EXTENSIONS.has(extension)) continue
+    items.push({
+      assetId: asset.assetId,
+      title: asset.title,
+      location: asset.location,
+      source: asset.source,
+      exportOf: asset.exportOf ?? null,
+      markdown: imageMarkdown(asset.title, asset.location),
+      createdAt: asset.createdAt,
+    })
+  }
+  return items.sort((left, right) => {
+    const byTime = Date.parse(right.createdAt) - Date.parse(left.createdAt)
+    if (byTime !== 0) return byTime
+    return left.assetId < right.assetId ? -1 : left.assetId > right.assetId ? 1 : 0
+  })
 }

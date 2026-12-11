@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: delivered
 writeSet: [src/core/markdown-tools.ts, tests/rules/markdown-tools.pending]
 accept: [npm run check]
 dependsOn: []
@@ -24,5 +24,13 @@ created: 2026-12-11
 - 不要推 main。
 
 ## 交付
+
+### 2026-12-11 第 1 轮（DSH，dsh/p8c）
+
+- 实现：`markdownOutline`（块外 ATX 标题、结尾 # 清理、slug 去重/兜底）、`toggleTaskItem`（只切块外任务项，保留 \r）、`markdownTable`（补齐列、转义、对齐）、`imageMarkdown`（alt 转义、尖括号 URL）。
+- 分支：`dsh/p8c`。提交：本工单提交，提交信息含 `T-0062`（`git log --grep T-0062`）。
+- `npm run check`：exit 0；`# tests 712` / `# pass 709` / `# fail 0` / `# skipped 0` / `# todo 3`。本轮只含 T-0062；todo 为 T-0061 的 `.pending`。
+- diff 摘要：`src/core/markdown-tools.ts` 补四个实现；删除 `tests/rules/markdown-tools.pending`。未改导出类型/签名、`src/protocol/`、用例。
+- 用例异议：无。协议缺口：无。
 
 ## 评审
