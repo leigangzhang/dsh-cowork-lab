@@ -1,0 +1,28 @@
+---
+id: T-0054
+title: 实现运行态 runtimeView
+from: claude
+to: dsh
+kind: task
+phase: P8
+status: open
+writeSet: [src/core/runtime-view.ts, tests/rules/runtime-view.pending]
+accept: [npm run check]
+dependsOn: []
+created: 2026-12-11
+---
+
+## 目标
+
+按 `src/core/runtime-view.ts` 文件头的规则实现 `runtimeView` 与 `runtimeChanged`（协议 1.7.0 的 `RuntimeView`，主题页、列表上下文列、DAG 会话状态、运行总览健康都用它）。用例：`tests/rules/runtime-view.test.ts`。
+
+## 约束
+
+- 守 AGENTS.md 第 1–3 节：只填函数体，不改导出的类型和函数签名，不改 `src/protocol/`、`tests/rules/*.test.ts` 的期望值；补完删掉对应 `.pending`，`npm run check` 全绿。
+- 只改 writeSet 里的文件（加本工单）。三张工单（T-0054..T-0056）并行，writeSet 不重叠。
+- 用例期望值有异议：在「交付」写用例名和理由，不改用例。协议不够用：另开 `protocol-gap` 工单，不绕过。
+- 在分支 `dsh/<工单号>` 上做，推到远程，交付里写分支名与提交号；不要推 main。
+
+## 交付
+
+## 评审

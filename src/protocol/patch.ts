@@ -44,6 +44,8 @@ export interface PlanDraft {
   readonly budgets?: Partial<PlanBudgets>
   readonly runParams?: Partial<RunParams>
   readonly priority?: number
+  /** P8（1.7.0）：计划截止时间；规划器从用户原话（例如「周五前合入」）换算，没有就不给。 */
+  readonly deadline?: IsoTime | null
   readonly features: readonly FeatureDraft[]
   readonly tasks: readonly TaskDraft[]
 }
