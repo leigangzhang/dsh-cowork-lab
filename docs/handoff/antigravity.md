@@ -2,7 +2,7 @@
 
 目标：lab 的 14 个页面在亮色下与设计稿像素级一致（判定见第 4 节）。Antigravity 写代码，Claude 验收，用户合并。
 
-开工前读：本文 → [design/README.md](../../design/README.md)（设计规则）→ [初始差异报告](../design/visual-baseline/report.md)。
+开工前读：本文 → 技能 [`.agents/skills/dsh-design-implement/SKILL.md`](../../.agents/skills/dsh-design-implement/SKILL.md)（逐页执行清单）→ [design/README.md](../../design/README.md)（设计规则）→ [初始差异报告](../design/visual-baseline/report.md)。
 
 ## 1. 环境
 
