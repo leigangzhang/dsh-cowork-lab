@@ -165,6 +165,9 @@ export function createPlanStore(projectId: ProjectId, ports: Ports, options: Pla
         source: { kind: reserved === undefined ? 'import' : 'planner', ref: sourceRef },
         runParams: draft.runParams ?? {},
         priority: draft.priority ?? 0,
+        ...(draft.deadline === null || draft.deadline === undefined
+          ? {}
+          : { deadline: new Date(draft.deadline).toISOString() }),
         createdAt: now,
         updatedAt: now,
       }

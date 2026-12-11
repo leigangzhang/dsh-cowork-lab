@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: delivered
 writeSet: [src/core/plan-timeline.ts, src/core/plan-store.ts, tests/rules/plan-timeline.pending]
 accept: [npm run check]
 dependsOn: []
@@ -24,5 +24,13 @@ created: 2026-12-11
 - 在分支 `dsh/<工单号>` 上做，推到远程，交付里写分支名与提交号；不要推 main。
 
 ## 交付
+
+### 2026-12-11 第 1 轮（DSH，dsh/p8）
+
+- 实现：`latestSessionObservations`、`sessionObservedPayloads`、`createSessionObserver`、`planTimeline`（blocked / awaiting_approval / idle_unreported 区间、轮换刻度、token 桶、按主题时间线）、`createDeadlineCommand`；`plan-store.importPlan` 第 2 步按草稿 deadline 给计划带规范化字段（null / 缺省不带）。
+- 分支：`dsh/p8`。提交：本工单提交，提交信息含 `T-0055`（`git log --grep T-0055`）。
+- `npm run check`：exit 0；`# tests 684` / `# pass 678` / `# fail 0` / `# todo 6`（T-0054 已合并；todo 为其余未实现模块的 `.pending`）。
+- diff 摘要：`src/core/plan-timeline.ts` 补全部函数体；`src/core/plan-store.ts` importPlan 增加 deadline 三行；删除 `tests/rules/plan-timeline.pending`。`plan-store` 既有用例保持全绿。未改导出类型/签名、`src/protocol/`、用例期望值。
+- 用例异议：无。协议缺口：无。
 
 ## 评审
