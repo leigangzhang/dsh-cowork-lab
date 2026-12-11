@@ -5,7 +5,7 @@
 | 路径 | 内容 |
 |---|---|
 | `design/html/*.dc.html` | 原始设计稿 13 块画板。**不入库**（本仓库是公开的），只在各自电脑上；`design/html.sha256` 用来核对是不是同一版 |
-| `design/ref/<id>.png` | 参考图，`npm run visual:ref` 从设计稿生成。像素对比以它为准 |
+| `design/ref/<id>.png` | 参考图，`npm run visual:ref` 从设计稿生成。像素对比以它为准。**不入库**，`npm run shots -- pull` 取回 |
 | `design/ref/<id>.styles.json` | 同一区域用到的字号、字重、颜色、圆角 |
 | `visual/targets.mjs` | 参考图与应用页面的对应关系、阈值 |
 

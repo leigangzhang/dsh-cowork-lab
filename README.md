@@ -10,8 +10,9 @@ dsh-cowork Super-Agent 的原型仓库：协议、核心规则（调度器、路
 
 ```bash
 npm install
+npm run shots -- pull   # 从 Mac mini 取截图基线与参考图（不入库，只在两台 Mac 上有用）
 npm run check      # typecheck + 单测 + 规则表格测试
-npm run e2e        # 构建前端 + Playwright（截图按平台存基线，第一次跑 npm run e2e:update）
+npm run e2e        # 构建前端 + Playwright（只在 macOS 上比截图）
 npm run dev        # 构建监听 + http://127.0.0.1:4173
 ```
 
@@ -27,5 +28,5 @@ src/adapters/   适配器：memory（原型与单测用）
 tests/rules/    调度器、路由器的表格用例（P0 先红：todo 运行）
 tests/core/     已实现部分的单测
 web/            前端壳：宿主模拟（右侧栏标签、sessionId、SSE）+ Cowork 面板
-e2e/            Playwright 脚本与截图基线
+e2e/            Playwright 脚本（截图基线不入库）
 ```
