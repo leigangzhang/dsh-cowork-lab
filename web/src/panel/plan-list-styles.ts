@@ -15,7 +15,7 @@ export const PLAN_LIST_CSS = `
   flex: 0 0 auto; height: 24px; padding: 0 7px; white-space: nowrap;
   border: 1px solid var(--cwk-borderSoft); border-radius: var(--cwk-radius-xl);
   background: var(--cwk-surface); color: var(--cwk-muted);
-  font-size: 11.5px; font-weight: 400;
+  font-size: 11px; font-weight: 400;
 }
 .cwl-btn.cwl-pl-filter:hover:not(:disabled) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
 .cwl-btn.cwl-pl-filter[aria-pressed="true"] {
@@ -53,13 +53,13 @@ export const PLAN_LIST_CSS = `
 }
 .cwl-btn.cwl-pl-group-toggle:hover:not(:disabled) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
 .cwl-pl-group-title { font-weight: 500; }
-.cwl-pl-group-count { color: var(--cwk-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.cwl-pl-group-count { color: var(--cwk-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
 
 .cwl-pl-task { min-width: 0; }
 .cwl-btn.cwl-pl-task-btn {
   display: flex; align-items: center; gap: 5px; width: 100%; height: auto;
   padding: 0; border: 0; background: transparent; color: var(--cwk-ink);
-  font: inherit; font-size: 11.5px; text-align: left; cursor: pointer;
+  font: inherit; font-size: 11px; text-align: left; cursor: pointer;
 }
 .cwl-btn.cwl-pl-task-btn:hover:not(:disabled) { background: transparent; }
 .cwl-pl-caret { flex: 0 0 auto; width: 10px; color: var(--cwk-soft); font-size: 10px; line-height: 1.6; }
@@ -85,9 +85,9 @@ export const PLAN_LIST_CSS = `
   display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
   gap: 6px 12px; margin: 0;
 }
-.cwl-pl-fact dt { color: var(--cwk-soft); font-size: 10.5px; }
+.cwl-pl-fact dt { color: var(--cwk-soft); font-size: 10px; }
 .cwl-pl-fact dd {
-  margin: 2px 0 0; color: var(--cwk-ink); font-size: 11.5px;
+  margin: 2px 0 0; color: var(--cwk-ink); font-size: 11px;
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
 

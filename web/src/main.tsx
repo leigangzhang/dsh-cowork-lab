@@ -16,6 +16,7 @@ import { LAB_STYLESHEET } from './styles.ts'
 import { P1_DEMO } from './panel/demo.ts'
 import { P2_DEMO } from './panel/demo-p2.ts'
 import { createLiveCore } from './panel/live.ts'
+import { createDesignCore } from './panel/demo-design.ts'
 
 const host = readHostContext(window.location.search)
 if (host.theme === 'dark') document.body.setAttribute('data-ds-dark-theme', '')
@@ -34,7 +35,9 @@ const live = demoParam === 'live'
     demoPatch: params.get('patch') === '1',
     studio: mainParam === 'cowork',
   })
-  : null
+  : demoParam === 'design'
+    ? createDesignCore(stream)
+    : null
 if (live !== null) {
   // 计划列表只拿到任务，不知道 live 核心；工作项标签的渲染在这里注入。
   registerWorkItemTabFactory((workItemId, title) => ({
