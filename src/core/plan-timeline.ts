@@ -35,6 +35,8 @@
  *       每当 running 与当前段不同就收尾当前段并开新段（running → 'running'，false → 'idle'）；窗口结束时收尾（同上）。
  *    2. 加上 spans 里 topicId 等于本主题的 blocked 与 awaiting_approval 段（kind 照搬）。
  *    segments 按 from 升序，再按 LANE_SEGMENT_KINDS 顺序。
+ *  - mergeQueue（1.8.0）：本计划 status = merge_ready 的任务，按各自最后一条 to = merge_ready 的 task.status_changed 的 seq 升序；
+ *    没有这条事件的排在最后，按 taskId 升序。
  *
  * 三、createDeadlineCommand({ projectId, ports, store }).setDeadline(planId, deadline) = POST /plans/:planId/deadline：
  *  - 计划不存在 → 抛 PlanCommandError('unknown_plan')；计划 done / cancelled → { ok: false, rev: plan.rev }；
