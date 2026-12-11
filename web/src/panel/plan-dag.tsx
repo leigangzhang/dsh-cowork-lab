@@ -347,7 +347,7 @@ export function PlanDag({
           disabled={data.criticalPath.length === 0}
           onClick={() => setHighlightCritical((on) => !on)}
         >
-          关键路径
+          <span data-testid="plan-critical-path">关键路径</span>
         </Button>
         <div className="cwl-dag-zoom" role="group" aria-label="画布缩放">
           <Button

@@ -14,6 +14,7 @@
  * 窄屏（容器 ≤ 360px）只留任务、状态、用时 / 预计；操作入口悬停浮层显示。
  */
 import { Fragment, useEffect, useMemo, useState, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import {
   DEFAULT_RUN_PARAMS,
   SIZE_ESTIMATE_MINUTES,
@@ -188,6 +189,7 @@ export interface PlanListProps {
   readonly focusTaskId?: string | null
   readonly focusNonce?: number
   readonly onFocusInbox?: (itemId: string) => void
+  readonly headerSlot?: HTMLElement | null
 }
 
 export function PlanList({
@@ -195,6 +197,7 @@ export function PlanList({
   focusTaskId = null,
   focusNonce = 0,
   onFocusInbox,
+  headerSlot = null,
 }: PlanListProps): ReactElement {
   const utcOffset = effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params.utcOffsetMinutes
   const observations = useMemo(
@@ -503,8 +506,41 @@ export function PlanList({
     )
   }
 
+  const tools = (
+    <div className="cwl-pl-tools">
+      <label className="cwl-pl-search">
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <circle cx="11" cy="11" r="6" />
+          <path d="M16 16l4 4" />
+        </svg>
+        <input
+          type="search"
+          className="cwl-pl-search-input"
+          aria-label="搜索任务"
+          placeholder="搜索任务、主题、路径"
+          value={query}
+          data-testid="plan-list-search"
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setExpandedTaskId(null)
+          }}
+        />
+      </label>
+      <Button
+        variant="secondary"
+        className="cwl-btn cwl-pl-filter cwl-pl-group-mode"
+        testId="plan-list-group-mode"
+        ariaPressed={!grouped}
+        onClick={() => setGrouped((prev) => !prev)}
+      >
+        {grouped ? '按 Feature 分组 ▾' : '不分组 ▾'}
+      </Button>
+    </div>
+  )
+
   return (
     <div className="cwl-plan-list" data-testid="plan-list">
+      {headerSlot !== null ? createPortal(tools, headerSlot) : null}
       <div className="cwl-pl-filters" data-testid="plan-list-filters" role="group" aria-label="任务状态筛选">
         {FILTERS.map((entry) => (
           <Button
@@ -536,35 +572,7 @@ export function PlanList({
             <span>只看关键路径</span>
           </Button>
         ) : null}
-        <div className="cwl-pl-tools">
-          <label className="cwl-pl-search">
-            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="11" cy="11" r="6" />
-              <path d="M16 16l4 4" />
-            </svg>
-            <input
-              type="search"
-              className="cwl-pl-search-input"
-              aria-label="搜索任务"
-              placeholder="搜索任务、主题、路径"
-              value={query}
-              data-testid="plan-list-search"
-              onChange={(event) => {
-                setQuery(event.target.value)
-                setExpandedTaskId(null)
-              }}
-            />
-          </label>
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-pl-filter cwl-pl-group-mode"
-            testId="plan-list-group-mode"
-            ariaPressed={!grouped}
-            onClick={() => setGrouped((prev) => !prev)}
-          >
-            {grouped ? '按 Feature 分组 ▾' : '不分组 ▾'}
-          </Button>
-        </div>
+        {headerSlot === null ? tools : null}
       </div>
 
       {groups.length === 0 ? (

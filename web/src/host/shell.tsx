@@ -11,6 +11,7 @@
  * 可多开、切换、关闭；关掉当前标签后回到相邻标签。
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
+import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { ArtifactStudio } from '../panel/artifact-studio.tsx'
 import { useLivePanel, type LiveCore } from '../panel/live.ts'
@@ -31,6 +32,27 @@ type MainTab = (typeof MAIN_TABS)[number]['id']
 
 const SIDEBAR_MIN_PX = 360
 const MAIN_MIN_PX = 240
+
+interface StreamState {
+  readonly connected: boolean
+  readonly protocolVersion: string | null
+  readonly seq: number | null
+  readonly heartbeats: number
+}
+
+function useStream(stream: SimulatedEventStream): StreamState {
+  const [state, setState] = useState<StreamState>({ connected: false, protocolVersion: null, seq: null, heartbeats: 0 })
+  useEffect(
+    () =>
+      stream.subscribe((event: PanelStreamEvent) => {
+        if (event.type === 'hello') {
+          setState((s) => ({ ...s, connected: true, protocolVersion: event.protocolVersion, seq: event.seq }))
+        } else if (event.type === 'heartbeat') setState((s) => ({ ...s, heartbeats: s.heartbeats + 1 }))
+      }),
+    [stream],
+  )
+  return state
+}
 
 /** `?sidebar=`：wide → 70%；纯数字 → 像素；带 % → 窗口百分比。其它值或缺省 → null（默认宽度）。 */
 export function readSidebarWidth(search: string): string | null {
@@ -88,6 +110,7 @@ export function HostShell({
   readonly stream: SimulatedEventStream
 }): ReactElement {
   const state = useSyncExternalStore(sidebarRightTabs.subscribe, sidebarRightTabs.getSnapshot)
+  const streamState = useStream(stream)
   const liveState = useLivePanel(stream, live)
   const [mainTab, setMainTab] = useState<MainTab>(context.mainTab ?? 'chat')
   const mainRequest = useSyncExternalStore(mainAreaNavigation.subscribe, mainAreaNavigation.getSnapshot)
@@ -117,13 +140,25 @@ export function HostShell({
         <span className="cwl-host-meta" data-testid="host-session">
           sessionId {context.sessionId}
         </span>
+        <span className="cwl-host-stream" data-testid="stream-status">
+          <span data-testid="stream-connected" data-seq={streamState.seq ?? undefined}>
+            {streamState.connected ? '已连接' : '连接中'}
+          </span>
+          <span className="cwl-dot" aria-hidden="true">·</span>
+          <span>协议 {streamState.protocolVersion ?? '—'}</span>
+          <span className="cwl-dot" aria-hidden="true">·</span>
+          <span>会话 {context.sessionId}</span>
+          <span className="cwl-dot" aria-hidden="true">·</span>
+          <span data-testid="stream-heartbeats" data-count={streamState.heartbeats}>心跳 {streamState.heartbeats}</span>
+        </span>
       </header>
       <main className="cwl-host-main" data-testid="host-main" data-main={mainTab}>
         <div className="cwl-main">
           <header className="cwl-main-head">
             <div className="cwl-main-title-row">
               <h1 className="cwl-main-title">
-                主会话 <span className="cwl-main-project">{context.projectName}</span>
+                <span>主会话</span>
+                <span className="cwl-main-project">{context.projectName}</span>
               </h1>
             </div>
             <div className="cwl-main-tabs" role="tablist" aria-label="主会话视图">

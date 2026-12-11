@@ -6,7 +6,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import type { ActivityEntry, DecisionRecord, PanelStreamEvent } from '../../../src/protocol/index.ts'
+import type { ActivityEntry, DecisionRecord } from '../../../src/protocol/index.ts'
 import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
 import { effectiveRunParams, projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
 import { coworkPanelNavigation, mainAreaNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
@@ -34,30 +34,7 @@ export type PanelTabId = (typeof PANEL_TABS)[number]['id']
 /** 右侧栏切到别的标签再切回来时面板会重新挂载：记住上次的内部标签（宿主里由插件自己存）。 */
 let rememberedTab: PanelTabId = 'plan'
 
-interface StreamState {
-  readonly connected: boolean
-  readonly protocolVersion: string | null
-  /** hello 带的快照 seq：面板据此判断要不要重拉快照。 */
-  readonly seq: number | null
-  readonly heartbeats: number
-}
-
-function useStream(stream: SimulatedEventStream): StreamState {
-  const [state, setState] = useState<StreamState>({ connected: false, protocolVersion: null, seq: null, heartbeats: 0 })
-  useEffect(
-    () =>
-      stream.subscribe((event: PanelStreamEvent) => {
-        if (event.type === 'hello') {
-          setState((s) => ({ ...s, connected: true, protocolVersion: event.protocolVersion, seq: event.seq }))
-        } else if (event.type === 'heartbeat') setState((s) => ({ ...s, heartbeats: s.heartbeats + 1 }))
-      }),
-    [stream],
-  )
-  return state
-}
-
 export function CoworkPanel({
-  context,
   stream,
   demo = null,
   live = null,
@@ -74,7 +51,6 @@ export function CoworkPanel({
     rememberedTab = id
     setActiveState(id)
   }
-  const state = useStream(stream)
   const liveState = useLivePanel(stream, live)
   const livePlan = liveState.loaded ? pickPlan(liveState.projection) : null
   const livePlanView = live !== null && livePlan !== null
@@ -232,17 +208,6 @@ export function CoworkPanel({
           </EmptyState>
         )}
       </div>
-      <footer className="cwl-panel-status" data-testid="stream-status">
-        <span data-testid="stream-connected" data-seq={state.seq ?? undefined}>
-          {state.connected ? '已连接' : '连接中'}
-        </span>
-        <span className="cwl-dot" aria-hidden="true">·</span>
-        <span>协议 {state.protocolVersion ?? '—'}</span>
-        <span className="cwl-dot" aria-hidden="true">·</span>
-        <span>会话 {context.sessionId}</span>
-        <span className="cwl-dot" aria-hidden="true">·</span>
-        <span data-testid="stream-heartbeats" data-count={state.heartbeats}>心跳 {state.heartbeats}</span>
-      </footer>
     </section>
   )
 }
