@@ -80,6 +80,10 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 .cwl-host-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
 .cwl-host-title { font-weight: 500; }
 .cwl-host-meta { color: var(--cwk-muted); font-size: 12px; }
+.cwl-host-stream {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px;
+  color: var(--cwk-soft); font-size: 11px;
+}
 .cwl-host-main, .cwl-host-sidebar {
   background: var(--cwk-surface);
   border-radius: var(--cwk-radius-md);
@@ -91,15 +95,22 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 
 /* T-0044：左侧主区 Chat / Cowork 标签与 Artifact 工作室容器。 */
 .cwl-main { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; }
-.cwl-main-head { flex-shrink: 0; padding: 16px 26px 0; }
-.cwl-main-title { margin: 0; color: var(--cwk-muted); font-size: 13px; font-weight: 400; }
-.cwl-main-project { margin-left: 6px; color: var(--cwk-ink); font-size: 15px; font-weight: 500; }
-.cwl-main-tabs { display: flex; gap: 18px; margin-top: 10px; border-bottom: 0.5px solid var(--cwk-borderSoft); }
+.cwl-main-head {
+  flex-shrink: 0; padding: 12px 20px 0;
+  display: flex; flex-direction: column; gap: 2px;
+  border-bottom: 1px solid var(--cwk-borderSoft);
+}
+.cwl-main-title {
+  margin: 0; display: flex; align-items: center; gap: 8px;
+  color: var(--cwk-ink); font-size: 13px; font-weight: 500; line-height: 1.5;
+}
+.cwl-main-project { color: var(--cwk-soft); font-size: 12px; font-weight: 400; line-height: 1.5; }
+.cwl-main-tabs { display: flex; gap: 4px; }
 .cwl-main-tab {
-  border: 0; border-bottom: 2px solid transparent;
+  border: 0; border-bottom: 3px solid transparent;
   background: transparent; color: var(--cwk-muted);
-  font: inherit; font-size: 13px; font-weight: 400;
-  padding: 8px 0 7px; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5;
+  padding: 10px 12px 8px; cursor: pointer;
 }
 .cwl-main-tab:hover { color: var(--cwk-ink); }
 .cwl-main-tab[aria-selected="true"] { color: var(--cwk-accent); border-bottom-color: var(--cwk-accent); font-weight: 500; }
@@ -120,13 +131,13 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 .cwl-host-resizer:hover, .cwl-host-resizer[data-dragging="true"] { box-shadow: inset 2px 0 0 var(--cwk-accent); }
 .cwl-host[data-resizing="true"] { cursor: col-resize; user-select: none; }
 .cwl-host[data-resizing="true"] iframe { pointer-events: none; }
-.cwl-host-tabs, .cwl-panel-tabs {
+.cwl-host-tabs {
   display: flex;
   gap: 4px;
   padding: 0 12px;
   border-bottom: 0.5px solid var(--cwk-borderSoft);
 }
-.cwl-host-tab, .cwl-panel-tab {
+.cwl-host-tab {
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -134,6 +145,24 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
   font: inherit;
   font-weight: 400;
   padding: 10px 8px 8px;
+  cursor: pointer;
+}
+.cwl-panel-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid var(--cwk-borderSoft);
+}
+.cwl-panel-tab {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--cwk-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  padding: 12px 12px 10px;
   cursor: pointer;
 }
 .cwl-host-tab[aria-selected="true"], .cwl-panel-tab[aria-selected="true"] {
@@ -152,14 +181,6 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
   background: var(--cwk-surfaceMuted);
   color: var(--cwk-muted);
   text-align: center;
-}
-.cwl-panel-status {
-  display: flex;
-  gap: 6px;
-  padding: 8px 12px;
-  border-top: 0.5px solid var(--cwk-borderSoft);
-  color: var(--cwk-soft);
-  font-size: 11px;
 }
 `
 

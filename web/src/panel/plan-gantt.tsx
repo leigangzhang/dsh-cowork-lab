@@ -13,6 +13,7 @@
  * - 窄面板：任务列收窄到任务号，时间轴横向滚动，标签列吸在左边。
  */
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import { DEFAULT_RUN_PARAMS, type TaskId } from '../../../src/protocol/index.ts'
 import {
   effectiveRunParams,
@@ -151,9 +152,10 @@ function noteStyle(placement: NotePlacement, startPercent: number, endPercent: n
 export interface PlanGanttProps {
   readonly data: PlanViewData
   readonly onFocusInbox?: (itemId: string) => void
+  readonly headerSlot?: HTMLElement | null
 }
 
-export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement {
+export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttProps): ReactElement {
   const utcOffset = effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params.utcOffsetMinutes
   const [scale, setScale] = useState<GanttScale>('hour')
   const [fit, setFit] = useState(false)
@@ -214,6 +216,45 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
     notePlacements.set(row.taskId, { placement: placeNote(start, end, visibleRightPercent), start, end })
   }
 
+  const headerItems = (
+    <>
+      <span className="cwl-gantt-eta">
+        预计完成 <span className="cwl-gantt-eta-value" data-testid="gantt-eta">{eta}</span>
+      </span>
+      <div className="cwl-gantt-controls" role="group" aria-label="时间刻度与视图缩放">
+        <Button
+          variant="secondary"
+          className="cwl-btn cwl-gantt-scale-btn"
+          testId="gantt-scale-hour"
+          ariaPressed={activeScale === 'hour'}
+          onClick={() => setScale('hour')}
+        >
+          小时
+        </Button>
+        <Button
+          variant="secondary"
+          className="cwl-btn cwl-gantt-scale-btn"
+          testId="gantt-scale-day"
+          ariaPressed={activeScale === 'day'}
+          disabled={!dayEnabled}
+          title={dayEnabled ? '按天刻度' : '跨度不足一天，不能按天'}
+          onClick={() => setScale('day')}
+        >
+          天
+        </Button>
+        <Button
+          variant="secondary"
+          className="cwl-btn cwl-gantt-fit"
+          testId="gantt-fit"
+          ariaPressed={fit}
+          onClick={() => setFit((value) => !value)}
+        >
+          适应
+        </Button>
+      </div>
+    </>
+  )
+
   return (
     <div
       className="cwl-gantt"
@@ -221,42 +262,9 @@ export function PlanGantt({ data, onFocusInbox }: PlanGanttProps): ReactElement 
       data-scale={activeScale}
       data-fit={fit ? 'true' : undefined}
     >
-      <div className="cwl-gantt-head">
-        <span className="cwl-gantt-eta">
-          预计完成 <span className="cwl-gantt-eta-value" data-testid="gantt-eta">{eta}</span>
-        </span>
-        <div className="cwl-gantt-controls" role="group" aria-label="时间刻度与视图缩放">
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-gantt-scale-btn"
-            testId="gantt-scale-hour"
-            ariaPressed={activeScale === 'hour'}
-            onClick={() => setScale('hour')}
-          >
-            小时
-          </Button>
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-gantt-scale-btn"
-            testId="gantt-scale-day"
-            ariaPressed={activeScale === 'day'}
-            disabled={!dayEnabled}
-            title={dayEnabled ? '按天刻度' : '跨度不足一天，不能按天'}
-            onClick={() => setScale('day')}
-          >
-            天
-          </Button>
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-gantt-fit"
-            testId="gantt-fit"
-            ariaPressed={fit}
-            onClick={() => setFit((value) => !value)}
-          >
-            适应
-          </Button>
-        </div>
-      </div>
+      {headerSlot !== null ? createPortal(headerItems, headerSlot) : (
+        <div className="cwl-gantt-head">{headerItems}</div>
+      )}
       <div className="cwl-gantt-scroll" data-testid="gantt-scroll" ref={scrollRef}>
         <div className="cwl-gantt-inner" data-testid="gantt-inner">
           <div className="cwl-gantt-labels">

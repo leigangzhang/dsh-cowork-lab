@@ -331,38 +331,33 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
   }
 }
 
-/* 左上：计划区头部 + 分段切换 [DAG | 列表 | 甘特] */
-.cwl-plan-quad { container-type: inline-size; display: flex; flex-direction: column; gap: 8px; }
-.cwl-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.cwl-plan-head-left { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 200px; }
-.cwl-plan-title { font-size: 15px; font-weight: 500; color: var(--cwk-ink); flex-shrink: 0; }
-.cwl-plan-sep { color: var(--cwk-soft); flex-shrink: 0; }
-.cwl-plan-goal {
-  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--cwk-ink); font-size: 14px; font-weight: 500;
+/* 左上：计划区单行头部 + 分段切换 [DAG | 列表 | 甘特]（对齐 PlanList / PlanGantt / PlanDag 设计稿） */
+.cwl-plan-quad {
+  container-type: inline-size; display: flex; flex-direction: column; gap: 14px;
+  padding: 20px 24px; box-sizing: border-box;
+  font-size: 13px; line-height: 1.5; color: var(--cwk-ink);
 }
-.cwl-plan-autonomy { flex-shrink: 0; }
+.cwl-plan-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cwl-plan-head-extra { display: contents; }
+.cwl-plan-head .cwl-gantt-controls { margin-left: auto; }
+.cwl-plan-title {
+  margin: 0; font-size: 16px; font-weight: 500; line-height: 1.5; color: var(--cwk-ink);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .cwl-plan-seg {
   display: inline-flex; flex: 0 0 auto;
-  border: 0.5px solid var(--cwk-border); border-radius: var(--cwk-radius-md); overflow: hidden;
+  border: 1px solid var(--cwk-border); border-radius: var(--cwk-radius-md); overflow: hidden;
+  font-size: 12px; line-height: 1.5;
 }
 .cwl-plan-seg-btn {
-  height: 28px; padding: 0 12px; border: 0; border-left: 0.5px solid var(--cwk-border);
+  height: auto; padding: 5px 14px; border: 0; border-left: 1px solid var(--cwk-border);
   background: var(--cwk-surface); color: var(--cwk-muted);
-  font: inherit; font-size: 12px; font-weight: 400; cursor: pointer; white-space: nowrap;
+  font: inherit; font-size: 12px; font-weight: 400; line-height: 1.5; cursor: pointer; white-space: nowrap;
 }
 .cwl-plan-seg-btn:first-child { border-left: 0; }
 .cwl-plan-seg-btn:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
-.cwl-plan-seg-btn[aria-selected="true"] { background: var(--cwk-accentSoft); color: var(--cwk-accent); font-weight: 500; }
-.cwl-plan-subhead {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
-  font-size: 12px; color: var(--cwk-muted);
-}
-.cwl-plan-cp { color: var(--cwk-muted); font-variant-numeric: tabular-nums; }
-.cwl-plan-eta { color: var(--cwk-soft); font-variant-numeric: tabular-nums; }
-.cwl-plan-patch-link {
-  margin-left: auto; border: 0; padding: 2px 8px; border-radius: var(--cwk-radius-sm);
-  background: var(--cwk-warnSoft); color: var(--cwk-warn); font: inherit; font-size: 11px; cursor: pointer;
+.cwl-plan-seg-btn[aria-selected="true"] {
+  background: var(--cwl-selected); color: var(--cwl-selected-ink); font-weight: 400;
 }
 
 /* 左下：运行观测区（四卡 + 按 Feature 时间线 + 指标明细） */
