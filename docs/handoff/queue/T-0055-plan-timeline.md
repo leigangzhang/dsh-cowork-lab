@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [src/core/plan-timeline.ts, src/core/plan-store.ts, tests/rules/plan-timeline.pending]
 accept: [npm run check]
 dependsOn: []
@@ -34,3 +34,5 @@ created: 2026-12-11
 - 用例异议：无。协议缺口：无。
 
 ## 评审
+
+云端 Claude 2026-12-11：逐条对照文件头规则读过实现，合并 T-0056 后独立跑 `npm run check`：684 / pass 684 / fail 0。验收通过。
