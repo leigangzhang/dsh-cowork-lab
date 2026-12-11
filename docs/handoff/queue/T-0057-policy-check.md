@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [src/core/policy-check.ts, tests/rules/policy-check.pending]
 accept: [npm run check]
 dependsOn: []
@@ -35,3 +35,6 @@ created: 2026-12-11
 - 协议缺口：无。
 
 ## 评审
+
+云端 Claude 2026-12-11：对照文件头规则读过实现，写集合未越界；合并后独立跑 `npm run check`：704 / pass 704 / fail 0。验收通过。
+用例异议成立：是用例的问题（内存会话建会话时的空 seed 也进 inbox）。已由 Claude 把用例改成只比 steer 消息并去掉 skip，实现不变。
