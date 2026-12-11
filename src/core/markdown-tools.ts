@@ -28,21 +28,130 @@
  */
 import type { OutlineEntry } from '../protocol/index.ts'
 
-export function markdownOutline(_text: string): readonly OutlineEntry[] {
-  throw new Error('markdownOutline 尚未实现（tests/rules/markdown-tools.pending）')
+interface Fence {
+  readonly char: '`' | '~'
+  readonly count: number
 }
 
-export function toggleTaskItem(_text: string, _line: number): string | null {
-  throw new Error('toggleTaskItem 尚未实现（tests/rules/markdown-tools.pending）')
+/** 每行是否在围栏代码块内（开围栏、收尾行与中间行都算）。 */
+function fencedLines(lines: readonly string[]): readonly boolean[] {
+  const fenced = new Array<boolean>(lines.length).fill(false)
+  let fence: Fence | null = null
+  for (let index = 0; index < lines.length; index++) {
+    const line = (lines[index] as string).replace(/\r$/, '')
+    if (fence === null) {
+      const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+      if (opening !== null) {
+        const marker = opening[1] as string
+        fence = { char: marker[0] === '`' ? '`' : '~', count: marker.length }
+        fenced[index] = true
+      }
+      continue
+    }
+    fenced[index] = true
+    const closing = new RegExp(`^ {0,3}${fence.char}{${fence.count},}[ \\t]*$`)
+    if (closing.test(line)) fence = null
+  }
+  return fenced
+}
+
+function headingText(raw: string): string {
+  return raw.replace(/[ \t]+#+$/, '').trim()
+}
+
+function headingSlug(text: string): string {
+  const slug = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N} _-]/gu, '')
+    .replace(/ /g, '-')
+  return slug === '' ? 'section' : slug
+}
+
+export function markdownOutline(text: string): readonly OutlineEntry[] {
+  const lines = text.split('\n')
+  const fenced = fencedLines(lines)
+  const entries: OutlineEntry[] = []
+  const slugCounts = new Map<string, number>()
+  for (let index = 0; index < lines.length; index++) {
+    if (fenced[index] === true) continue
+    const line = (lines[index] as string).replace(/\r$/, '')
+    const match = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/.exec(line)
+    if (match === null) continue
+    const heading = headingText(match[2] ?? '')
+    if (heading === '') continue
+    const base = headingSlug(heading)
+    const count = (slugCounts.get(base) ?? 0) + 1
+    slugCounts.set(base, count)
+    entries.push({
+      level: (match[1] as string).length,
+      text: heading,
+      line: index + 1,
+      slug: count === 1 ? base : `${base}-${count - 1}`,
+    })
+  }
+  return entries
+}
+
+export function toggleTaskItem(text: string, line: number): string | null {
+  const lines = text.split('\n')
+  if (!Number.isInteger(line) || line < 1 || line > lines.length) return null
+  const fenced = fencedLines(lines)
+  if (fenced[line - 1] === true) return null
+  const raw = lines[line - 1] as string
+  const carriageReturn = raw.endsWith('\r') ? '\r' : ''
+  const body = carriageReturn === '' ? raw : raw.slice(0, -1)
+  const match = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\].*)$/.exec(body)
+  if (match === null) return null
+  const toggled = match[2] === ' ' ? 'x' : ' '
+  const next = [...lines]
+  next[line - 1] = `${match[1]}${toggled}${match[3]}${carriageReturn}`
+  return next.join('\n')
 }
 
 export const TABLE_ALIGNS = ['none', 'left', 'center', 'right'] as const
 export type TableAlign = (typeof TABLE_ALIGNS)[number]
 
-export function markdownTable(_rows: readonly (readonly string[])[], _align?: readonly TableAlign[]): string {
-  throw new Error('markdownTable 尚未实现（tests/rules/markdown-tools.pending）')
+const ALIGN_MARKERS: Readonly<Record<TableAlign, string>> = {
+  none: '---',
+  left: ':--',
+  center: ':-:',
+  right: '--:',
 }
 
-export function imageMarkdown(_title: string, _location: string): string {
-  throw new Error('imageMarkdown 尚未实现（tests/rules/markdown-tools.pending）')
+function tableCell(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/\r\n|\r|\n/g, '<br>')
+    .trim()
+}
+
+export function markdownTable(rows: readonly (readonly string[])[], align?: readonly TableAlign[]): string {
+  const source = rows.length === 0 ? [['']] : rows
+  const columns = Math.max(1, ...source.map((row) => row.length))
+  const renderRow = (row: readonly string[]): string => {
+    const cells: string[] = []
+    for (let index = 0; index < columns; index++) cells.push(tableCell(row[index] ?? ''))
+    return `| ${cells.join(' | ')} |`
+  }
+  const separator: string[] = []
+  for (let index = 0; index < columns; index++) {
+    separator.push(ALIGN_MARKERS[align?.[index] ?? 'none'])
+  }
+  const lines = [renderRow(source[0] as readonly string[]), `| ${separator.join(' | ')} |`]
+  for (const row of source.slice(1)) lines.push(renderRow(row))
+  return lines.join('\n')
+}
+
+export function imageMarkdown(title: string, location: string): string {
+  const alt = title
+    .trim()
+    .replace(/\r\n|\r|\n/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/[[\]]/g, (bracket) => `\\${bracket}`)
+  const trimmed = location.trim()
+  const url = /[ ()]/.test(trimmed)
+    ? `<${trimmed.replace(/</g, '%3C').replace(/>/g, '%3E')}>`
+    : trimmed
+  return `![${alt}](${url})`
 }

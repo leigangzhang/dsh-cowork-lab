@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: accepted
 writeSet: [src/core/studio-export.ts, tests/rules/studio-export.pending]
 accept: [npm run check]
 dependsOn: []
@@ -25,4 +25,14 @@ created: 2026-12-11
 
 ## 交付
 
+### 2026-12-11 第 1 轮（DSH，dsh/p8c）
+
+- 实现：`exportLocation`（`exports/<文件名>-r<版本>.<格式>`）、`createExportCommand.exportWorkItem`（unknown_item → not_exportable → unsupported_format → 同版同格式 duplicate → 位置冲突 duplicate → 写 `studio.asset_added` 并推送）、`assetLibrary`（按图片扩展名挑资料、去查询串判扩展名、带 `imageMarkdown`、按时间降序）。
+- 分支：`dsh/p8c`。提交：本工单提交，提交信息含 `T-0061`（`git log --grep T-0061`）。
+- `npm run check`：exit 0；`# tests 712` / `# pass 712` / `# fail 0` / `# skipped 0` / `# todo 0`（T-0062 已提交）。
+- diff 摘要：`src/core/studio-export.ts` 补三个实现；删除 `tests/rules/studio-export.pending`。复用 `projectWorkItems`、`projectStudioAssets` 与 `imageMarkdown`，未改导出类型/签名、`src/protocol/`、用例。
+- 用例异议：无。协议缺口：无。
+
 ## 评审
+
+云端 Claude 2026-12-11：对照文件头规则读过实现，写集合未越界；合并后独立跑 `npm run check` 全过。验收通过。
