@@ -2,7 +2,7 @@
 
 **新会话先读 [docs/super-agent-handoff.md](docs/super-agent-handoff.md)**（Claude 与 DSH 共用的交接文档），再读它索引里当前阶段的 `docs/handoff/P*.md`；会话结束前把新决定和状态补进阶段文档。
 
-本仓库是 dsh-cowork Super-Agent 的原型。协议和核心代码定稿后原样迁回 dsh-cowork；原型壳、模拟适配器、演示数据可以丢弃。流程从轻：不走 PR 评审，不跑 dsh-cowork 的 invariants、fallow、change-scope、覆盖率门禁。
+本仓库是 dsh-cowork Super-Agent 的原型。协议和核心代码定稿后原样迁回 dsh-cowork；原型壳、模拟适配器、演示数据可以丢弃。流程从轻：改动走 PR（不做逐行评审），不跑 dsh-cowork 的 invariants、fallow、change-scope、覆盖率门禁。
 
 **Antigravity 看这里**：你的职责、可改范围、流程和验收标准在 [docs/handoff/antigravity.md](docs/handoff/antigravity.md)。它与下面第 1、4、6 节不一致时，对 Antigravity 以它为准；第 2、3、7 节照样遵守。
 
@@ -44,7 +44,8 @@
 - 颜色只用 `var(--cwk-*)`；不写裸色值。字重 ≤ 500。圆角只用 `var(--cwk-radius-*)`（4 / 8 / 12 / 16 / 20 / 28）。
 - 风格：Google 文档式——浅灰蓝底、白色圆角面板、下划线标签、浅色按钮、少边框。
 - 每个界面每种状态都要有截图基线：亮 / 暗 × 宽 / 窄（`e2e/` 里按 `shell.spec.ts` 的写法）。
-- 截图基线按平台分开存（`-darwin`、`-linux`）。只有有意的界面改动才更新基线（`npm run e2e:update`），并在交付说明里列出改了哪些基线、为什么。
+- 截图基线只有 macOS 一套，**不入 git**，在两台 Mac 之间用 `npm run shots` 同步（说明在 `scripts/shots.mjs` 文件头）。新克隆或切分支后先 `npm run shots -- pull`。只有有意的界面改动才更新基线（`npm run e2e:update`），更新后 `npm run shots -- push`，并在交付说明里列出改了哪些、为什么。
+- 云端会话（Linux）的 e2e 只跑行为、不比截图；改动可能影响界面时在 PR 里写明「待 Mac 截图确认」，在 Mac 上跑过才合并。
 
 ## 5. 检查
 
@@ -52,7 +53,7 @@
 
 ```bash
 npm run check   # typecheck（核心 + 前端）+ 单测与规则表格测试
-npm run e2e     # 构建前端 + Playwright 端到端与截图对比
+npm run e2e     # 构建前端 + Playwright 端到端与截图对比（先 npm run shots -- pull 取基线）
 npm run visual:diff   # 与设计稿的像素对比
 ```
 
@@ -68,7 +69,7 @@ Claude 与 DSH 之间的任务、问题、协议缺口、侦察结果都走交�
 
 1. `npm run check` 的输出尾部（tests / pass / fail / todo 计数）；
 2. `npm run e2e` 的输出尾部；
-3. 改动或新增的截图基线路径；界面改动附截图；
+3. 改动或新增的截图基线路径，已 `npm run shots -- push`；界面改动在 PR 里附截图，不要提交 PNG；
 4. 一段 diff 摘要：改了哪些目录、为什么；
 5. 协议缺口或对规则用例的异议（如果有）。
 

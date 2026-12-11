@@ -17,6 +17,7 @@
     "e2e": "npm run build && playwright test",
     "e2e:update": "npm run build && playwright test --update-snapshots",
     "handoff": "node scripts/handoff.mjs",
+    "shots": "node scripts/shots.mjs",
     "visual:ref": "node visual/render-ref.mjs",
     "visual:diff": "npm run build && node visual/diff.mjs"
   },

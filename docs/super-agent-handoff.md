@@ -92,6 +92,8 @@ Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/qu
 
 **2026-12-11 起界面按设计稿对齐由 Antigravity 写（用户定）**：Claude 定规则与验收、复核 PR，见 [antigravity.md](handoff/antigravity.md)。
 
+**2026-12-11 起（用户定）**：后端（`src/`）由云端 Claude 写，前端（`web/`）由 MacBook 上的 Antigravity 写；接口契约 `src/protocol/` 只有 Claude 改，要改先单独提契约 PR；两边都走 PR；跨层重构串行做。截图与参考图不入 git，视觉验收只在 Mac 上做，可以慢一拍。细则见 antigravity.md 第 2.1 节。
+
 过程数据（交付清单、状态、各阶段新增的决定、发现的问题、下一步、探针）按阶段放在 `docs/handoff/` 下，主文档只留跨阶段的决定和这张索引。新会话读完主文档后，只读当前阶段的文档。
 
 | 阶段 | 文档 | 状态 |
