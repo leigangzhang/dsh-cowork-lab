@@ -36,6 +36,46 @@ export const BLOCK_EDITOR_CSS = `
   color: var(--cwk-warn); font-size: 10px; pointer-events: none;
 }
 
+/* 工作项编辑态内联块编辑器：悬浮格式条 + 14px 原位编辑，不撑开额外高度。 */
+.cwl-block-editor-inline {
+  position: relative; margin: 0; padding: 0;
+  border-radius: var(--cwk-radius-xs); background: transparent;
+}
+.cwl-block-editor-toolbar-float {
+  position: absolute; left: 152px; top: -48px; z-index: 6;
+  display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 2px;
+  margin: 0; padding: 4px 6px;
+  border-radius: var(--cwk-radius-lg); background: var(--cwk-surface);
+  box-shadow: var(--cwl-shadow-toolbar); line-height: 1; white-space: nowrap;
+}
+.cwl-be-tb {
+  width: 30px; height: 30px; padding: 0; border: 0;
+  border-radius: var(--cwk-radius-sm); background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--cwk-muted); font: inherit; font-size: 13px; font-weight: 400; cursor: pointer;
+}
+.cwl-be-tb:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+.cwl-be-tb-wide { width: auto; padding: 0 6px; font-size: 12px; }
+.cwl-be-tb-bold { font-weight: 500; }
+.cwl-be-tb-italic { font-style: italic; }
+.cwl-be-tb-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.cwl-be-sep { width: 1px; height: 18px; background: var(--cwk-borderSoft); margin: 0 2px; flex: none; }
+.cwl-be-action {
+  height: 30px; padding: 0 8px; border: 0; border-radius: var(--cwk-radius-sm);
+  background: transparent; color: var(--cwk-muted); font: inherit; font-size: 12px; font-weight: 400; cursor: pointer;
+}
+.cwl-be-action:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+.cwl-be-action-save { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); padding: 0 10px; }
+.cwl-block-editor-host-inline {
+  padding: 0; border-radius: var(--cwk-radius-xs); background: transparent;
+}
+.cwl-block-editor-dirty-inline {
+  position: static; display: inline-block; margin-top: 2px; font-size: 11px;
+}
+.cwl-edit-workspace[data-layout="narrow"] .cwl-block-editor-toolbar-float {
+  position: static; margin-bottom: 6px; flex-wrap: wrap; max-width: 100%;
+}
+
 /* 演示页（web/src/lab/block-editor-demo.tsx）：与宿主阅读态同一套 token。 */
 .cwl-lab-block-page {
   min-height: 100%; box-sizing: border-box; padding: 24px 20px 48px;
