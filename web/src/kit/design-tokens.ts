@@ -19,6 +19,9 @@ body {
   --cwl-bar-block: #f6aea9;
   --cwl-model: #6941c6;
   --cwl-model-soft: #efedff;
+  --cwl-edge: #a8abaf;
+  --cwl-node-queued: #fcfcfd;
+  --cwl-node-queued-border: #dadce0;
 }
 body[data-ds-dark-theme] {
   --cwl-selected: #1e3a5f;
@@ -36,5 +39,8 @@ body[data-ds-dark-theme] {
   --cwl-bar-block: #8c2d26;
   --cwl-model: #b692f6;
   --cwl-model-soft: #261d3f;
+  --cwl-edge: #5f6672;
+  --cwl-node-queued: #1e222b;
+  --cwl-node-queued-border: #333a47;
 }
 `
