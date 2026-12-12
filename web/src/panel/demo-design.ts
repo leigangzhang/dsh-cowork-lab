@@ -113,16 +113,13 @@ const DESIGN_ACTIVITY_OLDEST = atLocal(18, 47)
 
 const W1_QUOTE_BOM = 'UTF-8 带 BOM'
 const W1_QUOTE_MAIL = '邮件'
+/** 表格最后一行的尾标记：建议插入块挂在这里，接受后正好落在表格下方。 */
+const W1_QUOTE_TABLE_TAIL = '程序处理 |'
+const BOM_NOTE = 'Excel 打开中文 CSV 需要 BOM，否则会乱码。'
 const W1_DOC = [
   '# 导出数据',
   '',
   '导出功能把当前视图的数据保存为 CSV 或 JSON 文件，不改动原始数据。',
-  '',
-  '## 快速开始',
-  '',
-  '1. 打开要导出的列表。',
-  '2. 点击右上角「**导出**」，选择格式。',
-  '3. 文件下载到浏览器的默认目录。',
   '',
   '## 文件格式',
   '',
@@ -133,12 +130,9 @@ const W1_DOC = [
   '',
   '## 导出流程',
   '',
+  '[导出流程图 · 点击在新标签打开 · ⌘ 点击在分栏打开](docs/diagrams/export-flow.mmd "打开导出流程图")',
+  '',
   '大文件会在后台生成，完成后通过邮件提醒你。',
-  '',
-  '## 注意事项',
-  '',
-  '- 超过 10 万行时分批导出',
-  '- 补充权限说明',
   '',
 ].join('\n')
 
@@ -991,7 +985,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       workItemId: W1_ID,
       planId: PLAN_ID,
       taskId: 'T5',
-      title: '导出功能使用说明',
+      title: '导出文档',
       path: 'docs/export.md',
       kind: 'markdown',
       text: W1_DOC,
@@ -999,6 +993,15 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       createdAt: itemNow,
       updatedAt: itemNow,
     })
+    // 设计稿的状态行是 r14：正文不变，只把修订号推到 14，后面批注的锚点按这个版本记。
+    for (let revision = 2; revision <= 14; revision++) {
+      await workItems.revise({
+        workItemId: W1_ID,
+        baseRevision: revision - 1,
+        text: revision % 2 === 0 ? `${W1_DOC}\n` : W1_DOC,
+        source: 'user',
+      })
+    }
     await linkWorkItem('T2', {
       workItemId: W2_ID,
       planId: PLAN_ID,
@@ -1032,27 +1035,36 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       updatedAt: itemNow,
     })
 
-    // W1 批注 + 回复 + 建议
+    // W1 批注 + 回复 + 建议：一条批注，两处建议（新增 BOM 说明、邮件改站内通知）。
     const bomAt = W1_DOC.indexOf(W1_QUOTE_BOM)
     const mailAt = W1_DOC.indexOf(W1_QUOTE_MAIL)
+    const tableTailAt = W1_DOC.indexOf(W1_QUOTE_TABLE_TAIL)
     const { threadId: w1Thread } = await workItems.addAnnotation({
       workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 1),
-      body: '为什么要带 BOM？在表格下补一句说明。',
+      anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
+      body: '为什么要带 BOM？补一句说明。',
       author: 'user',
     })
     await workItems.reply({
       threadId: w1Thread,
-      body: 'Excel 打开中文 CSV 需要 BOM，否则会乱码。我在表格下加一句，正在修改。',
+      body: '已补充，见表格下方建议。',
       author: 'topic',
     })
     await workItems.propose({
       workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 1),
+      anchor: anchorFromRange(W1_DOC, tableTailAt, tableTailAt + W1_QUOTE_TABLE_TAIL.length, 14),
+      replacement: `${W1_QUOTE_TABLE_TAIL}\n\n${BOM_NOTE}`,
+      author: 'topic',
+      threadId: w1Thread,
+      rationale: '新增 BOM 说明',
+    })
+    await workItems.propose({
+      workItemId: W1_ID,
+      anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
       replacement: '站内通知',
       author: 'topic',
-      threadId: null,
-      rationale: '「邮件」改为「站内通知」：通知方式按产品规范统一。',
+      threadId: w1Thread,
+      rationale: '「邮件」改为「站内通知」',
     })
 
     // W2 图表节点批注 + 文字建议
