@@ -55,6 +55,7 @@ const SIDE_BY_SIDE_MIN_WIDTH = 900
 const STYLE_SELECTOR = 'style[data-cwl-css="excalidraw"]'
 
 const AUTHOR_LABEL: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
+const AUTHOR_AVATAR: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '题', master: '主' }
 
 interface CanvasViewport {
   readonly scrollX: number
@@ -106,8 +107,13 @@ function viewportOf(state: AppState, stage: HTMLElement | null): CanvasViewport 
   }
 }
 
-/** 首挂载时按舞台尺寸把场景缩放到可见范围（只缩不放）。 */
+/** 首挂载时按舞台尺寸把场景缩放到可见范围（只缩不放）；场景自带 scrollX / scrollY 时尊重保存的视口。 */
 function fitViewport(scene: CanvasScene, width: number, height: number): CanvasViewport {
+  const savedX = typeof scene.appState['scrollX'] === 'number' ? scene.appState['scrollX'] : null
+  const savedY = typeof scene.appState['scrollY'] === 'number' ? scene.appState['scrollY'] : null
+  if (savedX !== null && savedY !== null) {
+    return { scrollX: savedX, scrollY: savedY, zoom: 1, offsetLeft: 0, offsetTop: 0 }
+  }
   let minX = Number.POSITIVE_INFINITY
   let minY = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
@@ -207,6 +213,7 @@ function initialDataFor(scene: CanvasScene, viewport: CanvasViewport): Excalidra
       scrollX: viewport.scrollX,
       scrollY: viewport.scrollY,
       zoom: { value: viewport.zoom as NormalizedZoomValue },
+      viewBackgroundColor: 'transparent',
     },
     files: scene.files as unknown as BinaryFiles,
   }
@@ -215,13 +222,34 @@ function initialDataFor(scene: CanvasScene, viewport: CanvasViewport): Excalidra
 export interface CanvasViewProps {
   readonly view: WorkItemView
   readonly actions: WorkItemActions | null
+  readonly task?: { readonly taskId: string; readonly title: string } | null
   readonly utcOffsetMinutes: number
+  readonly openThreads?: number
+  readonly confirmed?: boolean
+  readonly confirming?: boolean
+  readonly confirmError?: string | null
+  readonly onConfirm?: (() => void) | null
+  readonly onBack?: (() => void) | null
 }
 
-export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps): ReactElement {
+export function CanvasView({
+  view,
+  actions,
+  task = null,
+  utcOffsetMinutes,
+  openThreads: openThreadCount,
+  confirmed = false,
+  confirming = false,
+  confirmError = null,
+  onConfirm = null,
+  onBack = null,
+}: CanvasViewProps): ReactElement {
   const { item } = view
   const [darkTheme, setDarkTheme] = useState(readDarkTheme)
   const [mode, setMode] = useState<'view' | 'edit'>('view')
+  const [sideTab, setSideTab] = useState<'annotations' | 'library'>('annotations')
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
   const modeRef = useRef(mode)
   modeRef.current = mode
   const [sceneText, setSceneText] = useState(item.text)
@@ -306,10 +334,17 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
 
   const openSuggestions = view.elementSuggestions.filter((suggestion) => suggestion.status === 'open')
   const staleSuggestions = view.elementSuggestions.filter((suggestion) => suggestion.status === 'stale')
+  const activeThreads = view.threads.filter((thread) => (
+    thread.element !== null
+    && thread.anchorStatus !== 'stale'
+    && elementsById.has(thread.element.elementId)
+  ))
   const staleThreads = view.threads.filter((thread) => (
     thread.element !== null
     && (thread.anchorStatus === 'stale' || !elementsById.has(thread.element.elementId))
   ))
+  const threadCount = openThreadCount ?? view.threads.filter((thread) => !thread.resolved).length
+  const firstUnresolvedThreadId = activeThreads.find((thread) => !thread.resolved)?.threadId ?? null
   const pickedElement = pickedElementId === null ? null : elementsById.get(pickedElementId) ?? null
   const selectedElement = mode === 'view'
     ? pickedElement
@@ -609,6 +644,60 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
     )
   }
 
+  const exportImage = async (kind: 'png' | 'svg'): Promise<void> => {
+    const loaded = moduleRef.current
+    const api = apiRef.current
+    if (loaded === null || api === null) return
+    setExportBusy(true)
+    setExportOpen(false)
+    try {
+      const sceneElements = api.getSceneElements()
+      const appState = api.getAppState()
+      const files = api.getFiles()
+      const baseName = item.path.replace(/^.*\//, '').replace(/\.excalidraw$/i, '') || item.workItemId
+      if (kind === 'png') {
+        const blob = await loaded.exportToBlob({
+          elements: sceneElements,
+          appState: { ...appState, exportBackground: true, viewBackgroundColor: '#ffffff' },
+          files,
+        })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `${baseName}.png`
+        link.click()
+        URL.revokeObjectURL(url)
+      } else {
+        const svg = await loaded.exportToSvg({
+          elements: sceneElements,
+          appState: { ...appState, exportBackground: true, viewBackgroundColor: '#ffffff' },
+          files,
+        })
+        const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml;charset=utf-8' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `${baseName}.svg`
+        link.click()
+        URL.revokeObjectURL(url)
+      }
+    } catch (reason: unknown) {
+      setSaveError(workItemErrorText(reason))
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
+  const locateElements = (elementIds: readonly string[]): void => {
+    const api = apiRef.current
+    if (api === null || elementIds.length === 0) return
+    const idSet = new Set(elementIds)
+    const targets = api.getSceneElements().filter((el) => idSet.has(el.id))
+    if (targets.length > 0) {
+      api.scrollToContent(targets, { fitToContent: false, animate: true })
+    }
+  }
+
   const ExcalidrawComponent = module?.Excalidraw ?? null
   const pickedBox = selectedElement === null ? null : screenBox(selectedElement, viewport)
   const highlightBoxes = hoveredSuggestion === null
@@ -628,29 +717,82 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
       data-scene-hash={sceneHash(sceneText)}
       data-viewport={JSON.stringify(viewport)}
       ref={sectionRef}
+      aria-label="画布查看器"
     >
-      <div className="cwl-panel-tabs cwl-canvas-modes" role="tablist" aria-label="画布视图">
-        <Button
-          role="tab"
-          variant="ghost"
-          className="cwl-panel-tab"
-          testId="canvas-mode-view"
-          ariaSelected={mode === 'view'}
-          onClick={() => chooseMode('view')}
+      <header className="cwl-canvas-head">
+        <button
+          type="button"
+          className="cwl-canvas-back"
+          aria-label="返回工作项列表"
+          disabled={onBack === null}
+          title={onBack === null ? '无返回目标' : '返回工作项列表'}
+          onClick={() => onBack?.()}
         >
-          查看
-        </Button>
-        <Button
-          role="tab"
-          variant="ghost"
-          className="cwl-panel-tab"
-          testId="canvas-mode-edit"
-          ariaSelected={mode === 'edit'}
-          onClick={() => chooseMode('edit')}
-        >
-          编辑
-        </Button>
-      </div>
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M15 6l-6 6 6 6" />
+          </svg>
+        </button>
+        <h1 className="cwl-canvas-title">{item.title}</h1>
+        <span className="cwl-canvas-path" data-testid="work-item-path">{item.path}</span>
+        <span className="cwl-canvas-head-tools">
+          <span className="cwl-canvas-mode-seg" role="tablist" aria-label="模式">
+            <Button
+              role="tab"
+              variant="ghost"
+              className="cwl-canvas-mode-btn"
+              testId="canvas-mode-view"
+              ariaSelected={mode === 'view'}
+              onClick={() => chooseMode('view')}
+            >
+              查看
+            </Button>
+            <Button
+              role="tab"
+              variant="ghost"
+              className="cwl-canvas-mode-btn"
+              testId="canvas-mode-edit"
+              ariaSelected={mode === 'edit'}
+              onClick={() => chooseMode('edit')}
+            >
+              编辑
+            </Button>
+          </span>
+          <Button
+            variant="secondary"
+            className="cwl-canvas-head-btn cwl-canvas-confirm-btn"
+            testId="work-item-confirm"
+            disabled={actions === null || confirmed || confirming || onConfirm === null}
+            onClick={() => onConfirm?.()}
+          >
+            {confirmed ? '已确认' : '确认'}
+          </Button>
+          <span className="cwl-canvas-export-wrap">
+            <Button
+              variant="secondary"
+              className="cwl-canvas-head-btn cwl-canvas-export-btn"
+              testId="canvas-export"
+              disabled={!ready || module === null || exportBusy}
+              title={!ready || module === null ? '画布加载中' : '导出 PNG 或 SVG'}
+              onClick={() => setExportOpen((open) => !open)}
+            >
+              导出 ▾
+            </Button>
+            {exportOpen ? (
+              <div className="cwl-canvas-export-menu" role="menu" data-testid="canvas-export-menu">
+                <button type="button" role="menuitem" className="cwl-canvas-export-item" onClick={() => void exportImage('png')}>
+                  导出 PNG
+                </button>
+                <button type="button" role="menuitem" className="cwl-canvas-export-item" onClick={() => void exportImage('svg')}>
+                  导出 SVG
+                </button>
+              </div>
+            ) : null}
+          </span>
+        </span>
+      </header>
+      {confirmError === null ? null : (
+        <p className="cwl-work-item-error" role="alert" data-testid="work-item-error">{confirmError}</p>
+      )}
 
       <div className="cwl-canvas-body">
         {conflicts.length > 0 ? (
@@ -859,76 +1001,159 @@ export function CanvasView({ view, actions, utcOffsetMinutes }: CanvasViewProps)
               )}
             </div>
 
-            <aside className="cwl-canvas-suggestions" data-testid="canvas-suggestions">
-              <h3 className="cwl-canvas-suggestions-h">
-                按元素建议
-                <span className="cwl-canvas-suggestions-count">{openSuggestions.length}</span>
-              </h3>
-              {openSuggestions.length === 0 && staleSuggestions.length === 0 && staleThreads.length === 0 ? (
-                <EmptyState className="cwl-empty" testId="canvas-suggestions-empty" role="status">
-                  没有待处理的建议。
-                </EmptyState>
-              ) : null}
-              {[...openSuggestions, ...staleSuggestions].map((suggestion) => {
-                const stale = suggestion.status === 'stale'
-                return (
-                  <article
-                    key={suggestion.suggestionId}
-                    className="cwl-canvas-sugg"
-                    data-testid={`canvas-suggestion-${suggestion.suggestionId}`}
-                    data-hover={hoveredSuggestionId === suggestion.suggestionId ? 'true' : undefined}
-                    onMouseEnter={() => setHoveredSuggestionId(suggestion.suggestionId)}
-                    onMouseLeave={() => setHoveredSuggestionId(null)}
-                  >
-                    <p className="cwl-canvas-sugg-head">
-                      <span className="cwl-canvas-sugg-title">{AUTHOR_LABEL[suggestion.author]}的建议</span>
-                      <span className="cwl-canvas-sugg-meta">改 {suggestion.changes.length} 处</span>
-                    </p>
-                    {suggestion.rationale === '' ? null : (
-                      <p className="cwl-canvas-sugg-rationale">{suggestion.rationale}</p>
-                    )}
-                    {stale ? (
-                      <Chip className="cwl-chip cwl-canvas-sugg-stale" tone="warn" testId={`canvas-suggestion-stale-${suggestion.suggestionId}`}>
-                        已失效
-                      </Chip>
-                    ) : (
-                      <div className="cwl-canvas-sugg-actions">
-                        <Button
-                          variant="primary"
-                          className="cwl-btn"
-                          testId={`canvas-accept-${suggestion.suggestionId}`}
-                          disabled={actions === null || busySuggestionId !== null || dirty || saving}
-                          onClick={() => resolveElementSuggestion(suggestion.suggestionId, true)}
-                        >
-                          接受
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          className="cwl-btn"
-                          testId={`canvas-reject-${suggestion.suggestionId}`}
-                          disabled={actions === null || busySuggestionId !== null || dirty || saving}
-                          onClick={() => resolveElementSuggestion(suggestion.suggestionId, false)}
-                        >
-                          拒绝
-                        </Button>
-                      </div>
-                    )}
-                  </article>
-                )
-              })}
-              {staleThreads.length === 0 ? null : (
-                <section data-testid="canvas-stale-threads">
-                  <h3 className="cwl-canvas-suggestions-h">元素已删除</h3>
-                  {staleThreads.map((thread) => (
-                    <CanvasThread
-                      key={thread.threadId}
-                      thread={thread}
-                      actions={actions}
-                      utcOffsetMinutes={utcOffsetMinutes}
-                    />
-                  ))}
-                </section>
+            <aside className="cwl-canvas-side" data-testid="canvas-suggestions" aria-label="侧栏">
+              <div className="cwl-canvas-side-tabs" role="tablist" aria-label="侧栏">
+                <Button
+                  role="tab"
+                  variant="ghost"
+                  className="cwl-canvas-side-tab"
+                  testId="work-item-thread-count"
+                  ariaSelected={sideTab === 'annotations'}
+                  onClick={() => setSideTab('annotations')}
+                >
+                  批注 {threadCount}
+                </Button>
+                <Button
+                  role="tab"
+                  variant="ghost"
+                  className="cwl-canvas-side-tab"
+                  testId="canvas-side-library"
+                  ariaSelected={sideTab === 'library'}
+                  onClick={() => setSideTab('library')}
+                >
+                  素材库
+                </Button>
+              </div>
+
+              {sideTab === 'library' ? (
+                <div className="cwl-canvas-side-list">
+                  <div className="cwl-canvas-card">
+                    <p className="cwl-canvas-card-body">使用 Excalidraw 内置素材库管理可复用图形。</p>
+                    <div className="cwl-canvas-card-links">
+                      <button
+                        type="button"
+                        className="cwl-canvas-link-btn"
+                        disabled={!ready}
+                        title={ready ? '打开 Excalidraw 素材库' : '画布加载中'}
+                        onClick={() => { void apiRef.current?.toggleSidebar({ name: 'library' }) }}
+                      >
+                        打开画布素材库
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="cwl-canvas-side-list">
+                  {activeThreads.length === 0 && openSuggestions.length === 0 && staleSuggestions.length === 0 && staleThreads.length === 0 ? (
+                    <EmptyState className="cwl-empty" testId="canvas-suggestions-empty" role="status">
+                      没有待处理的批注或建议。
+                    </EmptyState>
+                  ) : null}
+
+                  {activeThreads.map((thread) => {
+                    const isActive = openElementId !== null
+                      ? thread.element?.elementId === openElementId
+                      : thread.threadId === firstUnresolvedThreadId
+                    return (
+                      <SidebarThreadCard
+                        key={thread.threadId}
+                        thread={thread}
+                        active={isActive}
+                        actions={actions}
+                        onSelect={() => {
+                          const elId = thread.element?.elementId
+                          if (elId !== undefined) locateElements([elId])
+                        }}
+                      />
+                    )
+                  })}
+
+                  {[...openSuggestions, ...staleSuggestions].map((suggestion) => {
+                    const stale = suggestion.status === 'stale'
+                    const changeIds = suggestion.changes.map((change) => change.elementId)
+                    return (
+                      <article
+                        key={suggestion.suggestionId}
+                        className="cwl-canvas-card"
+                        data-testid={`canvas-suggestion-${suggestion.suggestionId}`}
+                        data-hover={hoveredSuggestionId === suggestion.suggestionId ? 'true' : undefined}
+                        onMouseEnter={() => setHoveredSuggestionId(suggestion.suggestionId)}
+                        onMouseLeave={() => setHoveredSuggestionId(null)}
+                      >
+                        <div className="cwl-canvas-card-head">
+                          <span className="cwl-canvas-av" data-author={suggestion.author}>
+                            {AUTHOR_AVATAR[suggestion.author]}
+                          </span>
+                          <span className="cwl-canvas-card-author">
+                            {task?.title ?? `${AUTHOR_LABEL[suggestion.author]}的建议`}
+                          </span>
+                          <span className="cwl-canvas-card-meta">
+                            {formatClock(suggestion.createdAt, utcOffsetMinutes)} · 改 {suggestion.changes.length} 处
+                          </span>
+                        </div>
+                        {suggestion.rationale === '' ? null : (
+                          <p className="cwl-canvas-card-body">{suggestion.rationale}</p>
+                        )}
+                        {stale ? (
+                          <Chip className="cwl-chip cwl-canvas-sugg-stale" tone="warn" testId={`canvas-suggestion-stale-${suggestion.suggestionId}`}>
+                            已失效
+                          </Chip>
+                        ) : (
+                          <div className="cwl-canvas-card-links">
+                            <button
+                              type="button"
+                              className="cwl-canvas-link-btn"
+                              disabled={!ready || changeIds.length === 0}
+                              onClick={() => locateElements(changeIds)}
+                            >
+                              定位
+                            </button>
+                            <button
+                              type="button"
+                              className="cwl-canvas-link-btn"
+                              data-testid={`canvas-accept-${suggestion.suggestionId}`}
+                              disabled={actions === null || busySuggestionId !== null || dirty || saving}
+                              onClick={() => resolveElementSuggestion(suggestion.suggestionId, true)}
+                            >
+                              接受
+                            </button>
+                            <button
+                              type="button"
+                              className="cwl-canvas-link-btn cwl-canvas-link-muted"
+                              data-testid={`canvas-reject-${suggestion.suggestionId}`}
+                              disabled={actions === null || busySuggestionId !== null || dirty || saving}
+                              onClick={() => resolveElementSuggestion(suggestion.suggestionId, false)}
+                            >
+                              拒绝
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    )
+                  })}
+
+                  {staleThreads.length === 0 ? null : (
+                    <section className="cwl-canvas-stale-group" data-testid="canvas-stale-threads">
+                      <h3 className="cwl-canvas-suggestions-h">元素已删除</h3>
+                      {staleThreads.map((thread) => (
+                        <CanvasThread
+                          key={thread.threadId}
+                          thread={thread}
+                          actions={actions}
+                          utcOffsetMinutes={utcOffsetMinutes}
+                        />
+                      ))}
+                    </section>
+                  )}
+                </div>
               )}
+
+              <footer className="cwl-canvas-side-foot">
+                <span>
+                  {saving ? '保存中…' : dirty ? '未保存' : '已保存'} · <span data-testid="work-item-revision">r{item.revision}</span> · 实时
+                </span>
+                <span>导出的 PNG / SVG 进 Artifact 工作室</span>
+              </footer>
             </aside>
           </div>
         )}
@@ -1029,6 +1254,116 @@ function CanvasThread({
               解决
             </Button>
           </div>
+        </div>
+      )}
+      {error === null ? null : <p className="cwl-canvas-error-text" role="alert">{error}</p>}
+    </article>
+  )
+}
+
+function SidebarThreadCard({
+  thread,
+  active,
+  actions,
+  onSelect,
+}: {
+  readonly thread: AnnotationThread
+  readonly active: boolean
+  readonly actions: WorkItemActions | null
+  readonly onSelect: () => void
+}): ReactElement {
+  const [reply, setReply] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const first = thread.comments[0]
+  const author = first?.author ?? 'user'
+  const label = thread.element?.label || thread.element?.elementId || ''
+
+  const run = (task: () => Promise<unknown>): void => {
+    setBusy(true)
+    setError(null)
+    task().then(
+      () => setBusy(false),
+      (reason: unknown) => {
+        setBusy(false)
+        setError(workItemErrorText(reason))
+      },
+    )
+  }
+
+  const sendReply = (): void => {
+    const body = reply.trim()
+    if (body === '' || actions === null) return
+    run(async () => {
+      await actions.reply(thread.threadId, body)
+      setReply('')
+      setExpanded(false)
+    })
+  }
+
+  return (
+    <article
+      className="cwl-canvas-card"
+      data-active={active ? 'true' : undefined}
+      data-testid={`canvas-side-thread-${thread.threadId}`}
+      onClick={onSelect}
+    >
+      <div className="cwl-canvas-card-head">
+        <span className="cwl-canvas-av" data-author={author}>{AUTHOR_AVATAR[author]}</span>
+        <span className="cwl-canvas-card-author">{AUTHOR_LABEL[author]}</span>
+        {label === '' ? null : <span className="cwl-canvas-card-meta">{label}</span>}
+      </div>
+      {thread.comments.map((comment) => (
+        <p key={comment.commentId} className="cwl-canvas-card-body">{comment.body}</p>
+      ))}
+      {thread.resolved ? (
+        <div className="cwl-canvas-thread-tags">
+          <Chip className="cwl-chip" tone="ok">已解决</Chip>
+        </div>
+      ) : actions === null ? null : (
+        <div className="cwl-canvas-card-reply" onClick={(event) => event.stopPropagation()}>
+          <input
+            type="text"
+            className="cwl-canvas-reply-input"
+            aria-label="回复批注"
+            placeholder="让主题修改，或回复…"
+            value={reply}
+            disabled={busy}
+            onFocus={() => setExpanded(true)}
+            onChange={(event) => setReply(event.target.value)}
+            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
+            }}
+          />
+          {expanded || reply.trim() !== '' ? (
+            <div className="cwl-canvas-card-links">
+              <button
+                type="button"
+                className="cwl-canvas-link-btn"
+                disabled={busy || reply.trim() === ''}
+                onClick={sendReply}
+              >
+                回复
+              </button>
+              <button
+                type="button"
+                className="cwl-canvas-link-btn"
+                disabled={busy}
+                onClick={() => run(() => actions.askTopic(thread.threadId))}
+              >
+                让主题修改
+              </button>
+              <button
+                type="button"
+                className="cwl-canvas-link-btn cwl-canvas-link-muted"
+                disabled={busy}
+                onClick={() => run(() => actions.resolveThread(thread.threadId, true))}
+              >
+                解决
+              </button>
+            </div>
+          ) : null}
         </div>
       )}
       {error === null ? null : <p className="cwl-canvas-error-text" role="alert">{error}</p>}

@@ -41,6 +41,7 @@ export interface WorkItemTabProps {
   readonly task?: WorkItemTaskRef | null
   readonly utcOffsetMinutes?: number
   readonly initialMode?: WorkItemMode
+  readonly onBack?: (() => void) | null
 }
 
 export function WorkItemTab({
@@ -49,6 +50,7 @@ export function WorkItemTab({
   task = null,
   utcOffsetMinutes = 0,
   initialMode = 'read',
+  onBack = null,
 }: WorkItemTabProps): ReactElement {
   const [mode, setMode] = useState<WorkItemMode>(initialMode)
   const [showThreads, setShowThreads] = useState(true)
@@ -71,6 +73,33 @@ export function WorkItemTab({
         setConfirming(false)
         setError(workItemErrorText(reason))
       },
+    )
+  }
+
+  if (canvas) {
+    return (
+      <section
+        className="cwl-work-item"
+        data-testid="work-item-tab"
+        data-mode="canvas"
+        data-threads={showThreads ? 'shown' : 'hidden'}
+        data-suggestions={pendingSuggestions}
+      >
+        <div className="cwl-work-item-body cwl-work-item-body-canvas" data-testid="work-item-body">
+          <CanvasView
+            view={view}
+            actions={actions}
+            task={task}
+            utcOffsetMinutes={utcOffsetMinutes}
+            openThreads={openThreads}
+            confirmed={confirmed}
+            confirming={confirming}
+            confirmError={error}
+            onConfirm={confirm}
+            onBack={onBack}
+          />
+        </div>
+      </section>
     )
   }
 
