@@ -163,6 +163,15 @@ ${FLOW_BASE_CSS}
 /* 右侧选中任务详情栏 */
 .cwl-dag-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--cwk-soft); }
 .cwl-dag-detail-h { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cwl-dag-detail-close {
+  margin-left: auto; flex: none;
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--cwk-radius-sm);
+  background: transparent; color: var(--cwk-soft);
+  font: inherit; font-size: 15px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.cwl-dag-detail-close:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+.cwl-dag-detail-close:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: 2px; }
 .cwl-dag-detail-title {
   font-size: 15px; font-weight: 500; line-height: 1.5; color: var(--cwk-ink);
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -187,6 +196,8 @@ ${FLOW_BASE_CSS}
   height: 4px; border-radius: 2px; background: var(--cwk-accent);
 }
 .cwl-dag-kvs { display: flex; flex-direction: column; }
+.cwl-dag-kvs-extra { display: flex; flex-direction: column; }
+.cwl-dag-kvs-extra .cwl-dag-kv { padding: 1px 0; font-size: 11px; }
 .cwl-dag-kv {
   display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
   font-size: 12px; line-height: 1.5; padding: 3px 0;

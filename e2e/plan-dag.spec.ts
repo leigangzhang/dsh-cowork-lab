@@ -32,7 +32,7 @@ test('DAG：选中节点显示单任务观测，相连节点高亮，关闭', as
   const detail = page.getByTestId('dag-detail')
   await expect(detail).toContainText('T4')
   await expect(detail).toContainText('已合并')
-  await expect(detail).toContainText('1.8 万')
+  await expect(detail).toContainText('18.0k / 30.0k')
   await expect(detail).toContainText('5 分')
 
   await page.getByTestId('dag-node-T1').click()
@@ -40,7 +40,7 @@ test('DAG：选中节点显示单任务观测，相连节点高亮，关闭', as
   await expect(page.getByTestId('dag-node-T2')).not.toHaveAttribute('data-dim', 'true')
   await expect(page.getByTestId('dag-node-T3')).toHaveAttribute('data-dim', 'true')
 
-  await page.keyboard.press('Escape')
+  await page.getByTestId('dag-detail-close').click()
   await expect(page.getByTestId('dag-detail-empty')).toBeVisible()
   await expect(page.getByTestId('dag-node-T3')).not.toHaveAttribute('data-dim', 'true')
 })

@@ -22,13 +22,14 @@ import {
 } from '@xyflow/react'
 import { DEFAULT_RUN_PARAMS, type FeatureId, type IsoTime, type TaskStatus } from '../../../src/protocol/index.ts'
 import { dagLayout, effectiveRunParams, taskEstimateMinutes, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
-import { openWorkItem } from '../host/host-sim.ts'
+import { openCoworkPanel, openWorkItem } from '../host/host-sim.ts'
 import { patchOverlay, type NodeDiff } from './patch-preview.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import {
   formatClock,
   formatMinutes,
+  formatTokens,
   taskListDisplay,
   TASK_STATUS_LABEL,
   type PlanViewData,
@@ -59,16 +60,6 @@ function relativeUpdate(at: IsoTime | null, now: IsoTime): string {
   if (minutes < 60) return `${Math.round(minutes)} 分钟前`
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`
   return `${Math.floor(minutes / (24 * 60))} 天前`
-}
-
-function formatChineseTokens(tokens: number | null): string {
-  if (tokens === null) return '—'
-  if (tokens >= 10_000) {
-    const wan = tokens / 10_000
-    return Number.isInteger(wan) ? `${wan} 万` : `${wan.toFixed(1)} 万`
-  }
-  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`
-  return String(tokens)
 }
 
 function progressPercent(obs: TaskObservation): number | null {
@@ -707,6 +698,16 @@ export function PlanDag({
                   {DIFF_LABEL[currentDiff]}
                 </span>
               )}
+              <button
+                type="button"
+                className="cwl-dag-detail-close"
+                data-testid="dag-detail-close"
+                aria-label="关闭"
+                title="关闭"
+                onClick={() => setSelected(null)}
+              >
+                ×
+              </button>
             </div>
             {subtitle !== '' ? (
               <div className="cwl-dag-detail-sub">{subtitle}</div>
@@ -735,7 +736,9 @@ export function PlanDag({
               </div>
               <div className="cwl-dag-kv">
                 <span className="cwl-dag-kv-label">本任务 token</span>
-                <span className="cwl-dag-kv-val">{formatChineseTokens(current.tokens)}</span>
+                <span className="cwl-dag-kv-val">
+                  {formatTokens(current.tokens)} / {formatTokens(current.estimateTokens)}
+                </span>
               </div>
               {mergeQueueIndex >= 0 ? (
                 <div className="cwl-dag-kv">
@@ -778,8 +781,29 @@ export function PlanDag({
                 </code>
               </>
             ) : null}
+            <div className="cwl-dag-kvs-extra">
+              <div className="cwl-dag-kv">
+                <span className="cwl-dag-kv-label">会话</span>
+                <span className="cwl-dag-kv-val">{current.sessionId ?? '—'}</span>
+              </div>
+              <div className="cwl-dag-kv">
+                <span className="cwl-dag-kv-label">完成</span>
+                <span className="cwl-dag-kv-val">{formatClock(current.finishedAt, utcOffset)}</span>
+              </div>
+              <div className="cwl-dag-kv">
+                <span className="cwl-dag-kv-label">派发</span>
+                <span className="cwl-dag-kv-val">{current.attempts} 次</span>
+              </div>
+            </div>
             <div className="cwl-dag-footer-links">
-              <button type="button" className="cwl-dag-footer-link" disabled={current.sessionId === null}>
+              <button
+                type="button"
+                className="cwl-dag-footer-link"
+                data-testid="dag-open-session"
+                disabled={current.sessionId === null}
+                title={current.sessionId === null ? '该任务尚未分配会话' : '前往主题页查看会话'}
+                onClick={() => openCoworkPanel('topics')}
+              >
                 打开会话
               </button>
               {currentWorkItem === null ? null : (
@@ -793,7 +817,12 @@ export function PlanDag({
                 </button>
               )}
               {current.status === 'done' || current.status === 'merge_ready' ? (
-                <button type="button" className="cwl-dag-footer-link">
+                <button
+                  type="button"
+                  className="cwl-dag-footer-link"
+                  disabled
+                  title="交接查看器尚未接入"
+                >
                   交接
                 </button>
               ) : null}
