@@ -144,6 +144,41 @@ const W1_DOC = [
   '',
 ].join('\n')
 
+/** scene=work-item-edit（WorkItemDoc.dc.html）：包含快速开始、内联 Mermaid 块与注意事项清单的后续版本。 */
+const W1_EDIT_DOC = [
+  '# 导出数据',
+  '',
+  '导出功能把当前视图的数据保存为 CSV 或 JSON 文件，不改动原始数据。',
+  '',
+  '## 快速开始',
+  '',
+  '1. 打开要导出的列表。',
+  '2. 点击右上角「**导出**」，选择格式。',
+  '3. 文件下载到浏览器的默认目录。',
+  '',
+  '## 文件格式',
+  '',
+  '| 格式 | 编码 | 适合 |',
+  '| --- | --- | --- |',
+  '| CSV | UTF-8 带 BOM | Excel、表格工具 |',
+  '| JSON | UTF-8 | 程序处理 |',
+  '',
+  '## 导出流程',
+  '',
+  '```mermaid',
+  'flowchart LR',
+  '  选择范围 --> 选择格式 --> 后台生成 --> 下载',
+  '```',
+  '',
+  '大文件会在后台生成，完成后通过邮件提醒你。',
+  '',
+  '## 注意事项',
+  '',
+  '- [x] 超过 10 万行时分批导出',
+  '- [ ] 补充权限说明',
+  '',
+].join('\n')
+
 const W2_SUGGEST_QUOTE = 'D --> F[站内通知]'
 const W2_DIAGRAM_REVISIONS = [
   [
@@ -1090,14 +1125,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await reconciler.reconcile({ dryRun: false })
     const itemNow = ports.clock.now()
+    const isEditScene = designScene() === 'work-item-edit'
+    const w1Text = isEditScene ? W1_EDIT_DOC : W1_DOC
     await linkWorkItem('T5', {
       workItemId: W1_ID,
       planId: PLAN_ID,
       taskId: 'T5',
-      title: '导出文档',
+      title: isEditScene ? '导出功能使用说明' : '导出文档',
       path: 'docs/export.md',
       kind: 'markdown',
-      text: W1_DOC,
+      text: w1Text,
       revision: 1,
       createdAt: itemNow,
       updatedAt: itemNow,
@@ -1107,7 +1144,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       await workItems.revise({
         workItemId: W1_ID,
         baseRevision: revision - 1,
-        text: revision % 2 === 0 ? `${W1_DOC}\n` : W1_DOC,
+        text: revision % 2 === 0 ? `${w1Text}\n` : w1Text,
         source: 'user',
       })
     }
@@ -1144,37 +1181,74 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       updatedAt: itemNow,
     })
 
-    // W1 批注 + 回复 + 建议：一条批注，两处建议（新增 BOM 说明、邮件改站内通知）。
-    const bomAt = W1_DOC.indexOf(W1_QUOTE_BOM)
-    const mailAt = W1_DOC.indexOf(W1_QUOTE_MAIL)
-    const tableTailAt = W1_DOC.indexOf(W1_QUOTE_TABLE_TAIL)
-    const { threadId: w1Thread } = await workItems.addAnnotation({
-      workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
-      body: '为什么要带 BOM？补一句说明。',
-      author: 'user',
-    })
-    await workItems.reply({
-      threadId: w1Thread,
-      body: '已补充，见表格下方建议。',
-      author: 'topic',
-    })
-    await workItems.propose({
-      workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, tableTailAt, tableTailAt + W1_QUOTE_TABLE_TAIL.length, 14),
-      replacement: `${W1_QUOTE_TABLE_TAIL}\n\n${BOM_NOTE}`,
-      author: 'topic',
-      threadId: w1Thread,
-      rationale: '新增 BOM 说明',
-    })
-    await workItems.propose({
-      workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
-      replacement: '站内通知',
-      author: 'topic',
-      threadId: w1Thread,
-      rationale: '「邮件」改为「站内通知」',
-    })
+    // W1 批注 + 回复 + 建议
+    if (isEditScene) {
+      const bomAt = W1_EDIT_DOC.indexOf(W1_QUOTE_BOM)
+      const mailAt = W1_EDIT_DOC.indexOf(W1_QUOTE_MAIL)
+      const resolvedAt = W1_EDIT_DOC.indexOf('超过 10 万行时分批导出')
+      const { threadId: doneThread } = await workItems.addAnnotation({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_EDIT_DOC, resolvedAt, resolvedAt + '超过 10 万行时分批导出'.length, 14),
+        body: '补一下大文件分批导出的提示。',
+        author: 'user',
+      })
+      await workItems.resolveThread({ threadId: doneThread, resolved: true })
+      ports.clock.set(atLocal(19, 28))
+      await workItems.propose({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_EDIT_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
+        replacement: '站内通知',
+        author: 'topic',
+        threadId: null,
+        rationale: '「邮件」改为「站内通知」：通知方式按产品规范统一。',
+      })
+      ports.clock.set(atLocal(19, 30))
+      const { threadId: w1Thread } = await workItems.addAnnotation({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_EDIT_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
+        body: '为什么要带 BOM？在表格下补一句说明。',
+        author: 'user',
+      })
+      ports.clock.set(atLocal(19, 31))
+      await workItems.reply({
+        threadId: w1Thread,
+        body: 'Excel 打开中文 CSV 需要 BOM，否则会乱码。我在表格下加一句，正在修改。',
+        author: 'topic',
+      })
+      ports.clock.set(itemNow)
+    } else {
+      // 默认场景（WorkItemSidebar）：一条批注，两处建议（新增 BOM 说明、邮件改站内通知）。
+      const bomAt = W1_DOC.indexOf(W1_QUOTE_BOM)
+      const mailAt = W1_DOC.indexOf(W1_QUOTE_MAIL)
+      const tableTailAt = W1_DOC.indexOf(W1_QUOTE_TABLE_TAIL)
+      const { threadId: w1Thread } = await workItems.addAnnotation({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
+        body: '为什么要带 BOM？补一句说明。',
+        author: 'user',
+      })
+      await workItems.reply({
+        threadId: w1Thread,
+        body: '已补充，见表格下方建议。',
+        author: 'topic',
+      })
+      await workItems.propose({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_DOC, tableTailAt, tableTailAt + W1_QUOTE_TABLE_TAIL.length, 14),
+        replacement: `${W1_QUOTE_TABLE_TAIL}\n\n${BOM_NOTE}`,
+        author: 'topic',
+        threadId: w1Thread,
+        rationale: '新增 BOM 说明',
+      })
+      await workItems.propose({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
+        replacement: '站内通知',
+        author: 'topic',
+        threadId: w1Thread,
+        rationale: '「邮件」改为「站内通知」',
+      })
+    }
 
     // W2 图表节点批注 + 文字建议
     const diagSuggestAt = W2_DIAGRAM.indexOf(W2_SUGGEST_QUOTE)
