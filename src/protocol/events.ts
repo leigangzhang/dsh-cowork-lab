@@ -44,7 +44,7 @@ import type { WorkItemEventPayloads } from './work-item.ts'
 
 /**
  * 看门狗对账产生的信号类型；只产生信号，不直接改业务状态。
- * approval_pending（P2 加）：会话挂在宿主审批上；进收件箱并带会话直达入口，不代答、不注入。
+ * approval_pending（P2 加）：会话挂在宿主审批上；进收件箱并带会话直达入口，不自动代答、不注入（1.10.0：用户在收件箱点「允许一次 / 拒绝」时经 decideApproval 转给宿主）。
  */
 export const WATCHDOG_SIGNALS = [
   'approval_pending',

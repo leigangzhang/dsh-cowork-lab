@@ -39,6 +39,7 @@ export interface WorkItemTabProps {
   /** null：只读（没有接上命令）。 */
   readonly actions?: WorkItemActions | null
   readonly task?: WorkItemTaskRef | null
+  readonly topicTitle?: string | null
   readonly utcOffsetMinutes?: number
   readonly initialMode?: WorkItemMode
   readonly onBack?: (() => void) | null
@@ -48,6 +49,7 @@ export function WorkItemTab({
   view,
   actions = null,
   task = null,
+  topicTitle = null,
   utcOffsetMinutes = 0,
   initialMode = 'read',
   onBack = null,
@@ -111,56 +113,65 @@ export function WorkItemTab({
       data-threads={showThreads ? 'shown' : 'hidden'}
       data-suggestions={pendingSuggestions}
     >
-      <header className="cwl-work-item-head">
-        <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
-          <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
-          <span className="cwl-work-item-crumb-rest">
-            {'\u00a0· 工作项'}
-            {task === null ? ' · 手动打开' : ` · ${task.title} ${task.taskId}`}
-          </span>
-        </p>
-        <div className="cwl-work-item-tools">
-          {diagram || canvas ? null : (
-            <div className="cwl-work-item-modes" role="tablist" aria-label="文档视图">
-              {WORK_ITEM_MODES.map((entry) => (
-                  <Button
-                    key={entry.id}
-                    role="tab"
-                    variant="ghost"
-                    className="cwl-btn cwl-work-item-mode"
-                    testId={`work-item-mode-${entry.id}`}
-                    ariaSelected={mode === entry.id}
-                    onClick={() => setMode(entry.id)}
-                  >
-                    {entry.label}
-                  </Button>
-                ))}
-            </div>
-          )}
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-work-item-threads"
-            testId="work-item-thread-count"
-            ariaPressed={showThreads}
-            onClick={() => setShowThreads((value) => !value)}
-          >
-            批注 {openThreads}
-          </Button>
-          <Button
-            variant="primary"
-            className="cwl-btn cwl-work-item-confirm"
-            testId="work-item-confirm"
-            disabled={actions === null || confirmed || confirming}
-            onClick={confirm}
-          >
-            {confirmed ? '已确认' : '确认'}
-          </Button>
-        </div>
-      </header>
+      {diagram ? null : (
+        <header className="cwl-work-item-head">
+          <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
+            <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
+            <span className="cwl-work-item-crumb-rest">
+              {'\u00a0· 工作项'}
+              {task === null ? ' · 手动打开' : ` · ${task.title} ${task.taskId}`}
+            </span>
+          </p>
+          <div className="cwl-work-item-tools">
+            {canvas ? null : (
+              <div className="cwl-work-item-modes" role="tablist" aria-label="文档视图">
+                {WORK_ITEM_MODES.map((entry) => (
+                    <Button
+                      key={entry.id}
+                      role="tab"
+                      variant="ghost"
+                      className="cwl-btn cwl-work-item-mode"
+                      testId={`work-item-mode-${entry.id}`}
+                      ariaSelected={mode === entry.id}
+                      onClick={() => setMode(entry.id)}
+                    >
+                      {entry.label}
+                    </Button>
+                  ))}
+              </div>
+            )}
+            <Button
+              variant="secondary"
+              className="cwl-btn cwl-work-item-threads"
+              testId="work-item-thread-count"
+              ariaPressed={showThreads}
+              onClick={() => setShowThreads((value) => !value)}
+            >
+              批注 {openThreads}
+            </Button>
+            <Button
+              variant="primary"
+              className="cwl-btn cwl-work-item-confirm"
+              testId="work-item-confirm"
+              disabled={actions === null || confirmed || confirming}
+              onClick={confirm}
+            >
+              {confirmed ? '已确认' : '确认'}
+            </Button>
+          </div>
+        </header>
+      )}
       {error === null ? null : <p className="cwl-work-item-error" role="alert" data-testid="work-item-error">{error}</p>}
       {diagram ? (
         <div className="cwl-work-item-body cwl-work-item-body-diagram" data-testid="work-item-body">
-          <DiagramView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+          <DiagramView
+            view={view}
+            actions={actions}
+            topicTitle={topicTitle}
+            showThreads={showThreads}
+            onToggleThreads={() => setShowThreads((value) => !value)}
+            utcOffsetMinutes={utcOffsetMinutes}
+          />
         </div>
       ) : canvas ? (
         <div className="cwl-work-item-body cwl-work-item-body-canvas" data-testid="work-item-body">
@@ -177,10 +188,12 @@ export function WorkItemTab({
           )}
         </div>
       )}
-      <footer className="cwl-work-item-foot">
-        <span className="cwl-wil-live" aria-hidden="true" />
-        <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
-      </footer>
+      {diagram ? null : (
+        <footer className="cwl-work-item-foot">
+          <span className="cwl-wil-live" aria-hidden="true" />
+          <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
+        </footer>
+      )}
     </section>
   )
 }

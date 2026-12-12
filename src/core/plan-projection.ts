@@ -25,7 +25,7 @@
  * | assignment.progress | lastProgressAt = 载荷 at；state 为 dispatched 时改为 running 并 startedAt = 载荷 at；tokensAtStart 为 null 且载荷 sessionTokens 非 null 时记下；P3：载荷 sessionTokens 非 null 时 tokensAtEnd = sessionTokens（最近读数）；已 released 则抛错；P8（1.8.0）：载荷带 progress 时 assignment.progress = 它 |
  * | assignment.released | state = released；P3：releasedAt = at；已 released 则抛错 |
  * | inbox.item_added | 插入 item |
- * | inbox.item_resolved | resolvedAt = at；已 resolved 则抛错 |
+ * | inbox.item_resolved | resolvedAt = at，resolution 按载荷字符串在第一个「：」处拆成 { actionId, note }（没有则 note = null）；已 resolved 则抛错 |
  * | project.run_params_changed | P7（1.5.0）：projectRunParams = 载荷 runParams（整体替换） |
  * | plan.deadline_changed | P8（1.7.0）：deadline、rev 取载荷，updatedAt = at；计划不存在则抛错 |
  * | host.suspended | P7（1.4.0）：to > from 时 { from, to } 追加到 suspensions（按 seq 顺序）；否则无 |
@@ -300,7 +300,15 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
         if (current.resolvedAt !== null) {
           throw new ProjectionError(event.seq, '收件箱条目已经解决')
         }
-        inbox.set(event.payload.itemId, { ...current, resolvedAt: event.at })
+        const { resolution } = event.payload
+        const split = resolution.indexOf('：')
+        inbox.set(event.payload.itemId, {
+          ...current,
+          resolvedAt: event.at,
+          resolution: split < 0
+            ? { actionId: resolution, note: null }
+            : { actionId: resolution.slice(0, split), note: resolution.slice(split + 1) },
+        })
         break
       }
       case 'plan.run_params_changed': {
