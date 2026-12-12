@@ -24,10 +24,12 @@ import {
   activityEntries,
   anchorFromRange,
   createInboxResolver,
+  createMemoryCommands,
   createMergeFlow,
   createInterjections,
   createDecisions,
   projectDecisions,
+  projectMemoryView,
   runParamChanges,
   type RunParamChange,
   projectRunParamsDefaults,
@@ -55,6 +57,7 @@ import {
   studioEntries,
   workItemView,
   type InboxResolver,
+  type MemoryCommands,
   type PatchCommands,
   type PlanStore,
   type Projection,
@@ -79,6 +82,7 @@ import {
   type PlanPatch,
   type Policy,
   type ProjectId,
+  type ProjectMemoryView,
   type RunParams,
   type RuntimeView,
   type SessionId,
@@ -490,6 +494,10 @@ export interface LiveCore {
   decisions(): Promise<readonly DecisionRecord[]>
   /** P7（1.6.0）：运行参数变更记录（新的在前），项目记忆里列出。 */
   runParamChanges(): Promise<readonly RunParamChange[]>
+  /** P8（1.7.0）：项目记忆（GET /memory 原型）：规则来源与送达、约定与所有权、计划摘要。 */
+  memory(): Promise<ProjectMemoryView>
+  /** P8（1.7.0）：「新增规则」等命令（POST /memory/... 原型）。 */
+  readonly memoryCommands: MemoryCommands
   /** 撤回一条插话（P7，POST /interjections/:id/revoke 的原型）；不能撤回时返回原因文本，成功为 null。 */
   revokeInterjection(interjectionId: string): Promise<string | null>
 }
@@ -589,6 +597,15 @@ export function createLiveCore(
     newInboxItemId,
   })
   const runParams = createRunParamsCommand({ projectId: PROJECT_ID, ports, store })
+  let policySeq = 0
+  let conventionSeq = 0
+  const memoryCommands = createMemoryCommands({
+    projectId: PROJECT_ID,
+    ports,
+    store,
+    newPolicyId: () => `P${++policySeq}`,
+    newConventionId: () => `CV${++conventionSeq}`,
+  })
 
   /** 补丁应用后给被取消任务的主题会话 steer 一句；投递失败吞掉，不回滚补丁。 */
   const notifyCancelled = async (patch: PlanPatch, toRev: number, sinceSeq: number): Promise<void> => {
@@ -1365,6 +1382,16 @@ export function createLiveCore(
     async runParamChanges() {
       return runParamChanges(await ports.events.read())
     },
+
+    async memory() {
+      return projectMemoryView({
+        now: ports.clock.now(),
+        projection: await store.snapshot(),
+        events: await ports.events.read(),
+      })
+    },
+
+    memoryCommands,
 
     async decisions() {
       const records = [...projectDecisions(await ports.events.read()).values()]

@@ -7,7 +7,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactElement } from 're
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { ActivityEntry, DecisionRecord } from '../../../src/protocol/index.ts'
-import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
+import { DEFAULT_RUN_PARAMS, type ProjectMemoryView } from '../../../src/protocol/index.ts'
 import { effectiveRunParams, projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
 import { coworkPanelNavigation, mainAreaNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
@@ -66,6 +66,8 @@ export function CoworkPanel({
     taskId: '',
     nonce: 0,
   })
+  /** 项目记忆的「打开运行参数」：切到计划页，并让 RunParamsCard 打开编辑弹窗。 */
+  const [runParamsOpen, setRunParamsOpen] = useState(0)
   const focusInboxItem = (itemId: string): void => {
     setActive('plan')
     window.setTimeout(() => {
@@ -160,6 +162,8 @@ export function CoworkPanel({
                 <RunParamsCard
                   plan={livePlan}
                   defaults={defaults}
+                  openRequest={runParamsOpen}
+                  onOpenRequestHandled={() => setRunParamsOpen(0)}
                   onSave={(patch) => live.setRunParams(livePlan.planId, patch)}
                   onSaveDefaults={(patch) => live.setProjectRunParams(patch)}
                 />
@@ -188,7 +192,22 @@ export function CoworkPanel({
         })() : null}
         {tab.id === 'plan' && demo !== null ? <Inbox items={demo.inbox} /> : null}
         {tab.id === 'memory' && live !== null && liveState.loaded ? (
-          <LiveProjectMemory live={live} projection={liveState.projection} emptyText={tab.empty} />
+          <LiveProjectMemory
+            live={live}
+            projection={liveState.projection}
+            emptyText={tab.empty}
+            utcOffsetMinutes={livePlan === null
+              ? DEFAULT_RUN_PARAMS.utcOffsetMinutes
+              : effectiveRunParams(
+                projectRunParamsDefaults(liveState.projection.projectRunParams),
+                livePlan,
+              ).params.utcOffsetMinutes}
+            onOpenRunParams={() => {
+              setActive('plan')
+              setRunParamsOpen((value) => value + 1)
+            }}
+            onOpenMasterSession={() => mainAreaNavigation.open('chat')}
+          />
         ) : null}
         {tab.id === 'work-items' && live !== null ? (
           <WorkItemList live={live} projection={liveState.projection} emptyText={tab.empty} />
@@ -295,20 +314,33 @@ function PlanNotifications({
   )
 }
 
-/** 项目记忆（live）：规则来自本地投影；决策记录（P7）按 seq 重读 live.decisions()。 */
+/** 项目记忆（live）：GET /memory 的视图 + 决策记录（P7）+ 运行参数变更记录（P7）。 */
 function LiveProjectMemory({
   live,
   projection,
   emptyText,
+  utcOffsetMinutes,
+  onOpenRunParams,
+  onOpenMasterSession,
 }: {
   readonly live: LiveCore
   readonly projection: Projection
   readonly emptyText: string
-}): ReactElement {
+  readonly utcOffsetMinutes: number
+  readonly onOpenRunParams: () => void
+  readonly onOpenMasterSession: () => void
+}): ReactElement | null {
+  const [memory, setMemory] = useState<ProjectMemoryView | null>(null)
   const [decisions, setDecisions] = useState<readonly DecisionRecord[]>([])
   const [changes, setChanges] = useState<readonly RunParamChange[]>([])
   useEffect(() => {
     let alive = true
+    void live.memory().then(
+      (loaded) => {
+        if (alive) setMemory(loaded)
+      },
+      (reason: unknown) => console.error('项目记忆读取失败', reason),
+    )
     void live.decisions().then(
       (loaded) => {
         if (alive) setDecisions(loaded)
@@ -325,12 +357,21 @@ function LiveProjectMemory({
       alive = false
     }
   }, [live, projection.seq])
+  if (memory === null) return null
   return (
     <ProjectMemory
       plans={[...projection.plans.values()]}
+      memory={memory}
       emptyText={emptyText}
       decisions={decisions}
       runParamChanges={changes}
+      utcOffsetMinutes={utcOffsetMinutes}
+      onOpenRunParams={onOpenRunParams}
+      onOpenMasterSession={onOpenMasterSession}
+      onAddRule={async (text) => {
+        const result = await live.memoryCommands.addPolicy({ text })
+        return result.ok
+      }}
       onOpenDecision={(record) => {
         void live.workItem(record.workItemId).then((view) => {
           openWorkItem(record.workItemId, view?.item.title ?? record.title)

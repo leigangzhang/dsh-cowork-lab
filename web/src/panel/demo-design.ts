@@ -20,6 +20,7 @@ import {
   createDecisions,
   createInboxResolver,
   createInterjections,
+  createMemoryCommands,
   createMergeFlow,
   createOrchestrator,
   createPatchCommands,
@@ -35,6 +36,7 @@ import {
   InterjectionError,
   patchNotices,
   projectDecisions,
+  projectMemoryView,
   projectRunParamsDefaults,
   projectStudioAssets,
   projectWorkItems,
@@ -56,6 +58,7 @@ import {
   type ElementSuggestion,
   type FeatureDraft,
   type InboxItemId,
+  type Interjection,
   type IsoTime,
   type PlanDraft,
   type PlanPatch,
@@ -638,6 +641,15 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     newInboxItemId,
   })
   const runParams = createRunParamsCommand({ projectId: PROJECT_ID, ports, store })
+  let policySeq = 0
+  let conventionSeq = 0
+  const memoryCommands = createMemoryCommands({
+    projectId: PROJECT_ID,
+    ports,
+    store,
+    newPolicyId: () => `P${++policySeq}`,
+    newConventionId: () => `CV${++conventionSeq}`,
+  })
 
   const notifyCancelled = async (patch: PlanPatch, toRev: number, sinceSeq: number): Promise<void> => {
     const events = await ports.events.read(sinceSeq)
@@ -756,7 +768,27 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
   }
 
   const runSeed = async (): Promise<number> => {
+    // 17:00–17:35 项目默认的历史调整：项目记忆「变更记录」9 条 = 这 8 条 + 18:00 的最终值。
+    // 只改事件历史，最终值仍是设计稿的 Settings 值，计划页/甘特不受影响。
+    ports.clock.set(atLocal(17, 0))
+    await runParams.setProjectDefaults({ maxActiveTopics: 2 })
+    ports.clock.set(atLocal(17, 5))
+    await runParams.setProjectDefaults({ maxActiveTopics: 3 })
+    ports.clock.set(atLocal(17, 10))
+    await runParams.setProjectDefaults({ watchdogTickSeconds: 90 })
+    ports.clock.set(atLocal(17, 15))
+    await runParams.setProjectDefaults({ watchdogTickSeconds: 120 })
+    ports.clock.set(atLocal(17, 20))
+    await runParams.setProjectDefaults({ watchdogTickSeconds: 60 })
+    ports.clock.set(atLocal(17, 25))
+    await runParams.setProjectDefaults({ autonomy: 'auto' })
+    ports.clock.set(atLocal(17, 30))
+    await runParams.setProjectDefaults({ autonomy: 'manual' })
+    ports.clock.set(atLocal(17, 35))
+    await runParams.setProjectDefaults({ budgets: { ...DEFAULT_RUN_PARAMS.budgets, maxReplans: 3 } })
+
     // 18:00 项目级运行参数默认（Settings 设计稿）
+    ports.clock.set(atLocal(18, 0))
     await runParams.setProjectDefaults({
       maxActiveTopics: 3,
       featureBindsTopic: true,
@@ -837,6 +869,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       text: '每个 PR 合并前跑 npm run check',
       enforcedBy: null,
       createdAt: ports.clock.now(),
+      check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check' },
     }, false)
 
     // 18:31 派发 T1（后端 export API：无会话 → rotate 第 1 次）；其余主题暂忙，稍后按设计稿时刻开工
@@ -929,14 +962,71 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await reconciler.reconcile({ dryRun: false })
 
-    // 19:04 规则 r2（锁定子代理模型为 deepseek-flash），计划版本升至 v2
+    // 19:04 用户插话「以后子代理除了 reviewer 只用 deepseek-flash。」，master 措辞成规则 r2
+    // （锁定子代理模型），计划版本升至 v2。核心的 interject 用原话直接当规则文本，这里按设计稿
+    // 分别记录 master 措辞后的规则与用户原话，两条事件仍走同一个投影。
     ports.clock.set(atLocal(19, 4))
-    await appendPolicy({
+    const planAtR2 = (await store.snapshot()).plans.get(PLAN_ID)
+    if (planAtR2 === undefined) throw new Error(`design 种子计划不存在：${PLAN_ID}`)
+    const r2At = ports.clock.now()
+    const policyR2: Policy = {
       policyId: 'r2',
       text: '派生子代理时，除 reviewer 外只用 deepseek-flash',
       enforcedBy: 'subagentModel',
-      createdAt: ports.clock.now(),
+      createdAt: r2At,
+    }
+    const interjectionR2: Interjection = {
+      interjectionId: `J${++interjectionSeq}`,
+      planId: PLAN_ID,
+      kind: 'policy',
+      text: '以后子代理除了 reviewer 只用 deepseek-flash。',
+      taskId: null,
+      effect: { kind: 'policy_added', policyId: policyR2.policyId },
+      createdAt: r2At,
+      sessionId: MASTER.sessionId,
+    }
+    const r2Events = await ports.events.append([
+      {
+        at: r2At,
+        projectId: PROJECT_ID,
+        type: 'plan.policy_changed',
+        actor: 'master',
+        payload: {
+          planId: PLAN_ID,
+          rev: planAtR2.rev + 1,
+          policiesRev: planAtR2.policiesRev + 1,
+          added: policyR2,
+          removedPolicyId: null,
+        },
+      },
+      {
+        at: r2At,
+        projectId: PROJECT_ID,
+        type: 'interjection.classified',
+        actor: 'master',
+        payload: { interjection: interjectionR2 },
+      },
+    ])
+    for (const event of r2Events) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    // 19:10 项目约定 4 条（项目记忆「约定与所有权」的计数与设计稿一致）
+    ports.clock.set(atLocal(19, 10))
+    await memoryCommands.addConvention({
+      text: 'schema.ts 归后端主题，前端只读',
+      paths: ['src/store/schema.ts'],
+      topicId: TOPIC_API_ID,
     })
+    await memoryCommands.addConvention({
+      text: '导出文档放 docs/export.md',
+      paths: ['docs/export.md'],
+      topicId: TOPIC_DOC_ID,
+    })
+    await memoryCommands.addConvention({
+      text: '导出按钮的样式改动先对设计稿',
+      paths: ['web/src/export/'],
+      topicId: TOPIC_UI_ID,
+    })
+    await memoryCommands.addConvention({ text: '计划补丁先提案，批准后再应用', paths: [] })
 
     // 19:12 看门狗复查（T5 询问 10 分钟无回应 → suspect 进收件箱，12 分钟前）+ 创建 3 个工作项及批注建议
     ports.clock.set(atLocal(19, 12))
@@ -1172,8 +1262,22 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await orchestrator.recordReview('T2', 'pass', '评审通过，合并队列第 1 位')
 
-    // 19:24 固定设计稿时刻
+    // 19:24 固定设计稿时刻；同一时刻释放 T5 的无响应会话（session_lost）。
+    // 任务仍是 suspect、收件箱条目保留，用时还是 44/40；项目记忆的「在跑会话」从 3 回到 2，
+    // r2 的送达与设计稿一样是 2/2。
     ports.clock.set(atLocal(19, 24))
+    const t5Assignment = [...(await store.snapshot()).assignments.values()].find(
+      (assignment) => assignment.taskId === 'T5' && assignment.state !== 'released',
+    )
+    if (t5Assignment === undefined) throw new Error('design 种子 T5 的在途 assignment 不存在')
+    const t5Released = await ports.events.append([{
+      at: ports.clock.now(),
+      projectId: PROJECT_ID,
+      type: 'assignment.released',
+      actor: 'watchdog',
+      payload: { assignmentId: t5Assignment.assignmentId, reason: 'session_lost' },
+    }])
+    for (const event of t5Released) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     return ports.events.head()
   }
 
@@ -1325,6 +1429,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     async runParamChanges() {
       return runParamChanges(await ports.events.read())
     },
+
+    async memory() {
+      return projectMemoryView({
+        now: ports.clock.now(),
+        projection: await store.snapshot(),
+        events: await ports.events.read(),
+      })
+    },
+
+    memoryCommands,
 
     async decisions() {
       const records = [...projectDecisions(await ports.events.read()).values()]
