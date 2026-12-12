@@ -31,4 +31,4 @@
 | 07:14 | Gemini 5 小时余量 9%，每周 38%；Antigravity 仍在做第二批（work-item-edit、studio、canvas）。开始派 DSH 做 memory |
 | 07:15 | DSH 会话 29de8a84 开工 memory（工作树 dsh-memory，分支 dsh/memory-1） |
 | 07:16 | Antigravity 第二批开出 PR：#24 studio 28.26/43.6、#25 canvas 4.75/26.4、#26 work-item-edit 6.32/37.6（数字是它报的，未复跑）。都超上限，不合并，返工意见已写在各 PR |
-| 07:18 | Gemini 5 小时余量 9%（三页从 17:00 起用掉约 8 个点）；10:20 刷新后派返工 |
+| 07:18 | Gemini 5 小时余量 9%（07:04 为 17%，第二批收尾用掉约 8 个点）；10:20 刷新后派返工 |
