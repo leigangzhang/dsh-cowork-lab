@@ -18,7 +18,12 @@ import type { TopicDirectory } from '../../../src/ports/index.ts'
 
 export class MemoryTopicDirectory implements TopicDirectory {
   readonly topics = new Map<TopicId, TopicProfile>()
+  readonly runtimeOverrides = new Map<TopicId, Partial<TopicRuntime>>()
   #nextId = 1
+
+  seed(profile: TopicProfile): void {
+    this.topics.set(profile.topicId, profile)
+  }
 
   async list(): Promise<readonly TopicProfile[]> {
     return [...this.topics.values()]
@@ -32,6 +37,7 @@ export class MemoryTopicDirectory implements TopicDirectory {
       contextTokens: null,
       contextWindow: null,
       inFlightPaths: [],
+      ...(this.runtimeOverrides.get(topic.topicId) ?? {}),
     }))
   }
 

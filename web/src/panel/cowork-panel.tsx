@@ -54,7 +54,13 @@ export function CoworkPanel({
   const liveState = useLivePanel(stream, live)
   const livePlan = liveState.loaded ? pickPlan(liveState.projection) : null
   const livePlanView = live !== null && livePlan !== null
-    ? planViewData(liveState.projection, livePlan.planId, live.now())
+    ? planViewData(
+      liveState.projection,
+      livePlan.planId,
+      live.now(),
+      liveState.projection.suspensions,
+      liveState.runtime,
+    )
     : null
   const [focusTask, setFocusTask] = useState<{ readonly taskId: string; readonly nonce: number }>({
     taskId: '',

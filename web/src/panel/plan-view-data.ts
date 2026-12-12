@@ -6,22 +6,25 @@
  * - 宿主睡眠区间（host.suspended）P7（1.4.0）起在投影里（projection.suspensions，GET /snapshot 带 suspensions），缺省就用它。
  */
 import {
-  SIZE_ESTIMATE_MINUTES,
   type Assignment,
   type Feature,
+  type FeatureId,
   type InboxItem,
   type IsoTime,
   type MessagePriority,
   type PatchProposal,
   type Plan,
   type PlanId,
+  type RuntimeView,
   type Task,
   type TaskId,
   type TaskStatus,
+  type TopicView,
 } from '../../../src/protocol/index.ts'
 import {
   ganttLayout,
   observePlan,
+  taskEstimateMinutes,
   taskPredecessors,
   type PlanObservation,
   type Projection,
@@ -56,6 +59,8 @@ export interface PlanViewData {
   readonly criticalPath: readonly TaskId[]
   /** P7：预计完成时间（来自 ganttLayout.to，没有任务条时为 null）。 */
   readonly estimatedFinishAt: IsoTime | null
+  /** P8（1.7.0）：按 Feature.topicId 对应的运行态主题（续 N、上下文用量、主题标题）。 */
+  readonly topicByFeature: ReadonlyMap<FeatureId, TopicView>
 }
 
 const PRIORITY_RANK: Readonly<Record<MessagePriority, number>> = { urgent: 0, high: 1, normal: 2, low: 3 }
@@ -73,7 +78,7 @@ export function computeCriticalPath(
   const weight = new Map<TaskId, number>()
   for (const task of activeTasks) {
     const obs = obsById.get(task.taskId)
-    const est = SIZE_ESTIMATE_MINUTES[task.contract.estimate.size]
+    const est = obs?.estimateMinutes ?? taskEstimateMinutes(task.contract.estimate)
     const w = task.status === 'done'
       ? Math.max(1, obs?.activeMinutes ?? est)
       : Math.max(est, obs?.activeMinutes ?? 0)
@@ -124,6 +129,7 @@ export function planViewData(
   planId: PlanId,
   now: IsoTime,
   suspensions: readonly Suspension[] = projection.suspensions,
+  runtime: RuntimeView | null = null,
 ): PlanViewData | null {
   const plan = projection.plans.get(planId)
   if (plan === undefined) return null
@@ -156,6 +162,16 @@ export function planViewData(
   const hasBars = gantt.rows.some((row) => row.bar !== null)
   const estimatedFinishAt = hasBars ? gantt.to : null
 
+  const topicByFeature = new Map<FeatureId, TopicView>()
+  if (runtime !== null) {
+    const topicById = new Map(runtime.topics.map((topic) => [topic.topicId, topic]))
+    for (const feature of features) {
+      if (feature.topicId === null) continue
+      const topic = topicById.get(feature.topicId)
+      if (topic !== undefined) topicByFeature.set(feature.featureId, topic)
+    }
+  }
+
   return {
     plan,
     features,
@@ -167,6 +183,49 @@ export function planViewData(
     pendingInboxByTask,
     criticalPath,
     estimatedFinishAt,
+    topicByFeature,
+  }
+}
+
+export type PlanListFilterId = 'all' | 'active' | 'review' | 'attention' | 'waiting' | 'done'
+
+export interface TaskListDisplay {
+  readonly label: string
+  readonly tone: ChipTone
+  /** 列表筛选归类；cancelled 不进子筛选（只在「全部」里出现）。 */
+  readonly filter: Exclude<PlanListFilterId, 'all'> | null
+  /** 列表行高亮与蓝色进度条（进行中 / 合并中）。 */
+  readonly running: boolean
+}
+
+/** 列表视图的状态文案、色调与筛选归类（由 TaskStatus + 待处理收件箱推出，不改核心 counts）。 */
+export function taskListDisplay(status: TaskStatus, pendingInbox: InboxItem | null): TaskListDisplay {
+  switch (status) {
+    case 'done':
+      return { label: '已合并', tone: 'ok', filter: 'done', running: false }
+    case 'merge_ready':
+      return { label: '合并中', tone: 'accent', filter: 'active', running: true }
+    case 'reserved':
+    case 'dispatched':
+    case 'running':
+      return { label: '进行中', tone: 'accent', filter: 'active', running: true }
+    case 'blocked':
+      return pendingInbox !== null
+        ? { label: '冲突 · 待审核', tone: 'danger', filter: 'review', running: false }
+        : { label: '受阻', tone: 'warn', filter: 'attention', running: false }
+    case 'suspect':
+      return { label: '无响应', tone: 'warn', filter: 'attention', running: false }
+    case 'reported':
+      return { label: '已上报', tone: 'model', filter: 'review', running: false }
+    case 'in_review':
+      return { label: '评审中', tone: 'model', filter: 'review', running: false }
+    case 'replanning':
+      return { label: '重规划', tone: 'warn', filter: 'attention', running: false }
+    case 'pending':
+    case 'ready':
+      return { label: '排队', tone: 'neutral', filter: 'waiting', running: false }
+    case 'cancelled':
+      return { label: '已取消', tone: 'neutral', filter: null, running: false }
   }
 }
 

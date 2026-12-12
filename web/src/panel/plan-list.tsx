@@ -17,14 +17,11 @@ import { Fragment, useEffect, useMemo, useState, type ReactElement } from 'react
 import { createPortal } from 'react-dom'
 import {
   DEFAULT_RUN_PARAMS,
-  SIZE_ESTIMATE_MINUTES,
-  TASK_ACTIVE_STATUSES,
   TASK_STATUSES,
   type FeatureId,
   type IsoTime,
   type Task,
   type TaskId,
-  type TaskStatus,
 } from '../../../src/protocol/index.ts'
 import { effectiveRunParams, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
 import { openWorkItem } from '../host/host-sim.ts'
@@ -34,37 +31,28 @@ import {
   formatClock,
   formatMinutes,
   formatTokens,
-  TASK_STATUS_LABEL,
-  TASK_STATUS_TONE,
+  taskListDisplay,
+  type PlanListFilterId,
   type PlanViewData,
 } from './plan-view-data.ts'
 import { ensurePlanListStyles } from './plan-list-styles.ts'
 
 ensurePlanListStyles()
 
-const FILTERS = [
+const FILTERS: ReadonlyArray<{ readonly id: PlanListFilterId; readonly label: string }> = [
   { id: 'all', label: '全部' },
   { id: 'active', label: '运行中' },
   { id: 'review', label: '待你审核' },
   { id: 'attention', label: '异常' },
   { id: 'waiting', label: '排队' },
   { id: 'done', label: '已完成' },
-] as const
-type TaskFilter = (typeof FILTERS)[number]['id']
+]
+type TaskFilter = PlanListFilterId
 
-const FILTER_STATUSES: Readonly<Record<Exclude<TaskFilter, 'all'>, ReadonlySet<TaskStatus>>> = {
-  active: new Set(['reserved', 'dispatched', 'running']),
-  review: new Set(['reported', 'in_review', 'merge_ready']),
-  attention: new Set(['blocked', 'suspect', 'replanning']),
-  waiting: new Set(['pending', 'ready']),
-  done: new Set(['done']),
-}
-
-const ACTIVE_STATUS_SET: ReadonlySet<TaskStatus> = new Set(TASK_ACTIVE_STATUSES)
-
-function matchesFilter(filter: TaskFilter, status: TaskStatus): boolean {
-  if (filter === 'all') return true
-  return FILTER_STATUSES[filter].has(status)
+function latestIso(first: IsoTime | null, second: IsoTime | null): IsoTime | null {
+  if (first === null) return second
+  if (second === null) return first
+  return Date.parse(second) > Date.parse(first) ? second : first
 }
 
 type SortKey = 'taskId' | 'status' | 'active'
@@ -245,25 +233,31 @@ export function PlanList({
     )
   }
 
-  const counts = data.observation.counts
-  const filterCounts: Readonly<Record<TaskFilter, number>> = {
-    all: counts.total,
-    active: counts.active,
-    review: counts.review,
-    attention: counts.attention,
-    waiting: counts.waiting,
-    done: counts.done,
+  const filterCounts: Record<TaskFilter, number> = {
+    all: data.tasks.length,
+    active: 0,
+    review: 0,
+    attention: 0,
+    waiting: 0,
+    done: 0,
+  }
+  for (const task of data.tasks) {
+    const bucket = taskListDisplay(task.status, data.pendingInboxByTask.get(task.taskId) ?? null).filter
+    if (bucket !== null) filterCounts[bucket] += 1
   }
   const needle = query.trim().toLowerCase()
   const matchesTask = (task: Task, groupTitle: string): boolean => {
-    if (!matchesFilter(filter, task.status)) return false
+    const display = taskListDisplay(task.status, data.pendingInboxByTask.get(task.taskId) ?? null)
+    if (filter !== 'all' && display.filter !== filter) return false
     if (criticalOnly && !criticalSet.has(task.taskId)) return false
     if (needle.length === 0) return true
     const obs = observations.get(task.taskId)
+    const topicTitle = data.topicByFeature.get(task.featureId)?.title ?? ''
     const haystack = [
       task.taskId,
       obs?.title ?? task.title,
       groupTitle,
+      topicTitle,
       obs?.topicId ?? '',
       ...task.contract.inScope,
     ]
@@ -337,7 +331,7 @@ export function PlanList({
     const observation = observations.get(task.taskId)
     if (observation === undefined) return null
     const expanded = expandedTaskId === task.taskId
-    const estimateMinutes = SIZE_ESTIMATE_MINUTES[task.contract.estimate.size]
+    const estimateMinutes = observation.estimateMinutes
     const overEstimate = observation.activeMinutes !== null
       && observation.activeMinutes > estimateMinutes
     const dependencyText = (predecessors.get(task.taskId) ?? [])
@@ -346,10 +340,12 @@ export function PlanList({
     const workItemId = task.workItemId
     const sessionId = observation.sessionId
     const pendingInbox = data.pendingInboxByTask.get(task.taskId) ?? null
+    const display = taskListDisplay(observation.status, pendingInbox)
+    const topic = data.topicByFeature.get(task.featureId) ?? null
     const onCritical = criticalSet.has(task.taskId)
     const succText = (successors.get(task.taskId) ?? []).join('、') || '—'
-    const tone = TASK_STATUS_TONE[observation.status]
-    const isRunning = ACTIVE_STATUS_SET.has(observation.status)
+    const tone = display.tone
+    const isRunning = display.running
     const isWaiting = observation.status === 'pending' || observation.status === 'ready'
     const showMeter = observation.activeMinutes !== null
       && observation.status !== 'done'
@@ -358,9 +354,20 @@ export function PlanList({
       ? 0
       : Math.min(100, Math.round((observation.activeMinutes / estimateMinutes) * 100))
     const meterTone = overEstimate ? 'warn' : isRunning ? 'accent' : 'idle'
+    const contextPct = topic !== null
+      && topic.currentTaskId === task.taskId
+      && observation.status !== 'done'
+      && observation.status !== 'cancelled'
+      && !isWaiting
+      && topic.contextTokens !== null
+      && topic.contextWindow !== null
+      && topic.contextWindow > 0
+      ? Math.min(100, Math.round((topic.contextTokens / topic.contextWindow) * 100))
+      : null
+    const lastUpdatedAt = latestIso(observation.lastProgressAt, pendingInbox?.createdAt ?? null)
     const updatedText = observation.status === 'done' && observation.finishedAt !== null
       ? formatClock(observation.finishedAt, utcOffset)
-      : relativeUpdate(observation.lastProgressAt, data.now)
+      : relativeUpdate(lastUpdatedAt, data.now)
     const hasInboxAction = pendingInbox !== null && onFocusInbox !== undefined
 
     return (
@@ -387,14 +394,15 @@ export function PlanList({
               }}
             >
               {onCritical ? <span className="cwl-pl-cp" aria-hidden="true" /> : null}
-              <span className="cwl-pl-id">{task.taskId}</span>
-              <span className="cwl-pl-title" title={observation.title}>{observation.title}</span>
+              <span className="cwl-pl-title" title={`${task.taskId} ${observation.title}`}>
+                {task.taskId} {observation.title}
+              </span>
             </Button>
           </td>
           <td className="cwl-pl-col-status" data-testid={`plan-list-status-${task.taskId}`}>
             <span className="cwl-pl-status" data-tone={tone}>
               <StatusDot tone={tone} />
-              <span>{TASK_STATUS_LABEL[observation.status]}</span>
+              <span>{display.label}</span>
             </span>
           </td>
           <td
@@ -405,74 +413,83 @@ export function PlanList({
             {dependencyText}
           </td>
           <td className="cwl-pl-col-time">
-            <div className="cwl-pl-time-cell">
-              {showMeter ? (
+            {showMeter ? (
+              <span className="cwl-pl-meter" aria-hidden="true">
+                <span
+                  className="cwl-pl-meter-fill"
+                  data-tone={meterTone}
+                  style={{ width: `${meterPct}%` }}
+                />
+              </span>
+            ) : null}
+            <span className="cwl-pl-sub cwl-pl-time-text" data-over={overEstimate ? 'true' : undefined}>
+              <span
+                className="cwl-pl-time"
+                data-over={overEstimate ? 'true' : undefined}
+                data-testid={`plan-list-time-${task.taskId}`}
+              >
+                {formatMinutes(observation.activeMinutes)}
+              </span>
+              <span className="cwl-pl-time-sep"> / </span>
+              <span className="cwl-pl-estimate" data-testid={`plan-list-estimate-${task.taskId}`}>
+                {formatMinutes(estimateMinutes)}
+              </span>
+            </span>
+          </td>
+          <td className="cwl-pl-col-context" data-testid={`plan-list-context-${task.taskId}`}>
+            {contextPct !== null ? (
+              <>
                 <span className="cwl-pl-meter" aria-hidden="true">
                   <span
                     className="cwl-pl-meter-fill"
-                    data-tone={meterTone}
-                    style={{ width: `${meterPct}%` }}
+                    data-tone={isRunning ? 'accent' : 'idle'}
+                    style={{ width: `${contextPct}%` }}
                   />
                 </span>
-              ) : null}
-              <span className="cwl-pl-sub cwl-pl-time-text" data-over={overEstimate ? 'true' : undefined}>
-                <span
-                  className="cwl-pl-time"
-                  data-over={overEstimate ? 'true' : undefined}
-                  data-testid={`plan-list-time-${task.taskId}`}
-                >
-                  {formatMinutes(observation.activeMinutes)}
-                </span>
-                <span className="cwl-pl-time-sep"> / </span>
-                <span className="cwl-pl-estimate" data-testid={`plan-list-estimate-${task.taskId}`}>
-                  {formatMinutes(estimateMinutes)}
-                </span>
-              </span>
-            </div>
-          </td>
-          <td className="cwl-pl-sub cwl-pl-col-context" data-testid={`plan-list-context-${task.taskId}`}>
-            —
+                <span className="cwl-pl-sub">{contextPct}%</span>
+              </>
+            ) : (
+              <span className="cwl-pl-sub">—</span>
+            )}
           </td>
           <td
             className="cwl-pl-sub cwl-pl-col-updated"
-            title={observation.lastProgressAt ?? undefined}
+            title={lastUpdatedAt ?? undefined}
             data-testid={`plan-list-updated-${task.taskId}`}
           >
             {updatedText}
           </td>
           <td className="cwl-pl-col-entry" data-testid={`plan-list-entry-${task.taskId}`}>
-            <div className="cwl-pl-entry-wrap">
-              {hasInboxAction ? (
-                <Button
-                  variant="ghost"
-                  className="cwl-btn cwl-plan-open cwl-plan-open-inbox"
-                  testId={`plan-open-inbox-${task.taskId}`}
-                  title={pendingInbox.title}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onFocusInbox(pendingInbox.itemId)
-                  }}
-                >
-                  收件箱
-                </Button>
-              ) : null}
-              {workItemId !== null ? (
-                <Button
-                  variant="ghost"
-                  className={hasInboxAction ? 'cwl-btn cwl-plan-open cwl-pl-hover-only' : 'cwl-btn cwl-plan-open'}
-                  testId={`plan-open-work-item-${task.taskId}`}
-                  title={sessionId ?? undefined}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    openWorkItem(workItemId, task.title)
-                  }}
-                >
-                  会话
-                </Button>
-              ) : !hasInboxAction && sessionId !== null && observation.status !== 'done' && observation.status !== 'cancelled' ? (
-                <span className="cwl-pl-entry-text" title={sessionId}>会话</span>
-              ) : null}
-            </div>
+            {hasInboxAction ? (
+              <Button
+                variant="ghost"
+                className="cwl-btn cwl-plan-open cwl-plan-open-inbox"
+                testId={`plan-open-inbox-${task.taskId}`}
+                title={pendingInbox.title}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onFocusInbox(pendingInbox.itemId)
+                }}
+              >
+                收件箱
+              </Button>
+            ) : null}
+            {workItemId !== null ? (
+              <Button
+                variant="ghost"
+                className={hasInboxAction ? 'cwl-btn cwl-plan-open cwl-pl-hover-only' : 'cwl-btn cwl-plan-open'}
+                testId={`plan-open-work-item-${task.taskId}`}
+                title={sessionId ?? undefined}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  openWorkItem(workItemId, task.title)
+                }}
+              >
+                会话
+              </Button>
+            ) : !hasInboxAction && sessionId !== null && observation.status !== 'done' && observation.status !== 'cancelled' ? (
+              <span className="cwl-pl-entry-text" title={sessionId}>会话</span>
+            ) : null}
           </td>
         </tr>
         {expanded ? (
@@ -514,7 +531,7 @@ export function PlanList({
           <path d="M16 16l4 4" />
         </svg>
         <input
-          type="search"
+          type="text"
           className="cwl-pl-search-input"
           aria-label="搜索任务"
           placeholder="搜索任务、主题、路径"
@@ -551,9 +568,11 @@ export function PlanList({
             ariaPressed={filter === entry.id}
             onClick={() => chooseFilter(entry.id)}
           >
-            <span>{entry.label}</span>
-            <span className="cwl-pl-filter-count" data-testid={`plan-list-count-${entry.id}`}>
-              {filterCounts[entry.id]}
+            <span>
+              {entry.label}{' '}
+              <span className="cwl-pl-filter-count" data-testid={`plan-list-count-${entry.id}`}>
+                {filterCounts[entry.id]}
+              </span>
             </span>
           </Button>
         ))}
@@ -625,6 +644,12 @@ export function PlanList({
           {groups.map((group) => {
             const groupCollapsed = grouped && collapsed.has(group.featureId)
             const done = group.tasks.filter((task) => observations.get(task.taskId)?.status === 'done').length
+            const topic = grouped ? (data.topicByFeature.get(group.featureId) ?? null) : null
+            const groupLabel = `${groupCollapsed ? '▸' : '▾'} ${group.title}${
+              topic === null
+                ? ' '
+                : ` · 主题「${topic.title}」${topic.resumeCount > 0 ? `续 ${topic.resumeCount} ` : ''}`
+            }· ${done}/${group.tasks.length} 完成`
             return (
               <tbody
                 className="cwl-plan-group"
@@ -642,9 +667,7 @@ export function PlanList({
                         ariaControls={groupCollapsed ? undefined : `plan-list-rows-${group.featureId}`}
                         onClick={() => toggleGroup(group.featureId)}
                       >
-                        <span className="cwl-pl-caret" aria-hidden="true">{groupCollapsed ? '▸' : '▾'}</span>
-                        <span className="cwl-pl-group-title">{group.title}</span>
-                        <span className="cwl-pl-group-count">· 完成 {done} / {group.tasks.length}</span>
+                        <span className="cwl-pl-group-label">{groupLabel}</span>
                       </Button>
                     </td>
                   </tr>
