@@ -20,6 +20,7 @@ import {
   createDecisions,
   createInboxResolver,
   createInterjections,
+  createMemoryCommands,
   createMergeFlow,
   createOrchestrator,
   createPatchCommands,
@@ -35,6 +36,7 @@ import {
   InterjectionError,
   patchNotices,
   projectDecisions,
+  projectMemoryView,
   projectRunParamsDefaults,
   projectStudioAssets,
   projectWorkItems,
@@ -56,6 +58,7 @@ import {
   type ElementSuggestion,
   type FeatureDraft,
   type InboxItemId,
+  type Interjection,
   type IsoTime,
   type PlanDraft,
   type PlanPatch,
@@ -638,6 +641,15 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     newInboxItemId,
   })
   const runParams = createRunParamsCommand({ projectId: PROJECT_ID, ports, store })
+  let policySeq = 0
+  let conventionSeq = 0
+  const memoryCommands = createMemoryCommands({
+    projectId: PROJECT_ID,
+    ports,
+    store,
+    newPolicyId: () => `P${++policySeq}`,
+    newConventionId: () => `CV${++conventionSeq}`,
+  })
 
   const notifyCancelled = async (patch: PlanPatch, toRev: number, sinceSeq: number): Promise<void> => {
     const events = await ports.events.read(sinceSeq)
@@ -837,6 +849,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       text: '每个 PR 合并前跑 npm run check',
       enforcedBy: null,
       createdAt: ports.clock.now(),
+      check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check' },
     }, false)
 
     // 18:31 派发 T1（后端 export API：无会话 → rotate 第 1 次）；其余主题暂忙，稍后按设计稿时刻开工
@@ -929,14 +942,52 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await reconciler.reconcile({ dryRun: false })
 
-    // 19:04 规则 r2（锁定子代理模型为 deepseek-flash），计划版本升至 v2
+    // 19:04 用户插话「以后子代理除了 reviewer 只用 deepseek-flash。」，master 措辞成规则 r2
+    // （锁定子代理模型），计划版本升至 v2。核心的 interject 用原话直接当规则文本，这里按设计稿
+    // 分别记录 master 措辞后的规则与用户原话，两条事件仍走同一个投影。
     ports.clock.set(atLocal(19, 4))
-    await appendPolicy({
+    const planAtR2 = (await store.snapshot()).plans.get(PLAN_ID)
+    if (planAtR2 === undefined) throw new Error(`design 种子计划不存在：${PLAN_ID}`)
+    const r2At = ports.clock.now()
+    const policyR2: Policy = {
       policyId: 'r2',
       text: '派生子代理时，除 reviewer 外只用 deepseek-flash',
       enforcedBy: 'subagentModel',
-      createdAt: ports.clock.now(),
-    })
+      createdAt: r2At,
+    }
+    const interjectionR2: Interjection = {
+      interjectionId: `J${++interjectionSeq}`,
+      planId: PLAN_ID,
+      kind: 'policy',
+      text: '以后子代理除了 reviewer 只用 deepseek-flash。',
+      taskId: null,
+      effect: { kind: 'policy_added', policyId: policyR2.policyId },
+      createdAt: r2At,
+      sessionId: MASTER.sessionId,
+    }
+    const r2Events = await ports.events.append([
+      {
+        at: r2At,
+        projectId: PROJECT_ID,
+        type: 'plan.policy_changed',
+        actor: 'master',
+        payload: {
+          planId: PLAN_ID,
+          rev: planAtR2.rev + 1,
+          policiesRev: planAtR2.policiesRev + 1,
+          added: policyR2,
+          removedPolicyId: null,
+        },
+      },
+      {
+        at: r2At,
+        projectId: PROJECT_ID,
+        type: 'interjection.classified',
+        actor: 'master',
+        payload: { interjection: interjectionR2 },
+      },
+    ])
+    for (const event of r2Events) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
     // 19:12 看门狗复查（T5 询问 10 分钟无回应 → suspect 进收件箱，12 分钟前）+ 创建 3 个工作项及批注建议
     ports.clock.set(atLocal(19, 12))
@@ -1325,6 +1376,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     async runParamChanges() {
       return runParamChanges(await ports.events.read())
     },
+
+    async memory() {
+      return projectMemoryView({
+        now: ports.clock.now(),
+        projection: await store.snapshot(),
+        events: await ports.events.read(),
+      })
+    },
+
+    memoryCommands,
 
     async decisions() {
       const records = [...projectDecisions(await ports.events.read()).values()]
