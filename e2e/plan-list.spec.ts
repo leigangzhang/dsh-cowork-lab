@@ -58,7 +58,18 @@ test('计划视图：切到 DAG 渲染节点，切回列表', async ({ page }) =
 
   await page.getByTestId('plan-view-tab-list').click()
   await expect(page.getByTestId('plan-list')).toBeVisible()
-  await expect(page.getByTestId('plan-list-task-T1')).toContainText('冲突 · 待审核')
+  await expect(page.getByTestId('plan-list-task-T1')).toContainText('受阻 · 待审核')
+})
+
+test('列表：搜索框是 search 类型，输入后只留匹配任务', async ({ page }) => {
+  await openLive(page)
+  const search = page.getByTestId('plan-list-search')
+  await expect(search).toHaveAttribute('type', 'search')
+  await search.fill('截图基线')
+  await expect(page.getByTestId('plan-list-task-T2')).toBeVisible()
+  await expect(page.getByTestId('plan-list-task-T1')).toHaveCount(0)
+  await search.fill('')
+  await expect(page.getByTestId('plan-list-task-T1')).toBeVisible()
 })
 
 test('列表：筛选 chip 计数与筛选，组头计数跟着变', async ({ page }) => {
