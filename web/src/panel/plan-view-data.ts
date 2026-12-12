@@ -162,12 +162,7 @@ export function planViewData(
     }
   }
 
-  // 跨主题冲突待审核的任务卡在合并排序上，不在可执行的关键链里；其他 blocked 仍留在链上。
-  const criticalTasks = tasks.filter((task) => {
-    if (task.status !== 'blocked') return true
-    return pendingInboxByTask.get(task.taskId)?.kind !== 'conflict'
-  })
-  const criticalPath = computeCriticalPath(features, criticalTasks, observation)
+  const criticalPath = computeCriticalPath(features, tasks, observation)
   const gantt = ganttLayout({ now, features, tasks, assignments })
   const hasBars = gantt.rows.some((row) => row.bar !== null)
   const estimatedFinishAt = hasBars ? gantt.to : null
