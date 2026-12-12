@@ -31,6 +31,7 @@ import {
   runParamChanges,
   type RunParamChange,
   projectRunParamsDefaults,
+  notificationsView,
   createSessionInspector,
   localDate,
   InterjectionError,
@@ -74,6 +75,7 @@ import {
   type FeatureDraft,
   type InboxItemId,
   type IsoTime,
+  type NotificationsView,
   type PanelSnapshot,
   type Plan,
   type PlanDraft,
@@ -468,6 +470,8 @@ export interface LiveCore {
   snapshot(): Promise<PanelSnapshot>
   /** P8（1.7.0）：主题与会话运行态（GET /runtime 原型）。 */
   runtime(): Promise<RuntimeView>
+  /** P8（1.8.0）：收件箱「通知」标签的数据（GET /notifications 原型）。 */
+  notifications(): Promise<NotificationsView>
   /** P8：计划时间线（GET /plans/:planId/timeline 原型），甘特用它叠加阻塞 / 等审批 / 空闲区间。 */
   planTimeline(planId: string): Promise<PlanTimeline>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
@@ -1277,6 +1281,14 @@ export function createLiveCore(
       return runtimeView({ now: ports.clock.now(), projection, topics: topicList, sessions, events })
     },
 
+    async notifications() {
+      const [projection, topicList, events] = await Promise.all([
+        store.snapshot(),
+        topics.list(),
+        ports.events.read(),
+      ])
+      return notificationsView({ events, projection, topics: topicList })
+    },
     async planTimeline(planId) {
       const [projection, events] = await Promise.all([store.snapshot(), ports.events.read()])
       const plan = projection.plans.get(planId)
