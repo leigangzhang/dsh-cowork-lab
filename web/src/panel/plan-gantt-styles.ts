@@ -1,13 +1,17 @@
 /**
  * 甘特视图（T-0052；按设计稿 PlanGantt.dc.html 对齐）样式：
- * 顶部预计完成 / 统一分段 [小时 | 天 | 适应]，纵线网格，现在时间徽标与竖线，
+ * 顶部预计完成 / 截止 / 统一分段 [小时 | 天 | 适应]，纵线网格，现在时间徽标与竖线，
  * 40px 任务行（220px 标签列 + 16px 进度条 + 斜纹预计条 + 1.5px 关键路径蓝框），底部图例。
+ *
+ * 状态区间用条内分段画：实际运行浅蓝、已完成绿、阻塞红、等审批黄、空闲未上报浅黄；
+ * 每段单独 4px 圆角（设计稿里相邻两段也是各自圆角）。
  *
  * 颜色只用 var(--cwk-*) / var(--cwl-*)；字重 ≤ 500；圆角只用 --cwk-radius-*（图例色块 3px）。
  * 覆盖 kit-styles.ts 里旧的甘特样式；样式由组件挂一次 <style>。
  */
 export const PLAN_GANTT_CSS = `
 .cwl-gantt {
+  min-width: 0;
   display: flex; flex-direction: column; gap: 14px;
   font-size: 13px; line-height: 1.5; color: var(--cwk-ink);
 }
@@ -15,8 +19,9 @@ export const PLAN_GANTT_CSS = `
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 8px 12px;
 }
-.cwl-gantt-eta { color: var(--cwk-soft); font-size: 12px; white-space: nowrap; }
-.cwl-gantt-eta-value { color: var(--cwk-soft); font-weight: 400; font-variant-numeric: tabular-nums; }
+.cwl-gantt-eta { color: var(--cwk-soft); font-size: 12px; white-space: nowrap; font-variant-numeric: normal; }
+.cwl-gantt-eta-value { color: var(--cwk-soft); font-weight: 400; font-variant-numeric: normal; }
+.cwl-gantt-deadline { color: var(--cwk-soft); }
 
 .cwl-gantt-controls {
   display: inline-flex; align-items: stretch; gap: 0;
@@ -41,84 +46,116 @@ export const PLAN_GANTT_CSS = `
 .cwl-gantt[data-fit="true"] .cwl-gantt-scroll { overflow-x: hidden; }
 .cwl-gantt[data-fit="true"] .cwl-gantt-inner { min-width: 0; }
 
+.cwl-gantt .cwl-gantt-scroll { overflow-x: auto; overflow-y: hidden; }
+.cwl-gantt .cwl-gantt-inner { display: flex; align-items: stretch; min-width: 0; }
 .cwl-gantt .cwl-gantt-labels {
   flex: 0 0 220px; width: 220px; padding-right: 0;
+  position: sticky; left: 0; z-index: 2;
   background: var(--cwk-surface);
 }
 .cwl-gantt .cwl-gantt-axis-spacer {
   display: flex; align-items: center; height: 28px;
-  font-size: 11px; color: var(--cwk-soft);
+  font-size: 11px; color: var(--cwk-soft); font-variant-numeric: normal;
 }
 .cwl-gantt .cwl-gantt-group {
-  height: 28px; font-size: 12px; font-weight: 400; color: var(--cwk-soft);
+  display: flex; align-items: center; height: 28px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; font-weight: 400; color: var(--cwk-soft);
 }
 .cwl-gantt .cwl-gantt-label {
-  height: 40px; gap: 6px; font-size: 13px; color: var(--cwk-ink);
+  display: flex; align-items: center; gap: 3.6px; height: 40px;
+  min-width: 0; overflow: hidden;
+  font-size: 13px; color: var(--cwk-ink); white-space: nowrap;
+}
+.cwl-gantt .cwl-gantt-label[data-running="true"] {
+  background: var(--cwl-row-tint);
+  border-radius: var(--cwk-radius-md) 0 0 var(--cwk-radius-md);
+  font-weight: 500;
 }
 .cwl-gantt .cwl-gantt-label[data-waiting="true"] { color: var(--cwk-muted); }
-.cwl-gantt .cwl-gantt-id { font-size: 13px; color: inherit; }
-.cwl-gantt .cwl-gantt-name { font-size: 13px; color: inherit; }
-
-.cwl-gantt .cwl-gantt-axis { height: 28px; }
-.cwl-gantt .cwl-gantt-tick {
-  top: 6px; padding-left: 4px;
-  font-size: 11px; color: var(--cwk-soft);
+.cwl-gantt .cwl-gantt-id {
+  flex: 0 0 auto; font-size: 13px; color: inherit;
+  font-variant-numeric: normal;
+}
+.cwl-gantt .cwl-gantt-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  font-size: 13px; color: inherit;
 }
 
-.cwl-gantt-grid { position: absolute; inset: 0; pointer-events: none; }
+.cwl-gantt .cwl-gantt-time { position: relative; flex: 1 1 0; min-width: 0; }
+.cwl-gantt .cwl-gantt-axis { position: relative; height: 28px; }
+.cwl-gantt .cwl-gantt-tick {
+  position: absolute; top: 6px; padding-left: 4px; white-space: nowrap;
+  font-size: 11px; color: var(--cwk-soft); font-variant-numeric: normal;
+}
+
+.cwl-gantt-grid { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 .cwl-gantt-gridline {
   position: absolute; top: 0; bottom: 0; width: 1px;
-  background: var(--cwl-hairline);
+  background: var(--cwl-grid);
 }
 
-.cwl-gantt .cwl-gantt-track { height: 40px; }
+.cwl-gantt .cwl-gantt-track {
+  position: relative; height: 40px;
+}
 .cwl-gantt .cwl-gantt-track::before { content: none; }
+.cwl-gantt .cwl-gantt-track[data-running="true"] {
+  background: var(--cwl-row-tint);
+  border-radius: 0 var(--cwk-radius-md) var(--cwk-radius-md) 0;
+}
 
-.cwl-gantt .cwl-gantt-slot { top: 12px; height: 16px; }
-.cwl-gantt .cwl-gantt-bar { border-radius: var(--cwk-radius-xs); }
-.cwl-gantt .cwl-gantt-bar-done { background: var(--cwl-bar-done); }
-.cwl-gantt .cwl-gantt-bar-active { background: var(--cwl-bar-run); }
-.cwl-gantt .cwl-gantt-bar-estimated,
-.cwl-gantt .cwl-gantt-rem {
+.cwl-gantt .cwl-gantt-slot { position: absolute; top: 12px; height: 16px; z-index: 2; }
+.cwl-gantt .cwl-gantt-slot .cwk-tip {
+  position: absolute; inset: 0; display: block; height: 100%;
+}
+.cwl-gantt .cwl-gantt-bar {
+  position: absolute; inset: 0; display: block; min-width: 0;
+  border-radius: var(--cwk-radius-xs);
+}
+.cwl-gantt-seg {
+  position: absolute; top: 0; height: 100%; display: block;
+  border-radius: var(--cwk-radius-xs);
+}
+.cwl-gantt-seg[data-tone="active"] { background: var(--cwl-bar-run); }
+.cwl-gantt-seg[data-tone="done"] { background: var(--cwl-bar-done); }
+.cwl-gantt-seg[data-tone="estimated"] {
   background: repeating-linear-gradient(135deg, var(--cwk-accentSoft) 0 4px, var(--cwl-selected) 4px 8px);
-  box-shadow: none;
 }
-.cwl-gantt .cwl-gantt-rem {
-  top: 12px; height: 16px; border: 0;
-  border-radius: var(--cwk-radius-xs); opacity: 1;
-}
-.cwl-gantt .cwl-gantt-bar-cancelled {
+.cwl-gantt-seg[data-tone="cancelled"] {
   background: var(--cwk-surfaceMuted); box-shadow: inset 0 0 0 1px var(--cwk-border);
 }
+.cwl-gantt-seg[data-tone="idle"] { background: var(--cwl-bar-idle); }
+.cwl-gantt-seg[data-tone="wait"] { background: var(--cwl-bar-wait); }
+.cwl-gantt-seg[data-tone="block"] { background: var(--cwl-bar-block); }
 
-.cwl-gantt .cwl-gantt-bar[data-critical="true"],
+.cwl-gantt-seg[data-critical="true"],
 .cwl-gantt .cwl-gantt-rem[data-critical="true"] {
   outline: none;
   box-shadow: 0 0 0 1.5px var(--cwk-accent);
 }
-.cwl-gantt .cwl-gantt-bar[data-blocked="true"] {
-  box-shadow: inset 0 0 0 1.5px var(--cwk-danger);
-}
-.cwl-gantt .cwl-gantt-bar[data-blocked="true"][data-critical="true"] {
-  box-shadow: inset 0 0 0 1.5px var(--cwk-danger), 0 0 0 1.5px var(--cwk-accent);
+
+.cwl-gantt .cwl-gantt-rem {
+  position: absolute; top: 12px; height: 16px; box-sizing: border-box;
+  border: 0; border-radius: var(--cwk-radius-xs); opacity: 1; z-index: 2;
+  background: repeating-linear-gradient(135deg, var(--cwk-accentSoft) 0 4px, var(--cwl-selected) 4px 8px);
 }
 
 .cwl-gantt .cwl-gantt-now {
-  top: 18px; bottom: 0; width: 2px;
-  background: var(--cwk-accent); opacity: 1; z-index: 1;
+  position: absolute; top: 22px; bottom: 0; width: 2px;
+  background: var(--cwk-accent); opacity: 1; z-index: 3;
 }
 .cwl-gantt .cwl-gantt-now::before { content: none; }
 .cwl-gantt-now-badge {
-  position: absolute; top: 0; z-index: 2;
-  padding: 1px 6px; border-radius: var(--cwk-radius-sm);
+  position: absolute; top: 0; z-index: 4;
+  padding: 1px 6px; border-radius: var(--cwk-radius-md);
   background: var(--cwk-accent); color: var(--cwk-surface);
-  font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums;
+  font-size: 11px; line-height: 1.5; font-variant-numeric: normal;
   white-space: nowrap; pointer-events: none;
 }
 
 .cwl-gantt .cwl-gantt-note {
-  top: 11px; padding-left: 6px;
-  font-size: 11px; line-height: 1.5; text-decoration: none;
+  position: absolute; top: 11px; padding-left: 0; white-space: nowrap;
+  font-size: 11px; line-height: 1.5; text-decoration: none; z-index: 2;
 }
 .cwl-gantt .cwl-gantt-note[data-cancelled="true"] { text-decoration: line-through; }
 .cwl-gantt .cwl-gantt-note[data-placement="before"] { padding-left: 0; padding-right: 6px; }
@@ -128,8 +165,10 @@ export const PLAN_GANTT_CSS = `
 .cwl-gantt .cwl-gantt-track[data-note-below="true"] { height: 50px; }
 .cwl-gantt .cwl-gantt-note-danger { color: var(--cwk-danger); text-decoration: none; }
 .cwl-gantt .cwl-gantt-note-warn { color: var(--cwk-warn); text-decoration: none; }
+.cwl-gantt .cwl-gantt-note-accent { color: var(--cwl-selected-ink); text-decoration: none; }
+.cwl-gantt .cwl-gantt-note-neutral { color: var(--cwk-soft); }
 .cwl-gantt .cwl-gantt-note-btn {
-  border: 0; padding: 0 0 0 6px; background: transparent;
+  border: 0; padding: 0; background: transparent;
   font: inherit; font-size: 11px; line-height: 1.5; cursor: pointer;
 }
 .cwl-gantt .cwl-gantt-note-btn[data-placement="before"] { padding: 0 6px 0 0; }

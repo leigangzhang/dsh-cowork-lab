@@ -10,11 +10,13 @@ import {
   type Feature,
   type FeatureId,
   type InboxItem,
+  type InboxKind,
   type IsoTime,
   type MessagePriority,
   type PatchProposal,
   type Plan,
   type PlanId,
+  type PlanTimeline,
   type RuntimeView,
   type Task,
   type TaskId,
@@ -61,11 +63,13 @@ export interface PlanViewData {
   readonly estimatedFinishAt: IsoTime | null
   /** P8（1.7.0）：按 Feature.topicId 对应的运行态主题（续 N、上下文用量、主题标题）。 */
   readonly topicByFeature: ReadonlyMap<FeatureId, TopicView>
+  /** P8 计划时间线：甘特条上叠加的阻塞 / 等审批 / 空闲未上报区间；没有取到为 null。 */
+  readonly timeline: PlanTimeline | null
 }
 
 const PRIORITY_RANK: Readonly<Record<MessagePriority, number>> = { urgent: 0, high: 1, normal: 2, low: 3 }
 
-/** 计算计划的关键路径：在非 cancelled 任务 DAG 上，按「实际或预计分钟数」求最长路径。 */
+/** 计算计划的关键路径：在非取消任务 DAG 上，按「实际或预计分钟数」求最长路径。 */
 export function computeCriticalPath(
   features: readonly Feature[],
   tasks: readonly Task[],
@@ -130,6 +134,7 @@ export function planViewData(
   now: IsoTime,
   suspensions: readonly Suspension[] = projection.suspensions,
   runtime: RuntimeView | null = null,
+  timeline: PlanTimeline | null = null,
 ): PlanViewData | null {
   const plan = projection.plans.get(planId)
   if (plan === undefined) return null
@@ -157,7 +162,12 @@ export function planViewData(
     }
   }
 
-  const criticalPath = computeCriticalPath(features, tasks, observation)
+  // 跨主题冲突待审核的任务卡在合并排序上，不在可执行的关键链里；其他 blocked 仍留在链上。
+  const criticalTasks = tasks.filter((task) => {
+    if (task.status !== 'blocked') return true
+    return pendingInboxByTask.get(task.taskId)?.kind !== 'conflict'
+  })
+  const criticalPath = computeCriticalPath(features, criticalTasks, observation)
   const gantt = ganttLayout({ now, features, tasks, assignments })
   const hasBars = gantt.rows.some((row) => row.bar !== null)
   const estimatedFinishAt = hasBars ? gantt.to : null
@@ -184,10 +194,23 @@ export function planViewData(
     criticalPath,
     estimatedFinishAt,
     topicByFeature,
+    timeline,
   }
 }
 
 export type PlanListFilterId = 'all' | 'active' | 'review' | 'attention' | 'waiting' | 'done'
+
+/** 收件箱类型在列表状态列里的名字；与收件箱自己的类型标记一致（那里还带颜色和图标）。 */
+const INBOX_KIND_LABEL: Readonly<Record<InboxKind, string>> = {
+  'plan-approval': '待批准',
+  question: '提问',
+  blocker: '受阻',
+  conflict: '冲突',
+  replan: '重规划',
+  'merge-high-risk': '高风险合并',
+  alert: '告警',
+  approval: '权限审批',
+}
 
 export interface TaskListDisplay {
   readonly label: string
@@ -196,6 +219,11 @@ export interface TaskListDisplay {
   readonly filter: Exclude<PlanListFilterId, 'all'> | null
   /** 列表行高亮与蓝色进度条（进行中 / 合并中）。 */
   readonly running: boolean
+}
+
+/** 正在推进（含合并中）的任务状态；列表 / 甘特 / DAG 共用，避免各写一份。 */
+export function taskRunning(status: TaskStatus): boolean {
+  return status === 'reserved' || status === 'dispatched' || status === 'running' || status === 'merge_ready'
 }
 
 /** 列表视图的状态文案、色调与筛选归类（由 TaskStatus + 待处理收件箱推出，不改核心 counts）。 */
@@ -210,8 +238,9 @@ export function taskListDisplay(status: TaskStatus, pendingInbox: InboxItem | nu
     case 'running':
       return { label: '进行中', tone: 'accent', filter: 'active', running: true }
     case 'blocked':
+      // 只有冲突类收件箱条目才是「冲突 · 待审核」；其他类型（受阻、重规划、告警……）按实际类型写。
       return pendingInbox !== null
-        ? { label: '冲突 · 待审核', tone: 'danger', filter: 'review', running: false }
+        ? { label: `${INBOX_KIND_LABEL[pendingInbox.kind]} · 待审核`, tone: 'danger', filter: 'review', running: false }
         : { label: '受阻', tone: 'warn', filter: 'attention', running: false }
     case 'suspect':
       return { label: '无响应', tone: 'warn', filter: 'attention', running: false }
@@ -287,4 +316,12 @@ export function formatClock(at: IsoTime | null, utcOffsetMinutes: number): strin
   const hh = String(local.getUTCHours()).padStart(2, '0')
   const mm = String(local.getUTCMinutes()).padStart(2, '0')
   return `${hh}:${mm}`
+}
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const
+
+/** 截止时间 → 「周五 18:00」（按运行参数时区）。 */
+export function formatDeadline(at: IsoTime, utcOffsetMinutes: number): string {
+  const local = new Date(Date.parse(at) + utcOffsetMinutes * 60_000)
+  return `${WEEKDAYS[local.getUTCDay()]} ${formatClock(at, utcOffsetMinutes)}`
 }
