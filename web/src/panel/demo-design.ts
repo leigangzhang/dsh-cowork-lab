@@ -85,6 +85,9 @@ import { pickPlan, type LiveCore } from './live.ts'
 
 const PROJECT_ID: ProjectId = 'proj-design'
 const PLAN_ID = 'plan-export'
+/** 运行总览画板的历史合并：一条已取消的历史计划 + 一个已合并任务，只为 notificationsView 生成合并通知。 */
+const HISTORY_PLAN_ID = 'plan-api-history'
+const HISTORY_TASK_ID = 'T-api-history'
 const MASTER: ToolCaller = { role: 'master', sessionId: 'design-master', delegationDepth: 0, topicId: null }
 
 /** 本地 UTC+8 时间 → ISO 字符串（2026-12-10；day 可指定 12 月 11 日的截止时间）。 */
@@ -368,7 +371,7 @@ const TOPIC_UI_ID = 'topic-export-btn'
 const TOPIC_DOC_ID = 'topic-export-doc'
 const TOPIC_TEST_ID = 'topic-test-suite'
 
-function designDraft(isTopicsScene = false): PlanDraft {
+function designDraft(isTopicsScene = false, isMainOverview = false): PlanDraft {
   const features: readonly FeatureDraft[] = [
     { featureId: 'F-api', title: '后端 export API', dependsOn: [], topicId: TOPIC_API_ID, ownedScope: ['src/domains/export/', 'src/store/schema.ts'] },
     { featureId: 'F-ui', title: '前端导出', dependsOn: [], topicId: TOPIC_UI_ID, ownedScope: ['web/src/export/'] },
@@ -408,7 +411,7 @@ function designDraft(isTopicsScene = false): PlanDraft {
          * T6.dependsOn 顺序把 T2 排在 T4 前面，算法在等长时取 T2。T4 的 77 分则是甘特预计段
          * 19:37–19:52 的必要值，不能动。T2 的预计段因此随调度器到 19:48。
          */
-        minutes: 56,
+        minutes: isMainOverview ? 51 : 56,
       }),
     },
     {
@@ -451,7 +454,7 @@ function designDraft(isTopicsScene = false): PlanDraft {
         inScope: ['tests/export/'],
         tokens: 260_000,
         size: 'L',
-        minutes: 50,
+        minutes: isMainOverview ? 61 : 50,
       }),
     },
     {
@@ -471,10 +474,12 @@ function designDraft(isTopicsScene = false): PlanDraft {
   ]
   return {
     goal: '导出功能',
+    autonomy: 'auto-low',
     /** 设计稿头部「截止 周五 18:00」：2026-12-11（周五）18:00 UTC+8。 */
     deadline: atLocal(18, 0, 11),
     runParams: {
       maxActiveTopics: 3,
+      autonomy: 'auto-low',
       models: { ...DEFAULT_RUN_PARAMS.models, topic: 'deepseek-pro' },
     },
     features,
@@ -703,6 +708,9 @@ export function designScene(): string | null {
 }
 
 export function createDesignCore(stream: SimulatedEventStream): LiveCore {
+  // 运行总览画板画的是 19:24 这一刻：计划待确认已处理、高敏感合并还没出现、通知只积了 6 条。
+  // 场景只改事件（跳过哪条、条目的时间与文案），组件与行为不变。
+  const mainOverview = designScene() === 'main-overview'
   const isTopicsScene = designScene() === 'topics'
   // e2e 用来演「审批请求已被宿主撤掉」：仍显示审批条目，但宿主里没有这条挂起请求。
   const approvalGone = demoParam('approvalGone') === '1'
@@ -921,7 +929,15 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
   }
 
   const runSeed = async (): Promise<number> => {
-    // 18:00 项目级运行参数默认（Settings 设计稿）
+    // 运行总览把开工提前到 18:02（画板第一段 lane 的起点）；其余画板仍从 18:30 开始。
+    const planStart = mainOverview ? atLocal(17, 58) : atLocal(18, 30)
+    const t1Start = mainOverview ? atLocal(18, 2) : atLocal(18, 31)
+    const t4Start = mainOverview ? atLocal(18, 24) : atLocal(18, 35)
+    const t1Done = mainOverview ? atLocal(18, 47) : atLocal(18, 52)
+    const t2Start = mainOverview ? atLocal(18, 47) : atLocal(18, 52)
+    const t4Merge = mainOverview ? atLocal(19, 14) : atLocal(19, 15)
+    if (mainOverview) ports.clock.set(atLocal(17, 30))
+    // 17:30（默认 18:00）项目级运行参数默认（Settings 设计稿）
     await runParams.setProjectDefaults({
       maxActiveTopics: 3,
       featureBindsTopic: true,
@@ -933,8 +949,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       budgets: { ...DEFAULT_RUN_PARAMS.budgets, tokens: 1_200_000, wallClockMinutes: 360, maxReplans: 5 },
     })
 
-    // 18:05 / 18:10 工作室未绑定输入资料
-    ports.clock.set(atLocal(18, 5))
+    // 17:40 / 17:45（默认 18:05 / 18:10）工作室未绑定输入资料
+    ports.clock.set(mainOverview ? atLocal(17, 40) : atLocal(18, 5))
     await studioCommands.addAsset({
       role: 'input',
       source: 'link',
@@ -943,7 +959,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       sessionId: null,
       taskId: null,
     })
-    ports.clock.set(atLocal(18, 10))
+    ports.clock.set(mainOverview ? atLocal(17, 45) : atLocal(18, 10))
     await studioCommands.addAsset({
       role: 'input',
       source: 'upload',
@@ -1025,8 +1041,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       for (const event of idleEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     }
 
-    // 18:30 预置 3 个设计稿主题并导入批准「导出功能」计划 v1，写入初始规则 r1
-    ports.clock.set(atLocal(18, 30))
+    // 17:58（默认 18:30）预置 3 个设计稿主题并导入批准「导出功能」计划 v1，写入初始规则 r1
+    ports.clock.set(planStart)
     const uiSessionId = await ports.sessions.createTopicSession({ topicId: TOPIC_UI_ID, title: '导出按钮', seed: '导出按钮主题会话' })
     const docSessionId = await ports.sessions.createTopicSession({ topicId: TOPIC_DOC_ID, title: '导出文档', seed: '导出文档主题会话' })
     topics.seed({
@@ -1059,7 +1075,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     const imported = await handleCoworkPlan(store, MASTER, {
       action: 'import',
-      draft: designDraft(isTopicsScene),
+      draft: designDraft(isTopicsScene, mainOverview),
       sourceRef: 'design/export-plan.md',
     })
     if (!imported.ok || imported.planId === null) throw new Error(`design 种子导入失败：${imported.summary}`)
@@ -1076,22 +1092,68 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       createdAt: ports.clock.now(),
     }, false)
 
-    // 18:31 派发 T1（后端 export API：无会话 → rotate 第 1 次）；其余主题暂忙，稍后按设计稿时刻开工
-    ports.clock.set(atLocal(18, 31))
+    if (mainOverview) {
+      // 18:01 画板的通知里还有一条更早的历史：一条已取消的计划（不在主计划视图里）。
+      ports.clock.set(atLocal(18, 1))
+      const history = await store.importPlan({
+        draft: {
+          goal: '导出 API 历史',
+          autonomy: 'auto-low',
+          features: [{
+            featureId: 'F-api-history',
+            title: '导出 API 历史',
+            dependsOn: [],
+            topicId: TOPIC_API_ID,
+            ownedScope: ['src/domains/export/history.ts'],
+          }],
+          tasks: [{
+            taskId: HISTORY_TASK_ID,
+            featureId: 'F-api-history',
+            title: '历史合并',
+            dependsOn: [],
+            contract: taskContract({
+              objective: '记录导出 API 的历史合并',
+              acceptance: ['历史合并只留通知'],
+              inScope: ['src/domains/export/history.ts'],
+              tokens: 1_000,
+              size: 'S',
+              minutes: 1,
+              reviewPolicy: 'none',
+            }),
+          }],
+        },
+        sourceRef: 'design/main-overview-history.md',
+        planId: HISTORY_PLAN_ID,
+      })
+      if (history.planId === null) {
+        throw new Error(`运行总览历史计划导入失败：${history.issues.map((issue) => issue.message).join('; ')}`)
+      }
+      const cancelled = await ports.events.append([{
+        at: atLocal(18, 1),
+        projectId: PROJECT_ID,
+        type: 'plan.status_changed',
+        actor: 'master',
+        payload: { planId: HISTORY_PLAN_ID, rev: 1, from: 'draft', to: 'cancelled', reason: '历史计划，只留合并通知' },
+      }])
+      for (const event of cancelled) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+    }
+
+    // 18:02（默认 18:31）派发 T1（后端 export API：无会话 → rotate 第 1 次）；其余主题暂忙，稍后开工
+    ports.clock.set(t1Start)
     topics.runtimeOverrides.set(TOPIC_UI_ID, { running: true })
     topics.runtimeOverrides.set(TOPIC_DOC_ID, { running: true })
     const round1 = await orchestrator.runRound()
     const t1 = round1.dispatched.find((d) => d.taskId === 'T1')
-    if (t1 === undefined) throw new Error('design 18:31 未派发 T1')
-    updateSession(t1.sessionId, { running: true, lastEventAt: atLocal(18, 31) })
+    if (t1 === undefined) throw new Error('design 未派发 T1')
+    updateSession(t1.sessionId, { running: true, lastEventAt: t1Start })
 
-    // 18:35 派发 T4（前端导出，设计稿 18:35 开工）并上报进度进入 running
-    ports.clock.set(atLocal(18, 35))
+    // 18:24（默认 18:35）派发 T4（前端导出）并上报进度进入 running
+    ports.clock.set(t4Start)
     topics.runtimeOverrides.delete(TOPIC_UI_ID)
     const roundT4 = await orchestrator.runRound()
     const t4 = roundT4.dispatched.find((d) => d.taskId === 'T4')
-    if (t4 === undefined) throw new Error('design 18:35 未派发 T4')
-    updateSession(t4.sessionId, { running: true, totalTokens: 40_000, contextTokens: 40_000, contextWindow: 350_000, lastEventAt: atLocal(18, 35) })
+    if (t4 === undefined) throw new Error('design 未派发 T4')
+    updateSession(t4.sessionId, { running: true, totalTokens: 40_000, contextTokens: 40_000, contextWindow: 350_000, lastEventAt: t4Start })
     await orchestrator.taskReport(
       { topicId: t4.topicId, sessionId: t4.sessionId },
       { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '实现列表右上角导出按钮与格式弹窗' },
@@ -1156,9 +1218,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       taskId: 'T5',
     })
 
-    // 18:52 T1 完成（用时 21 分），导出 API 上下文触发 rotate（续 2）派发 T2；同时 T5 会话变为空闲
-    ports.clock.set(atLocal(18, 52))
-    updateSession(t1.sessionId, { running: true, totalTokens: 120_000, lastEventAt: atLocal(18, 52) })
+    // 18:46（默认 18:52）T1 完成，导出 API 上下文触发 rotate（续 2）在 18:47 派发 T2；T5 会话 18:52 变为空闲
+    ports.clock.set(t1Done)
+    updateSession(t1.sessionId, { running: true, totalTokens: 120_000, lastEventAt: t1Done })
     await orchestrator.taskReport(
       { topicId: t1.topicId, sessionId: t1.sessionId },
       {
@@ -1176,12 +1238,14 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         },
       },
     )
+    ports.clock.set(t2Start)
     topics.runtimeOverrides.set(TOPIC_API_ID, { contextTokens: 350_000, contextWindow: 350_000 })
     const round2 = await orchestrator.runRound()
     topics.runtimeOverrides.delete(TOPIC_API_ID)
     const t2 = round2.dispatched.find((d) => d.taskId === 'T2')
     if (t2 === undefined) throw new Error('design 第二轮未派发 T2')
-    updateSession(t2.sessionId, { running: true, totalTokens: 0, contextTokens: 120_000, contextWindow: 350_000, lastEventAt: atLocal(18, 52) })
+    updateSession(t2.sessionId, { running: true, totalTokens: 0, contextTokens: 120_000, contextWindow: 350_000, lastEventAt: t2Start })
+    ports.clock.set(atLocal(18, 52))
     updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(18, 52) })
     // 设计稿甘特 T5：18:40 运行、18:52 起空闲未上报。会话观测是计划时间线 idle 区间的来源。
     await sessionObserver.observe()
@@ -1433,10 +1497,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(19, 13) })
     await sessionObserver.observe()
 
-    // 19:15 T4 交付并通过评审 → merge_ready；一次模拟合并冲突把它置为 blocked。
+    // 19:14（默认 19:15）T4 交付并通过评审 → merge_ready；一次模拟合并冲突把它置为 blocked。
     // 收件箱的「跨主题冲突」条目由 19:24 的设计稿事件提供，这里不再生成第二条同事项条目。
-    ports.clock.set(atLocal(19, 15))
-    updateSession(t4.sessionId, { running: true, totalTokens: 110_000, lastEventAt: atLocal(19, 15) })
+    ports.clock.set(t4Merge)
+    updateSession(t4.sessionId, { running: true, totalTokens: 110_000, lastEventAt: t4Merge })
     await orchestrator.taskReport(
       { topicId: t4.topicId, sessionId: t4.sessionId },
       {
@@ -1496,7 +1560,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文）
     ports.clock.set(atLocal(19, 23))
-    updateSession(t2.sessionId, { running: true, totalTokens: 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
+    updateSession(t2.sessionId, { running: true, totalTokens: mainOverview ? 280_000 : 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
     await orchestrator.taskReport(
       { topicId: t2.topicId, sessionId: t2.sessionId },
       {
@@ -1567,15 +1631,6 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     for (const item of superseded) await closeInboxItem(item.itemId)
 
-    const pendingPlan = await store.importPlan({
-      draft: pendingDesignDraft(),
-      sourceRef: 'design/inbox-plan.md',
-      planId: 'plan-export-pending',
-    })
-    if (pendingPlan.planId === null) {
-      throw new Error(`design 收件箱草稿计划导入失败：${pendingPlan.issues.map((issue) => issue.message).join('; ')}`)
-    }
-
     const act = (actionId: string, label: string, primary = false): InboxAction => ({ actionId, label, primary })
     const inboxItem = (input: Omit<InboxItem, 'resolvedAt' | 'msgId'>): InboxItem => ({
       ...input,
@@ -1583,27 +1638,42 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       resolvedAt: null,
     })
 
-    await appendInboxItem(inboxItem({
-      itemId: 'I-plan',
-      kind: 'plan-approval',
-      priority: 'urgent',
-      title: '计划待确认 · v1',
-      body: '导出功能 · 3 个 Feature · 7 个任务',
-      planId: pendingPlan.planId,
-      taskId: null,
-      actions: [act('approve', '同意执行', true)],
-      createdAt: atLocal(19, 24),
-    }), 'plugin')
+    // 运行总览画板里没有「计划待确认」：那条计划已经批准，收件箱只剩 4 项。
+    if (!mainOverview) {
+      const pendingPlan = await store.importPlan({
+        draft: pendingDesignDraft(),
+        sourceRef: 'design/inbox-plan.md',
+        planId: 'plan-export-pending',
+      })
+      if (pendingPlan.planId === null) {
+        throw new Error(`design 收件箱草稿计划导入失败：${pendingPlan.issues.map((issue) => issue.message).join('; ')}`)
+      }
+      await appendInboxItem(inboxItem({
+        itemId: 'I-plan',
+        kind: 'plan-approval',
+        priority: 'urgent',
+        title: '计划待确认 · v1',
+        body: '导出功能 · 3 个 Feature · 7 个任务',
+        planId: pendingPlan.planId,
+        taskId: null,
+        actions: [act('approve', '同意执行', true)],
+        createdAt: atLocal(19, 24),
+      }), 'plugin')
+    }
 
     await appendInboxItem(inboxItem({
       itemId: 'I-patch',
       kind: 'replan',
-      priority: 'high',
+      priority: mainOverview ? 'urgent' : 'high',
       title: '计划补丁 v3',
-      body: 'T4 停滞 3 轮 · 拆分\n\n新增 2 个任务：T4a、T4b',
+      body: mainOverview
+        ? 'T4 停滞 3 轮 · 拆成 T4a、T4b\n− T4 导出按钮\n+ T4a 按钮 · + T4b 设置项'
+        : 'T4 停滞 3 轮 · 拆分\n\n新增 2 个任务：T4a、T4b',
       planId: PLAN_ID,
       taskId: null,
-      actions: [act('apply_patch', '批准补丁', true), act('reject_patch', '驳回')],
+      actions: mainOverview
+        ? [act('reject_patch', '退回'), act('apply_patch', '批准', true)]
+        : [act('apply_patch', '批准补丁', true), act('reject_patch', '驳回')],
       createdAt: atLocal(19, 22),
     }), 'plugin')
 
@@ -1612,12 +1682,12 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'conflict',
       priority: 'high',
       title: '跨主题冲突',
-      body: '导出 API × 导出按钮',
+      body: mainOverview ? '导出 API × 导出按钮 · schema.ts' : '导出 API × 导出按钮',
       planId: PLAN_ID,
       taskId: 'T4',
       sessionId: t4.sessionId,
       actions: [act('answer', '回复', true), act('cancel', '取消任务')],
-      createdAt: atLocal(19, 23),
+      createdAt: mainOverview ? atLocal(19, 21) : atLocal(19, 23),
     }), 'plugin')
 
     await appendInboxItem(inboxItem({
@@ -1643,7 +1713,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'alert',
       priority: 'normal',
       title: '主题无响应',
-      body: isTopicsScene ? '空闲 12 分钟未上报，自动询问后仍无回应。' : '导出文档 · 已自动询问',
+      body: mainOverview ? '导出文档 · 已自动询问一次' : isTopicsScene ? '空闲 12 分钟未上报，自动询问后仍无回应。' : '导出文档 · 已自动询问',
       planId: PLAN_ID,
       taskId: 'T5',
       sessionId: docSessionId,
@@ -1651,18 +1721,50 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       createdAt: atLocal(19, 19),
     }), 'watchdog')
 
-    await appendInboxItem(inboxItem({
-      itemId: 'I-merge',
-      kind: 'merge-high-risk',
-      priority: 'low',
-      title: '高敏感合并',
-      body: '导出 API · 触及 AGENTS.md',
-      planId: PLAN_ID,
-      taskId: 'T2',
-      sessionId: t2.sessionId,
-      actions: [act('open', '查看', true)],
-      createdAt: atLocal(19, 16),
-    }), 'plugin')
+    // 运行总览画板还没出现「高敏感合并」：T2 刚进合并队列，还没到那条。
+    if (!mainOverview) {
+      await appendInboxItem(inboxItem({
+        itemId: 'I-merge',
+        kind: 'merge-high-risk',
+        priority: 'low',
+        title: '高敏感合并',
+        body: '导出 API · 触及 AGENTS.md',
+        planId: PLAN_ID,
+        taskId: 'T2',
+        sessionId: t2.sessionId,
+        actions: [act('open', '查看', true)],
+        createdAt: atLocal(19, 16),
+      }), 'plugin')
+    }
+
+    if (mainOverview) {
+      // 18:58 画板里的「导出 API 合入 main」：历史计划里那条任务走到 merged，文案仍由 notificationsView 生成。
+      const historyMerged = await ports.events.append([
+        { at: atLocal(18, 58), projectId: PROJECT_ID, type: 'task.status_changed', actor: 'plugin', payload: { taskId: HISTORY_TASK_ID, from: 'pending', to: 'ready', cause: 'deps_met', note: null } },
+        { at: atLocal(18, 58), projectId: PROJECT_ID, type: 'task.status_changed', actor: 'plugin', payload: { taskId: HISTORY_TASK_ID, from: 'ready', to: 'reserved', cause: 'scheduled', note: null } },
+        { at: atLocal(18, 58), projectId: PROJECT_ID, type: 'task.status_changed', actor: 'plugin', payload: { taskId: HISTORY_TASK_ID, from: 'reserved', to: 'dispatched', cause: 'delivered', note: null } },
+        { at: atLocal(18, 58), projectId: PROJECT_ID, type: 'task.status_changed', actor: 'plugin', payload: { taskId: HISTORY_TASK_ID, from: 'dispatched', to: 'running', cause: 'first_turn', note: null } },
+        { at: atLocal(18, 58), projectId: PROJECT_ID, type: 'task.status_changed', actor: 'plugin', payload: { taskId: HISTORY_TASK_ID, from: 'running', to: 'reported', cause: 'reported_done', note: null } },
+        { at: atLocal(18, 58), projectId: PROJECT_ID, type: 'task.status_changed', actor: 'plugin', payload: { taskId: HISTORY_TASK_ID, from: 'reported', to: 'in_review', cause: 'review_requested', note: null } },
+        { at: atLocal(18, 58), projectId: PROJECT_ID, type: 'task.status_changed', actor: 'plugin', payload: { taskId: HISTORY_TASK_ID, from: 'in_review', to: 'merge_ready', cause: 'review_pass', note: null } },
+        { at: atLocal(18, 58), projectId: PROJECT_ID, type: 'task.status_changed', actor: 'plugin', payload: { taskId: HISTORY_TASK_ID, from: 'merge_ready', to: 'done', cause: 'merged', note: '合并 a1c9e02' } },
+      ])
+      for (const event of historyMerged) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+      // 通知只留最近 6 条未读：把更早的标记为已读（事件，不改组件）。
+      const projection = await store.snapshot()
+      const view = notificationsView({ events: await ports.events.read(), projection, topics: await topics.list() })
+      const newestFirst = [...view.entries].sort((left, right) => right.seq - left.seq)
+      const cutoff = newestFirst[6]?.seq ?? 0
+      if (cutoff > 0) {
+        await ports.events.append([{
+          at: ports.clock.now(),
+          projectId: PROJECT_ID,
+          type: 'notification.read',
+          actor: 'user',
+          payload: { upToSeq: cutoff },
+        }])
+      }
+    }
 
     return ports.events.head()
   }

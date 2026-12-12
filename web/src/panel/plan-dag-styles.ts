@@ -156,6 +156,14 @@ ${FLOW_BASE_CSS}
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
   font-size: 12px; line-height: 1.5; color: var(--cwk-soft);
 }
+.cwl-dag-legend-item[data-tone="ok"] { color: var(--cwk-success); }
+.cwl-dag-legend-item[data-tone="run"] { color: var(--cwk-accent); }
+.cwl-dag-legend-item[data-tone="danger"] { color: var(--cwk-danger); }
+.cwl-dag-legend-item[data-tone="warn"] { color: var(--cwk-warn); }
+.cwl-dag-legend-item[data-tone="idle"] { color: var(--cwk-soft); }
+.cwl-dag-legend-item[data-tone="ok"] { color: var(--cwk-success); }
+.cwl-dag-legend-dot { color: var(--cwk-soft); font-size: 11px; line-height: 1; }
+.cwl-dag-legend-item > [data-tone="ok"] { color: var(--cwk-success); }
 .cwl-dag-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .cwl-dag-legend-svg { flex: none; width: 12px; height: 12px; display: block; }
 .cwl-dag-legend-note { margin-left: auto; color: var(--cwk-soft); }
@@ -248,4 +256,31 @@ ${FLOW_BASE_CSS}
 .cwl-dag-node[data-diff="removed"] { opacity: 0.55; outline: 1.5px dashed var(--cwk-danger); outline-offset: -1.5px; }
 .cwl-dag-node[data-diff="removed"] .cwl-dag-node-title { text-decoration: line-through; }
 .cwl-dag-node[data-diff] .cwl-dag-node-meta { color: var(--cwk-ink); }
+
+/* 运行总览（Main 画板）紧凑 DAG：120×60 节点、96 高泳道、单行任务摘要条。 */
+.cwl-dag[data-compact="true"] { gap: 8px; }
+.cwl-dag[data-compact="true"] .cwl-dag-body { flex-direction: column; gap: 12px; min-height: 0; }
+.cwl-dag[data-compact="true"] .cwl-dag-main { gap: 8px; width: auto; }
+.cwl-dag[data-compact="true"] .cwl-dag-canvas { flex: none; }
+.cwl-dag[data-compact="true"] .cwl-dag-node {
+  width: 120px; height: 60px; padding: 8px 10px; gap: 6px;
+  font-size: 11px; line-height: 15px; border-radius: var(--cwk-radius-md);
+}
+.cwl-dag[data-compact="true"] .cwl-dag-node-icon { width: 14px; height: 14px; }
+.cwl-dag[data-compact="true"] .cwl-dag-node[data-current="true"] {
+  box-shadow: 0 0 0 2px var(--cwk-accent), 0 2px 6px color-mix(in srgb, var(--cwk-accent) 25%, transparent);
+}
+.cwl-dag[data-compact="true"] .cwl-dag-lane-label { left: 10px; top: 5px; }
+.cwl-dag[data-compact="true"] .cwl-dag-edge-critical { stroke-width: 2; }
+.cwl-dag[data-compact="true"] .cwl-dag-legend { gap: 14px; font-size: 11px; }
+.cwl-dag[data-compact="true"] .cwl-dag-legend-note { margin-left: auto; }
+.cwl-dag-summary {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  min-height: 36px; box-sizing: border-box; padding: 8px 12px;
+  border: 1px solid var(--cwk-borderSoft); border-radius: var(--cwk-radius-md);
+  font-size: 12px; line-height: 1.5; color: var(--cwk-muted);
+}
+.cwl-dag-summary-title { color: var(--cwk-ink); font-weight: 500; flex: none; }
+.cwl-dag-summary-meta { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-dag-summary-links { margin-left: auto; display: flex; gap: 12px; flex: none; }
 `

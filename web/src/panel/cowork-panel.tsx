@@ -6,10 +6,10 @@
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import type { ActivityEntry, DecisionRecord, NotificationsView } from '../../../src/protocol/index.ts'
+import type { DecisionRecord, NotificationsView } from '../../../src/protocol/index.ts'
 import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
 import { effectiveRunParams, projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
-import { coworkPanelNavigation, mainAreaNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
+import { coworkPanelNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
@@ -35,6 +35,7 @@ export type PanelTabId = (typeof PANEL_TABS)[number]['id']
 let rememberedTab: PanelTabId = 'plan'
 
 export function CoworkPanel({
+  context,
   stream,
   demo = null,
   live = null,
@@ -47,6 +48,7 @@ export function CoworkPanel({
   readonly live?: LiveCore | null
 }): ReactElement {
   const [active, setActiveState] = useState<PanelTabId>(rememberedTab)
+  const [runParamsSignal, setRunParamsSignal] = useState(0)
   const setActive = (id: PanelTabId): void => {
     rememberedTab = id
     setActiveState(id)
@@ -134,6 +136,14 @@ export function CoworkPanel({
     || (tab.id === 'activity' && live !== null)
     || (tab.id === 'topics' && (demo !== null || (live !== null && livePlan !== null)))
     || (tab.id === 'memory' && live !== null)
+  // 计划页页头（运行总览画板）：项目、运行状态与并发；其他标签保留自己的板式。
+  const panelDefaults = projectRunParamsDefaults(liveState.projection.projectRunParams)
+  const panelMaxActive = livePlan === null
+    ? DEFAULT_RUN_PARAMS.maxActiveTopics
+    : effectiveRunParams(panelDefaults, livePlan).params.maxActiveTopics
+  const runInFlight = liveState.runtime?.health.normal ?? 0
+  const runState = livePlan?.status === 'paused' ? '已暂停' : '运行中'
+  const showStatus = tab.id === 'plan' && live !== null && liveState.loaded && livePlan !== null
   return (
     <section
       className="cwk-root cwl-panel"
@@ -142,6 +152,30 @@ export function CoworkPanel({
       data-now={live !== null && liveState.loaded ? live.now() : undefined}
       aria-label="Cowork"
     >
+      {showStatus ? (
+        <div className="cwl-panel-status" data-testid="panel-status">
+          <h2 className="cwl-panel-heading">Cowork</h2>
+          <span className="cwl-panel-project">{context.projectName}</span>
+          <span className="cwl-panel-run" data-testid="panel-run-state">
+            <span className="cwl-panel-run-dot" aria-hidden="true" />
+            {runState} · {runInFlight}/{panelMaxActive} 并发
+          </span>
+          <button
+            type="button"
+            className="cwl-panel-icon"
+            data-testid="panel-run-params"
+            aria-label="运行参数"
+            title="运行参数"
+            onClick={() => setRunParamsSignal((value) => value + 1)}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+              <circle cx="16" cy="7" r="2" />
+              <circle cx="10" cy="17" r="2" />
+            </svg>
+          </button>
+        </div>
+      ) : null}
       <div className="cwl-panel-tabs" role="tablist" aria-label="Cowork 视图">
         {PANEL_TABS.map((t) => (
           <Button
@@ -184,6 +218,7 @@ export function CoworkPanel({
                       data={livePlanView}
                       projectDefaults={defaults}
                       pendingInboxCount={pendingInboxCount}
+                      runtime={liveState.runtime}
                     />
                   </>
                 )}
@@ -192,6 +227,8 @@ export function CoworkPanel({
                   defaults={defaults}
                   onSave={(patch) => live.setRunParams(livePlan.planId, patch)}
                   onSaveDefaults={(patch) => live.setProjectRunParams(patch)}
+                  openSignal={runParamsSignal}
+                  summaryOnly
                 />
               </div>
               <aside className="cwl-plan-layout-side" aria-label="收件箱与通知">
@@ -208,7 +245,6 @@ export function CoworkPanel({
                   seq={liveState.projection.seq}
                   utcOffsetMinutes={utcOffset}
                   onOpenAll={() => setActive('activity')}
-                  onFocusInbox={focusInboxItem}
                   onSelectTask={focusPlanTask}
                 />
               </aside>
@@ -249,31 +285,29 @@ export function CoworkPanel({
   )
 }
 
-/** 计划页右下「通知」区（对齐设计稿 Artboard 01）：从实时活动流取最新动态，点击「通知 N ›」跳活动页。 */
+/** 计划页右下「通知」区（Main 画板）：未读提示，最新 3 条；点击跳活动页或选中任务。 */
 function PlanNotifications({
   live,
   seq,
   utcOffsetMinutes = DEFAULT_RUN_PARAMS.utcOffsetMinutes,
   onOpenAll,
-  onFocusInbox,
   onSelectTask,
 }: {
   readonly live: LiveCore
   readonly seq: number
   readonly utcOffsetMinutes?: number
   readonly onOpenAll: () => void
-  readonly onFocusInbox: (itemId: string) => void
   readonly onSelectTask: (taskId: string) => void
 }): ReactElement | null {
-  const [entries, setEntries] = useState<readonly ActivityEntry[]>([])
+  const [view, setView] = useState<NotificationsView | null>(null)
   useEffect(() => {
     let alive = true
-    void live.activity().then(
+    void live.notifications().then(
       (loaded) => {
-        if (alive) setEntries(loaded)
+        if (alive) setView(loaded)
       },
       () => {
-        if (alive) setEntries([])
+        if (alive) setView(null)
       },
     )
     return () => {
@@ -281,41 +315,29 @@ function PlanNotifications({
     }
   }, [live, seq])
 
+  const entries = view?.entries ?? []
   if (entries.length === 0) return null
-  const recent = entries.slice(0, 4)
-
-  const openEntry = (entry: ActivityEntry): void => {
-    const target = entry.target
-    if (target !== null) {
-      if (target.kind === 'inbox') {
-        onFocusInbox(target.itemId)
-        return
-      }
-      if (target.kind === 'work-item') {
-        void live.workItem(target.workItemId).then((view) => {
-          openWorkItem(target.workItemId, view?.item.title ?? entry.text)
-        })
-        return
-      }
-      if (target.kind === 'asset') {
-        mainAreaNavigation.open('cowork')
-        return
-      }
+  const unread = entries.filter((entry) => entry.unread)
+  const recent = (unread.length > 0 ? unread : entries).slice(0, 3)
+  const openEntry = (taskId: string | null): void => {
+    if (taskId !== null) {
+      onSelectTask(taskId)
+      return
     }
-    if (entry.taskId !== null) onSelectTask(entry.taskId)
+    onOpenAll()
   }
 
   return (
     <section className="cwl-notif" data-testid="plan-notifications" aria-label="通知">
       <button type="button" className="cwl-notif-head" data-testid="plan-notifications-all" onClick={onOpenAll}>
-        <span>通知 {entries.length}</span>
+        <span>通知 {view?.unread ?? unread.length}</span>
         <span aria-hidden="true">›</span>
       </button>
       <ul className="cwl-notif-list">
         {recent.map((entry) => (
           <li key={entry.seq}>
-            <button type="button" className="cwl-notif-item" onClick={() => openEntry(entry)}>
-              <span className="cwl-notif-dot" data-category={entry.category} aria-hidden="true" />
+            <button type="button" className="cwl-notif-item" onClick={() => openEntry(entry.taskId)}>
+              <span className="cwl-notif-dot" data-category={entry.kind === 'merged' ? 'merge' : entry.kind === 'started' ? 'rule' : 'plan'} aria-hidden="true" />
               <span className="cwl-notif-text" title={entry.text}>{entry.text}</span>
               <span className="cwl-notif-time">· {formatClock(entry.at, utcOffsetMinutes)}</span>
             </button>

@@ -14,7 +14,7 @@
  *   （approval_gone）时条目保持打开，并在列表上方给出看得见的提示。已处理条目显示 resolution（选了什么、写了什么）。
  * - 通知标签来自 NotificationsView（GET /notifications）：只读，不提供操作。
  */
-import { useState, type KeyboardEvent, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { Input } from '../shared/ui/field.tsx'
 import { InboxResolveError } from '../../../src/core/index.ts'
@@ -116,6 +116,34 @@ export interface InboxProps {
 
 type InboxFilter = 'pending' | 'notifications' | 'done'
 
+/** 运行总览窄收件箱的图标（Main 画板）：补丁 / 冲突 / 审批 / 告警用图形，不再用汉字缩写。 */
+function CompactInboxIcon({ kind }: { readonly kind: InboxKind }): ReactElement {
+  if (kind === 'replan' || kind === 'plan-approval') {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="12" r="2.5" /><circle cx="6" cy="18" r="2.5" />
+        <path d="M8.5 6.5l7 4.5M8.5 17.5l7-4.5" />
+      </svg>
+    )
+  }
+  if (kind === 'conflict') return <span className="cwl-inbox-ic-letter">H</span>
+  if (kind === 'approval') {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" />
+      </svg>
+    )
+  }
+  if (kind === 'alert') {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <circle cx="12" cy="12" r="8" /><path d="M12 8v5M12 16v.5" />
+      </svg>
+    )
+  }
+  return <span>{KIND_LABEL[kind].glyph}</span>
+}
+
 export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, notifications }: InboxProps): ReactElement | null {
   const [open, setOpen] = useState<string | null>(null)
   const [cursor, setCursor] = useState<string | null>(null)
@@ -124,6 +152,21 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
   const [tab, setTab] = useState<InboxFilter>('pending')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  // 运行总览的窄收件箱（Main 画板，约 276px）：标题 + 计数 + 全部，首项展开；全部可拉出分类标签。
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const [width, setWidth] = useState(0)
+  const [wideControls, setWideControls] = useState(false)
+  const autoOpenedRef = useRef(false)
+  useEffect(() => {
+    const element = sectionRef.current
+    if (element === null) return undefined
+    const measure = (): void => setWidth(element.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const compact = width > 0 && width <= 320
   const visible = sortInbox(items.filter((item) => item.resolvedAt === null && resolved[item.itemId] === undefined))
   const doneItems = sortInbox(items.filter((item) => item.resolvedAt !== null || resolved[item.itemId] !== undefined))
   const localDone = Object.keys(resolved).length
@@ -131,6 +174,13 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
 
   const activeList = tab === 'done' ? doneItems : visible
   const lead = activeList.find((item) => item.itemId === (cursor ?? open)) ?? activeList[0] ?? null
+  // 紧凑模式默认展开第一项（Main 画板的补丁卡片）；用户收起后不再自动打开。
+  useEffect(() => {
+    if (!compact || autoOpenedRef.current || tab !== 'pending') return
+    autoOpenedRef.current = true
+    const first = visible[0]
+    if (first !== undefined) setOpen(first.itemId)
+  }, [compact, tab, visible])
 
   const reset = (): void => {
     setOpen(null)
@@ -224,9 +274,25 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
       className="cwl-inbox"
       aria-label="收件箱列表"
       data-testid="inbox"
+      data-compact={compact ? 'true' : undefined}
       tabIndex={0}
       onKeyDown={onKeyDown}
+      ref={sectionRef}
     >
+      {compact && !wideControls ? (
+        <div className="cwl-inbox-head">
+          <span className="cwl-inbox-heading">收件箱</span>
+          <span className="cwl-inbox-count">待审核 {visible.length}</span>
+          <button
+            type="button"
+            className="cwl-inbox-all"
+            data-testid="inbox-show-all"
+            onClick={() => setWideControls(true)}
+          >
+            全部
+          </button>
+        </div>
+      ) : (
       <div className="cwl-inbox-tabs" role="tablist" aria-label="收件箱分类">
         <Button
           role="tab"
@@ -272,7 +338,13 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
         >
           已处理
         </Button>
+        {compact ? (
+          <button type="button" className="cwl-inbox-collapse" data-testid="inbox-collapse" onClick={() => setWideControls(false)}>
+            收起
+          </button>
+        ) : null}
       </div>
+      )}
       {error === null ? null : (
         <p className="cwl-inbox-error" role="alert" data-testid="inbox-error">{error}</p>
       )}
@@ -323,7 +395,7 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
                   onClick={() => toggle(expanded ? null : item.itemId)}
                 >
                   <span className="cwl-inbox-ic" data-tone={isDone ? 'neutral' : kind.tone} aria-hidden="true">
-                    {kind.glyph}
+                    {compact ? <CompactInboxIcon kind={item.kind} /> : kind.glyph}
                   </span>
                   <span className="cwl-inbox-row-main">
                     <span className="cwl-inbox-row-top">
@@ -336,7 +408,7 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
                         </span>
                       )}
                     </span>
-                    {expanded ? null : done === undefined ? (
+                    {expanded && !compact ? null : done === undefined ? (
                       <span className="cwl-inbox-preview">{preview}</span>
                     ) : (
                       <span className="cwl-inbox-preview" data-testid={`inbox-row-resolution-${item.itemId}`}>
@@ -347,7 +419,25 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
                 </Button>
                 {expanded ? (
                   <div className="cwl-inbox-body" id={`cwl-inbox-body-${item.itemId}`} data-testid={`inbox-body-${item.itemId}`}>
-                    <div className="cwl-inbox-text">{item.body}</div>
+                    <div className="cwl-inbox-text">
+                      {(() => {
+                        const lines = item.body.split('\n')
+                        const nonEmpty = lines.filter((line) => line.trim() !== '').length
+                        const shownLines = compact && nonEmpty > 1 ? lines.slice(1) : lines
+                        return shownLines.map((line, index) => {
+                          const diff = line.startsWith('−') || line.startsWith('-')
+                            ? 'remove'
+                            : line.startsWith('+')
+                              ? 'add'
+                              : undefined
+                          return (
+                            <span key={`${index}-${line}`} className="cwl-inbox-line" data-diff={diff}>
+                              {line === '' ? '\u00a0' : line}
+                            </span>
+                          )
+                        })
+                      })()}
+                    </div>
                     {item.approval === undefined ? null : (
                       <div className="cwl-inbox-meta cwl-inbox-approval" data-testid={`inbox-approval-${item.itemId}`}>
                         审批：{item.approval.tool}{item.approval.command === null ? '' : ` · ${item.approval.command}`}
