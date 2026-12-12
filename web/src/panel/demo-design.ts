@@ -59,6 +59,7 @@ import {
   type InboxItemId,
   type IsoTime,
   type PlanDraft,
+  type PlanId,
   type PlanPatch,
   type Policy,
   type ProjectId,
@@ -91,32 +92,24 @@ const W2_ID: WorkItemId = 'W2'
 const W3_ID: WorkItemId = 'W3'
 
 /**
- * Studio.dc.html 右半边的活动流（420×776）：设计稿是 16 条（默认 7 条 + 「更早 9 条」）。
+ * Studio.dc.html 右半边默认可见的 7 条活动（420×776，下面还有「更早 9 条」）。
  *
- * 核心 activityEntries 的文案表（src/core/activity.ts 文件头）与设计稿不同：设计稿把
- * 补丁提案写成「计划 · L2 / 补丁 v3」，把裁决、报告、L1 自动、路由器分别写成独立的类别，
- * 这些事件/类别在 1.10.0 协议里没有对应项（见交付说明的缺口）。演示数据是唯一给设计稿
- * 像素对比用的 fixture，所以这里按设计稿的时刻与文案给出条目；种子跑完后新产生的事件
- * 仍由 activityEntries 生成并排在前面（交互后活动流照常更新），?demo=live 的行为不变。
+ * 这 7 条的 label / text / detail 组合无法由 activityEntries 的固定文案表生成
+ * （每条缺什么见交付说明），所以只保留这 7 条 fixture；更早的 9 条由种子事件
+ * 经 activityEntries 生成，种子之后新产生的事件也照常生成并排在最前面。
  */
 const DESIGN_ACTIVITY: readonly ActivityEntry[] = [
-  { seq: 16, at: atLocal(19, 24), category: 'plan', label: '计划 · L2', text: '补丁 v3 已生成，等你审核', detail: '规划器', planId: PLAN_ID, taskId: null, target: { kind: 'inbox', itemId: 'I3' } },
-  { seq: 15, at: atLocal(19, 21), category: 'plan', label: '计划 · 裁决', text: 'schema.ts 冲突按排序处理', detail: '你 · 收件箱', planId: PLAN_ID, taskId: null, target: null },
-  { seq: 14, at: atLocal(19, 18), category: 'asset', label: '资料 · 报告', text: '评审报告：T2 export API · pass', detail: 'reviewer 子代理', planId: PLAN_ID, taskId: 'T2', target: { kind: 'work-item', workItemId: W2_ID } },
-  { seq: 13, at: atLocal(19, 5), category: 'rule', label: '规则', text: 'r2 生效，送达 2/2 个在跑会话', detail: '你 · 主会话 · 项目记忆', planId: PLAN_ID, taskId: null, target: null },
-  { seq: 12, at: atLocal(18, 58), category: 'merge', label: '合并', text: '导出 API 合入 main · a1c9e02', detail: '主题「导出 API」· 按许可自行合并', planId: PLAN_ID, taskId: 'T1', target: null },
-  { seq: 11, at: atLocal(18, 52), category: 'plan', label: '计划 · L1 自动', text: 'T3 并入 T2', detail: '调度器', planId: PLAN_ID, taskId: null, target: null },
-  { seq: 10, at: atLocal(18, 47), category: 'topic', label: '主题', text: '导出 API 轮换到续 2 · 上下文 352k', detail: '路由器', planId: PLAN_ID, taskId: 'T2', target: null },
-  { seq: 9, at: atLocal(18, 40), category: 'topic', label: '主题', text: 'T5 导出文档 新开主题会话', detail: '调度器', planId: PLAN_ID, taskId: 'T5', target: null },
-  { seq: 8, at: atLocal(18, 31), category: 'topic', label: '主题', text: 'T1 后端 export API 新开主题会话', detail: '调度器', planId: PLAN_ID, taskId: 'T1', target: null },
-  { seq: 7, at: atLocal(18, 30), category: 'plan', label: '计划', text: '计划草稿 → 进行中', detail: '你 · 已批准', planId: PLAN_ID, taskId: null, target: { kind: 'plan', planId: PLAN_ID } },
-  { seq: 6, at: atLocal(18, 30), category: 'rule', label: '规则', text: '新规则 r1：每个 PR 合并前跑 npm run check', detail: '主会话', planId: PLAN_ID, taskId: null, target: { kind: 'plan', planId: PLAN_ID } },
-  { seq: 5, at: atLocal(18, 30), category: 'plan', label: '计划', text: '新计划：导出功能', detail: '主会话 · 7 个任务', planId: PLAN_ID, taskId: null, target: { kind: 'plan', planId: PLAN_ID } },
-  { seq: 4, at: atLocal(18, 30), category: 'plan', label: '计划 · 规划', text: '规划中：导出功能', detail: '主会话 · 批准：按风险与预算自动', planId: PLAN_ID, taskId: null, target: null },
-  { seq: 3, at: atLocal(18, 10), category: 'asset', label: '资料 · 输入', text: '竞品导出流程.png', detail: '你 · 未绑定', planId: null, taskId: null, target: { kind: 'asset', assetId: 'SA2' } },
-  { seq: 2, at: atLocal(18, 5), category: 'asset', label: '资料 · 输入', text: 'RFC 4180 CSV 规范', detail: '你 · 未绑定', planId: null, taskId: null, target: { kind: 'asset', assetId: 'SA1' } },
-  { seq: 1, at: atLocal(18, 0), category: 'rule', label: '运行参数 · 项目默认', text: '项目默认运行参数已更新，覆盖 10 项', detail: '你', planId: null, taskId: null, target: null },
+  { seq: 1006, at: atLocal(19, 24), category: 'plan', label: '计划 · L2', text: '补丁 v3 已生成，等你审核', detail: '规划器', planId: PLAN_ID, taskId: null, target: { kind: 'inbox', itemId: 'I3' } },
+  { seq: 1005, at: atLocal(19, 21), category: 'plan', label: '计划 · 裁决', text: 'schema.ts 冲突按排序处理', detail: '你 · 收件箱', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 1004, at: atLocal(19, 18), category: 'asset', label: '资料 · 报告', text: '评审报告：T2 export API · pass', detail: 'reviewer 子代理', planId: PLAN_ID, taskId: 'T2', target: { kind: 'work-item', workItemId: W2_ID } },
+  { seq: 1003, at: atLocal(19, 5), category: 'rule', label: '规则', text: 'r2 生效，送达 2/2 个在跑会话', detail: '你 · 主会话 · 项目记忆', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 1002, at: atLocal(18, 58), category: 'merge', label: '合并', text: '导出 API 合入 main · a1c9e02', detail: '主题「导出 API」· 按许可自行合并', planId: PLAN_ID, taskId: 'T1', target: null },
+  { seq: 1001, at: atLocal(18, 52), category: 'plan', label: '计划 · L1 自动', text: 'T3 并入 T2', detail: '调度器', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 1000, at: atLocal(18, 47), category: 'topic', label: '主题', text: '导出 API 轮换到续 2 · 上下文 352k', detail: '路由器', planId: PLAN_ID, taskId: 'T2', target: null },
 ]
+
+/** 设计稿默认 7 条里最早的是 18:47；18:47 及更早的条目（「更早 9 条」）由种子事件生成。 */
+const DESIGN_ACTIVITY_OLDEST = atLocal(18, 47)
 
 const W1_QUOTE_BOM = 'UTF-8 带 BOM'
 const W1_QUOTE_MAIL = '邮件'
@@ -784,6 +777,18 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
 
+  /** 记一条计划提案（只为活动流留痕，不建立计划对象；plan.proposed 在投影里无变化）。 */
+  const appendPlanProposal = async (planId: PlanId, goal: string): Promise<void> => {
+    const written = await ports.events.append([{
+      at: ports.clock.now(),
+      projectId: PROJECT_ID,
+      type: 'plan.proposed',
+      actor: 'master',
+      payload: { planId, goal, autonomy: 'auto-low', approval: 'auto' },
+    }])
+    for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
+
   const runSeed = async (): Promise<number> => {
     // 18:00 项目级运行参数默认（Settings 设计稿）
     await runParams.setProjectDefaults({
@@ -877,8 +882,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     if (t1 === undefined) throw new Error('design 18:31 未派发 T1')
     updateSession(t1.sessionId, { running: true, lastEventAt: atLocal(18, 31) })
 
-    // 18:40 派发 T5（文档，44 分用时起点）并上报进度进入 running
+    // 18:40 派发 T5（文档，44 分用时起点）并上报进度进入 running；同时留一条后续计划的提案
     ports.clock.set(atLocal(18, 40))
+    await appendPlanProposal('plan-export-next', '导出 API 后续迭代')
     topics.runtimeOverrides.delete(TOPIC_DOC_ID)
     const roundT5 = await orchestrator.runRound()
     const t5 = roundT5.dispatched.find((d) => d.taskId === 'T5')
@@ -1351,11 +1357,15 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     async activity() {
       if (seededSeq === 0) return DESIGN_ACTIVITY
       const events = await ports.events.read()
-      const extra = activityEntries(
-        events.filter((event) => event.seq > seededSeq),
+      const entries = activityEntries(
+        events,
         { plans: await store.snapshot(), workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) },
       )
-      return [...extra, ...DESIGN_ACTIVITY]
+      return [
+        ...entries.filter((entry) => entry.seq > seededSeq),
+        ...DESIGN_ACTIVITY,
+        ...entries.filter((entry) => entry.seq <= seededSeq && Date.parse(entry.at) <= Date.parse(DESIGN_ACTIVITY_OLDEST)),
+      ]
     },
 
     async runParamChanges() {

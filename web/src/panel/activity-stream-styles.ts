@@ -2,16 +2,10 @@
  * 活动流（T-0046）样式，对齐设计稿 Studio.dc.html 右半边（420×776）。
  * 颜色只用 var(--cwk-*) / var(--cwl-*)；字重 ≤ 500；圆角只用 --cwk-radius-*。
  * 类别 Chip 复用 .cwl-studio-chip，底部说明与「更早」框复用工作项列表的 .cwl-wil-foot / .cwl-wil-done。
- *
- * 面板标签条是共享部件（.cwl-panel-tabs / .cwl-panel-tab）。设计稿的标签条比共享实现
- * 矮 4px（padding 10/8）、窄 12px（左内边距 8 + gap 2）；这一页先按设计稿收口，
- * 选择器限定在活动流，其他页面的标签条与截图基线不受影响。
  */
 export const ACTIVITY_STREAM_CSS = `
 .cwl-panel-body:has(> .cwl-act) { padding: 0; display: flex; }
 .cwl-act { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 1.5; }
-.cwl-panel:has(#cwl-panel-activity) .cwl-panel-tabs { gap: 2px; padding: 6px 8px 0; }
-.cwl-panel:has(#cwl-panel-activity) .cwl-panel-tab { padding: 10px 12px 8px; }
 .cwl-act-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px 0; }
 .cwl-act-title { margin: 0; display: flex; align-items: center; gap: 8px; color: var(--cwk-ink); font-size: 14px; font-weight: 500; line-height: 1.5; }
 .cwl-act-live { display: inline-flex; align-items: center; gap: 6px; color: var(--cwk-soft); font-size: 12px; font-weight: 400; line-height: 1.5; }
