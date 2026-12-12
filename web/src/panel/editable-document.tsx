@@ -25,7 +25,7 @@ import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
 
 const PARSER = new MarkdownIt({ html: false })
 const WIDE_MIN_PX = 1080
-const CARD_GAP = 16
+const CARD_GAP = 24
 
 export interface TopBlock {
   readonly lineStart: number

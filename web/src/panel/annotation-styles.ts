@@ -328,7 +328,7 @@ export const ANNOTATION_CSS = `
   width: 100%; border-collapse: collapse; margin: 0; font-size: 13px; line-height: 1.5;
 }
 .cwl-edit-doc .cwl-md th, .cwl-edit-doc .cwl-md td {
-  padding: 6px 10px; border: 1px solid var(--cwk-borderSoft); text-align: left; vertical-align: middle;
+  padding: 6px 10px; border: 1px solid var(--cwk-borderSoft); text-align: left; vertical-align: middle; overflow-wrap: normal;
 }
 .cwl-edit-doc .cwl-md th {
   background: var(--cwl-panel-tint); color: var(--cwk-ink); font-weight: 500;
