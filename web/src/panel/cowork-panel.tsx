@@ -199,8 +199,10 @@ export function CoworkPanel({
         {tab.id === 'topics' && live !== null && livePlan !== null ? (
           <LiveTopicList
             projection={liveState.projection}
+            runtime={liveState.runtime}
             planId={livePlan.planId}
             now={live.now()}
+            live={live}
             emptyText={tab.empty}
             onSelectTask={focusPlanTask}
             onFocusInbox={focusInboxItem}

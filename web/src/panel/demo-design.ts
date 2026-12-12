@@ -754,6 +754,67 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       taskId: null,
     })
 
+    // 18:24 预置一个计划外空闲主题「网站结构讨论」与 3 个已归档主题（Topics 设计稿）
+    ports.clock.set(atLocal(18, 24))
+    const siteSessionId = await ports.sessions.createTopicSession({ topicId: 'topic-site-structure', title: '网站结构讨论', seed: '网站结构讨论主题会话' })
+    updateSession(siteSessionId, { running: false, totalTokens: 77_000, contextTokens: 77_000, contextWindow: 350_000, lastEventAt: atLocal(18, 24) })
+    topics.seed({
+      topicId: 'topic-site-structure',
+      title: '网站结构讨论',
+      scope: '计划外临时需求',
+      ownedPaths: [],
+      aliases: [],
+      sessionId: siteSessionId,
+      archived: false,
+    })
+    for (const [id, title] of [
+      ['topic-archive-1', '登录态重构'],
+      ['topic-archive-2', '列表筛选器'],
+      ['topic-archive-3', '暗色主题适配'],
+    ] as const) {
+      topics.seed({
+        topicId: id,
+        title,
+        scope: title,
+        ownedPaths: [],
+        aliases: [],
+        sessionId: null,
+        archived: true,
+      })
+    }
+    const idleEvents = await ports.events.append([
+      {
+        at: atLocal(18, 24),
+        projectId: PROJECT_ID,
+        type: 'session.observed',
+        actor: 'watchdog',
+        payload: { sessionId: siteSessionId, running: false, pendingApprovalSince: null, lastEventAt: atLocal(18, 24) },
+      },
+      {
+        at: atLocal(18, 24),
+        projectId: PROJECT_ID,
+        type: 'message.posted',
+        actor: 'topic',
+        payload: {
+          message: {
+            msgId: `M${++messageSeq}`,
+            from: { role: 'topic', topicId: 'topic-site-structure', sessionId: siteSessionId },
+            to: { role: 'master' },
+            kind: 'progress',
+            taskId: null,
+            planRev: null,
+            priority: 'normal',
+            needsReply: false,
+            body: '计划外的临时需求，等待下一轮讨论',
+            refs: [],
+            dedupeKey: null,
+            createdAt: atLocal(18, 24),
+          },
+        },
+      },
+    ])
+    for (const event of idleEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
     // 18:30 预置 3 个设计稿主题并导入批准「导出功能」计划 v1，写入初始规则 r1
     ports.clock.set(atLocal(18, 30))
     const uiSessionId = await ports.sessions.createTopicSession({ topicId: TOPIC_UI_ID, title: '导出按钮', seed: '导出按钮主题会话' })
@@ -1080,6 +1141,14 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     // 19:21 T4 上报跨主题冲突受阻 + 决策 D2
     ports.clock.set(atLocal(19, 21))
+    const t4Observed = await ports.events.append([{
+      at: atLocal(19, 21),
+      projectId: PROJECT_ID,
+      type: 'session.observed',
+      actor: 'watchdog',
+      payload: { sessionId: t4.sessionId, running: true, pendingApprovalSince: null, lastEventAt: atLocal(19, 21) },
+    }])
+    for (const event of t4Observed) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     await orchestrator.taskReport(
       { topicId: t4.topicId, sessionId: t4.sessionId },
       {
@@ -1111,6 +1180,14 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文）
     ports.clock.set(atLocal(19, 23))
     updateSession(t2.sessionId, { running: true, totalTokens: 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
+    const t2Observed = await ports.events.append([{
+      at: atLocal(19, 23),
+      projectId: PROJECT_ID,
+      type: 'session.observed',
+      actor: 'watchdog',
+      payload: { sessionId: t2.sessionId, running: true, pendingApprovalSince: null, lastEventAt: atLocal(19, 23) },
+    }])
+    for (const event of t2Observed) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     await orchestrator.taskReport(
       { topicId: t2.topicId, sessionId: t2.sessionId },
       {
