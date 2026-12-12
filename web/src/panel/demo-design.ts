@@ -369,12 +369,15 @@ const TOPIC_API_ID = 'topic-export-api'
 const TOPIC_UI_ID = 'topic-export-btn'
 const TOPIC_DOC_ID = 'topic-export-doc'
 
-function designDraft(): PlanDraft {
+function designDraft(studioScene = false): PlanDraft {
   const features: readonly FeatureDraft[] = [
     { featureId: 'F-api', title: '后端 export API', dependsOn: [], topicId: TOPIC_API_ID, ownedScope: ['src/domains/export/', 'src/store/schema.ts'] },
     { featureId: 'F-ui', title: '前端导出', dependsOn: [], topicId: TOPIC_UI_ID, ownedScope: ['web/src/export/'] },
     { featureId: 'F-doc', title: '文档', dependsOn: [], topicId: TOPIC_DOC_ID, ownedScope: ['docs/export.md', 'docs/diagrams/export-flow.mmd', 'design/export-dialog.excalidraw'] },
   ]
+  const rfcInput: readonly ArtifactRef[] = studioScene
+    ? [{ kind: 'doc', ref: 'https://www.rfc-editor.org/rfc/rfc4180', fromTaskId: null }]
+    : []
   const tasks: readonly TaskDraft[] = [
     {
       taskId: 'T1',
@@ -400,7 +403,7 @@ function designDraft(): PlanDraft {
         objective: '实现 CSV / JSON 导出接口与 cursor 分页流式输出',
         acceptance: ['支持 UTF-8 BOM 与大文件后台生成'],
         inScope: ['src/domains/export/', 'src/store/schema.ts'],
-        inputs: [{ kind: 'doc', ref: 'https://www.rfc-editor.org/rfc/rfc4180', fromTaskId: null }],
+        inputs: rfcInput,
         tokens: 380_000,
         size: 'M',
         /**
@@ -412,6 +415,20 @@ function designDraft(): PlanDraft {
         minutes: 56,
       }),
     },
+    ...(studioScene ? [{
+      taskId: 'T3',
+      featureId: 'F-api',
+      title: '分页游标',
+      dependsOn: ['T1'],
+      contract: taskContract({
+        objective: '实现导出接口的 cursor 分页游标（18:52 重规划并入 T2）',
+        acceptance: ['10 万行顺序导出不重不漏'],
+        inScope: ['src/domains/export/cursor.ts'],
+        tokens: 120_000,
+        size: 'S' as const,
+        minutes: 20,
+      }),
+    }] : []),
     {
       taskId: 'T4',
       featureId: 'F-ui',
@@ -436,7 +453,7 @@ function designDraft(): PlanDraft {
         objective: '编写导出功能使用说明、流程图与对话框草图',
         acceptance: ['说明 CSV BOM 编码与大文件通知方式'],
         inScope: ['docs/export.md'],
-        inputs: [{ kind: 'doc', ref: 'https://www.rfc-editor.org/rfc/rfc4180', fromTaskId: null }],
+        inputs: rfcInput,
         tokens: 180_000,
         size: 'M',
         minutes: 40,
@@ -707,6 +724,7 @@ export function designScene(): string | null {
 export function createDesignCore(stream: SimulatedEventStream): LiveCore {
   // e2e 用来演「审批请求已被宿主撤掉」：仍显示审批条目，但宿主里没有这条挂起请求。
   const approvalGone = demoParam('approvalGone') === '1'
+  const studioScene = designScene() === 'studio'
   const ports = createMemoryPorts(atLocal(18, 0))
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
@@ -988,7 +1006,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     const imported = await handleCoworkPlan(store, MASTER, {
       action: 'import',
-      draft: designDraft(),
+      draft: designDraft(studioScene),
       sourceRef: 'design/export-plan.md',
     })
     if (!imported.ok || imported.planId === null) throw new Error(`design 种子导入失败：${imported.summary}`)
@@ -1078,6 +1096,24 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         },
       },
     )
+    if (studioScene) {
+      // Studio.dc.html 18:52 重规划记录 v1 → v2（T3 并入 T2），以已应用提案落进 plans.proposals。
+      const planAt1852 = (await store.snapshot()).plans.get(PLAN_ID)
+      if (planAt1852 === undefined) throw new Error(`design 种子计划不存在：${PLAN_ID}`)
+      const replan1852 = await patches.submitPatch({
+        planId: PLAN_ID,
+        baseRev: planAt1852.rev,
+        reason: 'v1 → v2 · T3 并入 T2',
+        ops: [
+          { op: 'cancel', taskIds: ['T3'], reason: '并入 T2' },
+          { op: 'updateContract', taskId: 'T6', contract: { risk: 'high' } },
+        ],
+      }, 'planner')
+      if (replan1852.status !== 'proposed' || replan1852.proposalId === null) {
+        throw new Error(`design studio 18:52 重规划未成为提案：${replan1852.status}`)
+      }
+      await patches.resolveProposal(replan1852.proposalId, 'apply', '')
+    }
     topics.runtimeOverrides.set(TOPIC_API_ID, { contextTokens: 350_000, contextWindow: 350_000 })
     const round2 = await orchestrator.runRound()
     topics.runtimeOverrides.delete(TOPIC_API_ID)
@@ -1090,7 +1126,13 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     // 19:02 决策 D1（导出分页用 cursor）+ T2/T4 进度 + 看门狗首次询问 T5（silent_idle）
     ports.clock.set(atLocal(19, 2))
-    const d1 = await decisions.propose({ title: '导出分页用 cursor', class: 'architecture', body: DECISION_CURSOR_PROPOSED, planId: PLAN_ID, taskId: 'T2' })
+    const d1 = await decisions.propose({
+      title: '导出分页用 cursor',
+      class: 'architecture',
+      body: DECISION_CURSOR_PROPOSED,
+      planId: PLAN_ID,
+      ...(studioScene ? { taskId: 'T2' } : {}),
+    })
     if (d1.ok && d1.decisionId !== null) {
       await decisions.resolve({ decisionId: d1.decisionId, status: 'implemented', body: DECISION_CURSOR_IMPLEMENTED })
     }
@@ -1129,8 +1171,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await reconciler.reconcile({ dryRun: false })
     const itemNow = ports.clock.now()
-    // 工作项的 updatedAt 早于 18:05，使工作室默认首屏 6 张卡按设计稿时间序排在工作项之前；
-    // 事件时间戳仍留在 19:12（晚于 18:47），不影响活动流「更早 9 条」计数。
+    const w1At = studioScene ? atLocal(18, 3) : itemNow
+    const w2At = studioScene ? atLocal(18, 2) : itemNow
+    const w3At = studioScene ? atLocal(18, 1) : itemNow
     await linkWorkItem('T5', {
       workItemId: W1_ID,
       planId: PLAN_ID,
@@ -1140,11 +1183,11 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'markdown',
       text: W1_DOC,
       revision: 1,
-      createdAt: atLocal(18, 3),
-      updatedAt: atLocal(18, 3),
+      createdAt: w1At,
+      updatedAt: w1At,
     })
     // 设计稿的状态行是 r14：正文不变，只把修订号推到 14，后面批注的锚点按这个版本记。
-    ports.clock.set(atLocal(18, 3))
+    if (studioScene) ports.clock.set(w1At)
     for (let revision = 2; revision <= 14; revision++) {
       await workItems.revise({
         workItemId: W1_ID,
@@ -1153,7 +1196,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         source: 'user',
       })
     }
-    ports.clock.set(itemNow)
+    if (studioScene) ports.clock.set(itemNow)
     await linkWorkItem('T2', {
       workItemId: W2_ID,
       planId: PLAN_ID,
@@ -1163,10 +1206,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'diagram',
       text: W2_DIAGRAM_REVISIONS[0],
       revision: 1,
-      createdAt: atLocal(18, 2),
-      updatedAt: atLocal(18, 2),
+      createdAt: w2At,
+      updatedAt: w2At,
     })
-    ports.clock.set(atLocal(18, 2))
+    if (studioScene) ports.clock.set(w2At)
     for (let rev = 2; rev <= W2_REVISION; rev++) {
       await workItems.revise({
         workItemId: W2_ID,
@@ -1175,7 +1218,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         source: 'user',
       })
     }
-    ports.clock.set(itemNow)
+    if (studioScene) ports.clock.set(itemNow)
     await linkWorkItem('T4', {
       workItemId: W3_ID,
       planId: PLAN_ID,
@@ -1185,21 +1228,23 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'canvas',
       text: W3_CANVAS,
       revision: 1,
-      createdAt: atLocal(18, 1),
-      updatedAt: atLocal(18, 1),
+      createdAt: w3At,
+      updatedAt: w3At,
     })
-    await linkWorkItem('T1', {
-      workItemId: 'W4',
-      planId: PLAN_ID,
-      taskId: 'T1',
-      title: 'schema 扩展说明',
-      path: 'docs/schema-migration.md',
-      kind: 'markdown',
-      text: '# schema 扩展说明\n\n为导出任务与分页游标新增存储字段，兼容既有数据。\n',
-      revision: 1,
-      createdAt: atLocal(18, 0),
-      updatedAt: atLocal(18, 0),
-    })
+    if (studioScene) {
+      await linkWorkItem('T1', {
+        workItemId: 'W4',
+        planId: PLAN_ID,
+        taskId: 'T1',
+        title: 'schema 扩展说明',
+        path: 'docs/schema-migration.md',
+        kind: 'markdown',
+        text: '# schema 扩展说明\n\n为导出任务与分页游标新增存储字段，兼容既有数据。\n',
+        revision: 1,
+        createdAt: atLocal(18, 0),
+        updatedAt: atLocal(18, 0),
+      })
+    }
 
     // W1 批注 + 回复 + 建议：一条批注，两处建议（新增 BOM 说明、邮件改站内通知）。
     const bomAt = W1_DOC.indexOf(W1_QUOTE_BOM)
@@ -1390,26 +1435,27 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     })
     if (t4Blocked.status !== 'conflict') throw new Error(`design 19:15 T4 未被合并冲突置为 blocked：${t4Blocked.status}`)
 
-    // 19:21 决策 D2：schema.ts 冲突按排序处理
-    ports.clock.set(atLocal(19, 21))
-    const d2 = await decisions.propose({
-      title: 'schema.ts 冲突按排序处理：按钮等 API 合并后再改',
-      class: 'process',
-      body: DECISION_ORDER_PROPOSED,
-      planId: PLAN_ID,
-      taskId: 'T4',
-    })
-    if (d2.ok && d2.decisionId !== null) {
-      await decisions.resolve({ decisionId: d2.decisionId, status: 'implemented', body: DECISION_ORDER_IMPLEMENTED })
-    }
+    // 19:21 决策 D2：schema.ts 冲突按排序处理（Studio.dc.html 画板只有 D1 一条决策记录）
+    if (!studioScene) {
+      ports.clock.set(atLocal(19, 21))
+      const d2 = await decisions.propose({
+        title: 'schema.ts 冲突按排序处理：按钮等 API 合并后再改',
+        class: 'process',
+        body: DECISION_ORDER_PROPOSED,
+        planId: PLAN_ID,
+      })
+      if (d2.ok && d2.decisionId !== null) {
+        await decisions.resolve({ decisionId: d2.decisionId, status: 'implemented', body: DECISION_ORDER_IMPLEMENTED })
+      }
 
-    // 19:22 规划器提交补丁 v3（拆 T4 为 T4a、T4b；因取消已开工任务，自动进入待批准收件箱）
-    ports.clock.set(atLocal(19, 22))
-    const planBeforePatch = (await store.snapshot()).plans.get(PLAN_ID)
-    if (planBeforePatch === undefined) throw new Error(`design 种子计划不存在：${PLAN_ID}`)
-    const patchRes = await patches.submitPatch(patchV3(planBeforePatch.rev), 'planner')
-    if (patchRes.status !== 'proposed') {
-      throw new Error(`design 补丁 v3 未成为提案：${patchRes.status} (${patchRes.issues.map((i) => i.message).join('; ')})`)
+      // 19:22 规划器提交补丁 v3（拆 T4 为 T4a、T4b；因取消已开工任务，自动进入待批准收件箱）
+      ports.clock.set(atLocal(19, 22))
+      const planBeforePatch = (await store.snapshot()).plans.get(PLAN_ID)
+      if (planBeforePatch === undefined) throw new Error(`design 种子计划不存在：${PLAN_ID}`)
+      const patchRes = await patches.submitPatch(patchV3(planBeforePatch.rev), 'planner')
+      if (patchRes.status !== 'proposed') {
+        throw new Error(`design 补丁 v3 未成为提案：${patchRes.status} (${patchRes.issues.map((i) => i.message).join('; ')})`)
+      }
     }
 
     // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文）
