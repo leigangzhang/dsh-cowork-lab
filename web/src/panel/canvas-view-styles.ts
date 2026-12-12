@@ -219,6 +219,21 @@ export const CANVAS_CSS = `
 }
 .cwl-canvas-pill:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: 1px; }
 .cwl-canvas-props-note { color: var(--cwk-soft); font-size: 12px; line-height: 1.5; }
+.cwl-canvas-props-detail {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cwk-borderSoft);
+  font-size: 11px; line-height: 1.4;
+}
+.cwl-canvas-props-detail-meta {
+  display: flex; align-items: center; gap: 4px;
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.cwl-canvas-props-detail .cwl-canvas-detail-id { font-size: 11px; color: var(--cwk-soft); }
+.cwl-canvas-props-detail .cwl-canvas-detail-label {
+  font-size: 11px; color: var(--cwk-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 .cwl-canvas-zoombar {
   position: absolute; left: 14px; bottom: 14px; z-index: 6;

@@ -230,12 +230,14 @@ function toCanvasElement(element: ExcalidrawElement): CanvasElement {
 }
 
 function initialDataFor(scene: CanvasScene, viewport: CanvasViewport): ExcalidrawInitialDataState {
+  const savedX = typeof scene.appState['scrollX'] === 'number' ? scene.appState['scrollX'] : viewport.scrollX
+  const savedY = typeof scene.appState['scrollY'] === 'number' ? scene.appState['scrollY'] : viewport.scrollY
   return {
     // 协议只约束 id / version，其余字段保持原样；Excalidraw 的 restore 会补齐缺省字段。
     elements: scene.elements as unknown as ExcalidrawInitialDataState['elements'],
     appState: {
-      scrollX: viewport.scrollX,
-      scrollY: viewport.scrollY,
+      scrollX: savedX,
+      scrollY: savedY,
       zoom: { value: viewport.zoom as NormalizedZoomValue },
       viewBackgroundColor: 'transparent',
     },
@@ -1158,6 +1160,28 @@ export function CanvasView({
                     </div>
                   </div>
                   <div className="cwl-canvas-props-note">中文回退：思源黑体</div>
+                  <div className="cwl-canvas-props-detail" data-testid="canvas-detail" data-element={selectedElement.id}>
+                    <span className="cwl-canvas-props-detail-meta" title={selectedElement.id}>
+                      <span className="cwl-canvas-detail-id">{selectedElement.id}</span>
+                      <span className="cwl-canvas-detail-label">
+                        {canvasElementLabel(selectedElement) === '' ? '（无文字）' : canvasElementLabel(selectedElement)}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="cwl-canvas-link-btn"
+                      data-testid="canvas-annotate"
+                      disabled={actions === null}
+                      onClick={() => {
+                        setAnnotationElement(selectedElement)
+                        setAnnotationBody('')
+                        setAnnotationError(null)
+                        setOpenElementId(null)
+                      }}
+                    >
+                      批注
+                    </button>
+                  </div>
                 </div>
               ) : null}
 
@@ -1260,7 +1284,7 @@ export function CanvasView({
                 </div>
               ) : null}
 
-              {selectedElement === null ? null : (
+              {mode === 'view' && selectedElement !== null ? (
                 <div className="cwl-canvas-detail" data-testid="canvas-detail" data-element={selectedElement.id}>
                   <span className="cwl-canvas-detail-id">{selectedElement.id}</span>
                   <span className="cwl-canvas-detail-label">
@@ -1281,7 +1305,7 @@ export function CanvasView({
                     批注
                   </Button>
                 </div>
-              )}
+              ) : null}
 
               {annotationElement === null ? null : (
                 <div className="cwl-canvas-compose" data-testid="canvas-compose">
