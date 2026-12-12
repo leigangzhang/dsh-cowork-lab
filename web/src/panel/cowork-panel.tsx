@@ -6,7 +6,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import type { ActivityEntry, DecisionRecord } from '../../../src/protocol/index.ts'
+import type { ActivityEntry, DecisionRecord, NotificationsView } from '../../../src/protocol/index.ts'
 import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
 import { effectiveRunParams, projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
 import { coworkPanelNavigation, mainAreaNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
@@ -52,6 +52,25 @@ export function CoworkPanel({
     setActiveState(id)
   }
   const liveState = useLivePanel(stream, live)
+  const [notifications, setNotifications] = useState<NotificationsView | null>(null)
+  useEffect(() => {
+    if (live === null || !liveState.loaded) {
+      setNotifications(null)
+      return undefined
+    }
+    let alive = true
+    void live.notifications().then(
+      (view) => {
+        if (alive) setNotifications(view)
+      },
+      () => {
+        if (alive) setNotifications(null)
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [live, liveState.loaded, liveState.projection.seq])
   const livePlan = liveState.loaded ? pickPlan(liveState.projection) : null
   const livePlanView = live !== null && livePlan !== null
     ? planViewData(
@@ -79,6 +98,16 @@ export function CoworkPanel({
   const focusPlanTask = (taskId: string): void => {
     setActive('plan')
     setFocusTask((prev) => ({ taskId, nonce: prev.nonce + 1 }))
+  }
+  const openSession = (sessionId: string): void => {
+    const topic = liveState.runtime?.topics.find((candidate) => candidate.sessionId === sessionId)
+    const featureId = topic?.featureIds[0]
+    setActive('topics')
+    if (featureId === undefined) return
+    window.setTimeout(() => {
+      const row = document.querySelector(`[data-testid="topic-row-${CSS.escape(featureId)}"]`)
+      if (row instanceof HTMLElement) row.scrollIntoView({ block: 'center' })
+    }, 50)
   }
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
   const request = useSyncExternalStore(coworkPanelNavigation.subscribe, coworkPanelNavigation.getSnapshot)
@@ -168,11 +197,10 @@ export function CoworkPanel({
               <aside className="cwl-plan-layout-side" aria-label="收件箱与通知">
                 <Inbox
                   items={allInbox}
-                  onResolve={(itemId, actionId, note) => {
-                    void live.resolveInbox(itemId, actionId, note).catch((error: unknown) => {
-                      console.error('收件箱操作失败', error)
-                    })
-                  }}
+                  now={live.now()}
+                  notifications={notifications ?? undefined}
+                  onResolve={(itemId, actionId, note) => live.resolveInbox(itemId, actionId, note)}
+                  onOpenSession={openSession}
                   onSelectTask={focusPlanTask}
                 />
                 <PlanNotifications
