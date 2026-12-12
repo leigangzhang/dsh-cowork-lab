@@ -2,7 +2,8 @@
  * 主题列表（P1；P8 对齐设计稿 Topics.dc.html）：
  * - `?demo=p1`：`TopicList` 按行展示演示数据（保持原有基线与 e2e/topics.spec.ts）。
  * - `?demo=live` / `?demo=design`：`LiveTopicList` 从 RuntimeView 派生，左栏按「阻塞 / 运行中 / 排队 / 空闲 / 已解决」
- *   分组，右栏展示收件箱（可点漏斗只筛单个主题，不打开会话；点行跳到计划视图选中对应任务）。
+ *   分组，右栏展示收件箱（复用 inbox.tsx 的审批、处理结果与错误文案；可点漏斗只筛单个主题，不打开会话；
+ *   点行跳到计划视图选中对应任务）。
  *
  * 颜色只用 var(--cwk-*) / var(--cwl-*)；外观由 topic-list-styles.ts（live）与 kit-styles.ts（p1）决定。
  */
@@ -10,7 +11,6 @@ import { Fragment, useEffect, useMemo, useState, type ReactElement } from 'react
 import {
   DEFAULT_RUN_PARAMS,
   TOPIC_GROUPS,
-  type ActivityEntry,
   type InboxItem,
   type IsoTime,
   type RuntimeView,
@@ -24,7 +24,7 @@ import { effectiveRunParams, projectRunParamsDefaults, type Projection } from '.
 import { Chip, type ChipTone } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { DemoTopicRow } from './demo.ts'
-import { sortInbox } from './inbox.tsx'
+import { actionLabel, inboxFirstLine, relativeTime, resolveErrorText, sortInbox } from './inbox.tsx'
 import type { LiveCore } from './live.ts'
 import { formatClock } from './plan-view-data.ts'
 
@@ -81,17 +81,8 @@ const GROUP_LABEL: Readonly<Record<TopicGroup, string>> = {
 
 function formatElapsed(since: IsoTime | null, now: IsoTime): string {
   if (since === null) return '—'
-  const diffMs = Date.parse(now) - Date.parse(since)
-  if (!Number.isFinite(diffMs)) return '—'
-  const minutes = Math.max(0, Math.round(diffMs / 60_000))
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟`
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时`
-  return `${Math.floor(minutes / (24 * 60))} 天`
-}
-
-function firstNonEmptyLine(text: string): string {
-  return text.split('\n').map((line) => line.trim()).find((line) => line !== '') ?? ''
+  if (!Number.isFinite(Date.parse(now) - Date.parse(since))) return '—'
+  return relativeTime(since, now)
 }
 
 function fallbackTopicsFromProjection(projection: Projection, planId: string): readonly TopicView[] {
@@ -135,18 +126,53 @@ function fallbackTopicsFromProjection(projection: Projection, planId: string): r
   return rows
 }
 
-function statusChipForTopic(topic: TopicView): { readonly label: string; readonly tone: 'danger' | 'warn' } | null {
+function statusChipForTopic(
+  topic: TopicView,
+  currentTask: Task | undefined,
+): { readonly label: string; readonly tone: 'danger' | 'warn' } | null {
   if (topic.group === 'blocked') return { label: '待审核', tone: 'danger' }
-  if (topic.sessionState === 'unresponsive') return { label: '无响应', tone: 'warn' }
+  if (topic.sessionState === 'unresponsive' || currentTask?.status === 'suspect') return { label: '无响应', tone: 'warn' }
   if (topic.sessionState === 'awaiting_approval') return { label: '审批挂起', tone: 'warn' }
   return null
 }
 
-function subtitleForTopic(topic: TopicView, projection: Projection): string {
+function stateSinceForTopic(
+  topic: TopicView,
+  currentTask: Task | undefined,
+  projection: Projection,
+): IsoTime | null {
+  if (currentTask?.status === 'suspect' && topic.sessionState === 'awaiting_approval') {
+    let earliestAlertAt: IsoTime | null = null
+    for (const item of projection.inbox.values()) {
+      if (item.kind !== 'alert' || item.taskId !== currentTask.taskId) continue
+      if (earliestAlertAt === null || Date.parse(item.createdAt) < Date.parse(earliestAlertAt)) {
+        earliestAlertAt = item.createdAt
+      }
+    }
+    if (earliestAlertAt !== null) return earliestAlertAt
+  }
+  return topic.sessionStateSince
+}
+
+function subtitleForTopic(
+  topic: TopicView,
+  currentTask: Task | undefined,
+  since: IsoTime | null,
+  now: IsoTime,
+): string {
+  if (currentTask?.status === 'suspect') {
+    const elapsed = formatElapsed(since, now)
+    const base = elapsed === '—' ? '空闲未上报' : `空闲 ${elapsed}未上报`
+    return topic.sessionState === 'awaiting_approval' ? `${base} · 审批挂起` : base
+  }
   if (topic.summary !== '') return topic.summary
-  if (topic.group === 'queued' && topic.sessionId === null) return '等前置任务合并后由调度器开工，会话尚未创建'
-  if (topic.currentTaskId !== null) return projection.tasks.get(topic.currentTaskId)?.title ?? ''
-  return ''
+  if (topic.group === 'queued' && topic.sessionId === null) {
+    if (currentTask !== undefined && currentTask.dependsOn.length > 0) {
+      return `等 ${currentTask.dependsOn.join('、')} 合并后由调度器开工，会话尚未创建`
+    }
+    return '等前置任务合并后由调度器开工，会话尚未创建'
+  }
+  return currentTask?.title ?? ''
 }
 
 function inboxBelongsToTopic(
@@ -185,17 +211,19 @@ export function LiveTopicList({
   const [selectedTopicId, setSelectedTopicId] = useState<TopicId | null>(null)
   const [menuTopicId, setMenuTopicId] = useState<TopicId | null>(null)
   const [expandedInboxId, setExpandedInboxId] = useState<string | null>(null)
-  const [activity, setActivity] = useState<readonly ActivityEntry[]>([])
+  const [progressCounts, setProgressCounts] = useState<ReadonlyMap<TaskId, number>>(() => new Map())
+  const [resolveError, setResolveError] = useState<string | null>(null)
+  const [busyItemId, setBusyItemId] = useState<string | null>(null)
 
   useEffect(() => {
-    if (live === null) return undefined
+    if (live?.progressCounts === undefined) return undefined
     let alive = true
-    void live.activity().then(
-      (entries) => {
-        if (alive) setActivity(entries)
+    void live.progressCounts().then(
+      (counts) => {
+        if (alive) setProgressCounts(counts)
       },
       () => {
-        if (alive) setActivity([])
+        if (alive) setProgressCounts(new Map())
       },
     )
     return () => {
@@ -238,7 +266,7 @@ export function LiveTopicList({
     return {
       pendingInbox: sortInbox(scoped.filter((item) => item.resolvedAt === null)),
       resolvedInbox: scoped
-        .filter((item) => item.resolvedAt !== null)
+        .filter((item) => item.resolvedAt !== null && item.resolution !== undefined && item.resolution.actionId !== 'open')
         .sort((a, b) => Date.parse(b.resolvedAt ?? b.createdAt) - Date.parse(a.resolvedAt ?? a.createdAt)),
     }
   }, [projection.inbox, selectedTopic, selectedTaskIds])
@@ -254,14 +282,15 @@ export function LiveTopicList({
     if (latestAssign !== undefined && latestAssign.dispatchedAt !== null) {
       lines.push(`分配 · 开工 ${latestAssign.taskId} · ${formatClock(latestAssign.dispatchedAt, utcOffset)}`)
     }
-    const progressCount = activity.filter(
-      (entry) => entry.taskId !== null && selectedTaskIds.has(entry.taskId) && entry.label.includes('进度'),
-    ).length
-    if (progressCount > 0) {
-      lines.push(`进度 · 上报 ${progressCount} 次，已静默更新`)
+    let progressTotal = 0
+    for (const taskId of selectedTaskIds) {
+      progressTotal += progressCounts.get(taskId) ?? 0
+    }
+    if (progressTotal > 0) {
+      lines.push(`进度 · 上报 ${progressTotal} 次，已静默更新`)
     }
     return lines
-  }, [selectedTopic, projection.assignments, selectedTaskIds, activity, utcOffset])
+  }, [selectedTopic, projection.assignments, selectedTaskIds, progressCounts, utcOffset])
 
   if (topics.length === 0) {
     return (
@@ -275,6 +304,21 @@ export function LiveTopicList({
   const effectiveExpandedId = expandedInboxId !== null && pendingInbox.some((i) => i.itemId === expandedInboxId)
     ? expandedInboxId
     : pendingInbox[0]?.itemId ?? null
+
+  const runInboxAction = (item: InboxItem, actionId: string): void => {
+    if (live === null || busyItemId !== null) return
+    setBusyItemId(item.itemId)
+    setResolveError(null)
+    void live.resolveInbox(item.itemId, actionId, '').then(
+      () => {
+        setBusyItemId(null)
+      },
+      (reason: unknown) => {
+        setResolveError(resolveErrorText(reason))
+        setBusyItemId(null)
+      },
+    )
+  }
 
   return (
     <div className="cwl-topics-split">
@@ -310,8 +354,10 @@ export function LiveTopicList({
                 <ul className="cwl-topic-tr-list">
                   {group.map((topic) => {
                     const selected = selectedTopicId === topic.topicId
-                    const badge = statusChipForTopic(topic)
-                    const subtitle = subtitleForTopic(topic, projection)
+                    const currentTask = topic.currentTaskId === null ? undefined : projection.tasks.get(topic.currentTaskId)
+                    const badge = statusChipForTopic(topic, currentTask)
+                    const since = stateSinceForTopic(topic, currentTask, projection)
+                    const subtitle = subtitleForTopic(topic, currentTask, since, now)
                     const pct = topic.contextTokens !== null && topic.contextWindow !== null && topic.contextWindow > 0
                       ? Math.min(100, Math.round((topic.contextTokens / topic.contextWindow) * 100))
                       : null
@@ -372,7 +418,7 @@ export function LiveTopicList({
                           </span>
                         ) : null}
                         <span className="cwl-topic-time">
-                          {formatElapsed(topic.sessionStateSince, now)}
+                          {formatElapsed(since, now)}
                         </span>
                         {hasSession ? (
                           <>
@@ -386,6 +432,7 @@ export function LiveTopicList({
                                 event.stopPropagation()
                                 setMenuTopicId(null)
                                 setExpandedInboxId(null)
+                                setResolveError(null)
                                 setSelectedTopicId((prev) => (prev === topic.topicId ? null : topic.topicId))
                               }}
                             >
@@ -476,6 +523,7 @@ export function LiveTopicList({
                 onClick={() => {
                   setSelectedTopicId(null)
                   setExpandedInboxId(null)
+                  setResolveError(null)
                 }}
               >
                 ✕
@@ -485,15 +533,25 @@ export function LiveTopicList({
           <span className="cwl-topics-inbox-count">{pendingInbox.length} 项</span>
         </div>
 
+        {resolveError === null ? null : (
+          <p className="cwl-inbox-error" role="alert" data-testid="topics-inbox-error">{resolveError}</p>
+        )}
+
         {pendingInbox.length === 0 && resolvedInbox.length === 0 ? (
           <p className="cwl-topics-inbox-empty">没有待审核条目。</p>
         ) : null}
 
         {pendingInbox.map((item) => {
           const isAlert = item.kind === 'alert'
-          const leadText = firstNonEmptyLine(item.body) || item.title
+          const isApproval = item.kind === 'approval'
+          const leadText = inboxFirstLine(item.body) || item.title
           const expanded = effectiveExpandedId === item.itemId
           const elapsed = formatElapsed(item.createdAt, now)
+          const openSessionAction = item.actions.find((a) => a.actionId === 'open_session')
+          const buttonActions = [
+            ...item.actions.filter((a) => a.actionId !== 'open_session' && !a.primary),
+            ...item.actions.filter((a) => a.actionId !== 'open_session' && a.primary),
+          ]
           return (
             <Fragment key={item.itemId}>
               <div className="cwl-topics-lead">
@@ -506,15 +564,31 @@ export function LiveTopicList({
                 <div className="cwl-topics-card" data-testid={`topics-inbox-card-${item.itemId}`}>
                   <div className="cwl-topics-card-head">
                     <span className="cwl-topics-card-title">{item.title}</span>
-                    <span className="cwl-topics-card-meta" data-tone={isAlert ? 'warn' : undefined}>
-                      {elapsed === '—' ? '' : elapsed}
+                    <span className="cwl-topics-card-meta" data-tone={isApproval || isAlert ? 'warn' : undefined}>
+                      {elapsed === '—' ? '' : `${isApproval ? '挂起 ' : ''}${elapsed}`}
                     </span>
                   </div>
-                  {item.body !== '' && item.body !== leadText ? (
+                  {item.approval?.command !== undefined && item.approval.command !== null ? (
+                    <code className="cwl-topics-card-code" data-testid={`topics-inbox-approval-${item.itemId}`}>
+                      {item.approval.command}
+                    </code>
+                  ) : item.body !== '' && item.body !== leadText ? (
                     <div className="cwl-topics-card-body">{item.body}</div>
                   ) : null}
                   <div className="cwl-topics-card-acts">
-                    {item.taskId !== null && onSelectTask !== undefined ? (
+                    {openSessionAction !== undefined ? (
+                      <button
+                        type="button"
+                        className="cwl-topics-link"
+                        disabled={busyItemId !== null}
+                        onClick={() => {
+                          if (item.taskId !== null) onSelectTask?.(item.taskId)
+                          else runInboxAction(item, openSessionAction.actionId)
+                        }}
+                      >
+                        {openSessionAction.label}
+                      </button>
+                    ) : item.taskId !== null && onSelectTask !== undefined ? (
                       <button
                         type="button"
                         className="cwl-topics-link"
@@ -532,18 +606,14 @@ export function LiveTopicList({
                       </button>
                     ) : null}
                     <span className="cwl-topics-act-spacer" />
-                    {item.actions.map((action) => (
+                    {buttonActions.map((action) => (
                       <button
                         key={action.actionId}
                         type="button"
+                        disabled={busyItemId !== null}
                         className={action.primary ? 'cwl-topics-act-primary' : 'cwl-topics-act-secondary'}
-                        onClick={() => {
-                          if (live !== null) {
-                            void live.resolveInbox(item.itemId, action.actionId, '').catch((error: unknown) => {
-                              console.error('收件箱操作失败', error)
-                            })
-                          }
-                        }}
+                        data-testid={`topics-inbox-action-${item.itemId}-${action.actionId}`}
+                        onClick={() => runInboxAction(item, action.actionId)}
                       >
                         {action.label}
                       </button>
@@ -555,7 +625,10 @@ export function LiveTopicList({
                   type="button"
                   className="cwl-topics-card-collapsed"
                   data-testid={`topics-inbox-card-${item.itemId}`}
-                  onClick={() => setExpandedInboxId(item.itemId)}
+                  onClick={() => {
+                    setExpandedInboxId(item.itemId)
+                    setResolveError(null)
+                  }}
                 >
                   <span className="cwl-topics-card-title">{item.title}</span>
                   <span className="cwl-topics-card-expand">展开 ›</span>
@@ -565,19 +638,27 @@ export function LiveTopicList({
           )
         })}
 
-        {selectedTopic !== null ? resolvedInbox.map((item) => (
-          <Fragment key={item.itemId}>
-            <div className="cwl-topics-lead">
-              <span className="cwl-topics-av" aria-hidden="true">题</span>
-              <span>{firstNonEmptyLine(item.body) || item.title}</span>
-            </div>
-            <div className="cwl-topics-reply-row">
-              <span className="cwl-topics-reply-bubble">
-                ✓ 已处理{item.resolvedAt === null ? '' : ` · ${formatClock(item.resolvedAt, utcOffset)}`}
-              </span>
-            </div>
-          </Fragment>
-        )) : null}
+        {selectedTopic !== null ? resolvedInbox.map((item) => {
+          const res = item.resolution
+          const replyText = res !== undefined && res.note !== null
+            ? `✓ 你：${res.note}`
+            : res !== undefined
+              ? `✓ ${actionLabel(item, res)}`
+              : '✓ 已处理'
+          return (
+            <Fragment key={item.itemId}>
+              <div className="cwl-topics-lead">
+                <span className="cwl-topics-av" aria-hidden="true">题</span>
+                <span>{inboxFirstLine(item.body) || item.title}</span>
+              </div>
+              <div className="cwl-topics-reply-row">
+                <span className="cwl-topics-reply-bubble" data-testid={`topics-inbox-resolution-${item.itemId}`}>
+                  {replyText}{item.resolvedAt === null ? '' : ` · ${formatClock(item.resolvedAt, utcOffset)}`}
+                </span>
+              </div>
+            </Fragment>
+          )
+        }) : null}
 
         {quietLines.length > 0 ? (
           <div className="cwl-topics-quiet">
