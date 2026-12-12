@@ -15,7 +15,7 @@
 import { useState, type ReactElement } from 'react'
 import type { WorkItemView } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
-import { AnnotatedDocument } from './annotation-layer.tsx'
+import { AnnotatedDocument, RAIL_BELOW } from './annotation-layer.tsx'
 import { CanvasView } from './canvas-view.tsx'
 import { DiagramView } from './diagram-view.tsx'
 import { EditableDocument } from './editable-document.tsx'
@@ -170,7 +170,8 @@ export function WorkItemTab({
             <span className="cwl-wil-live" aria-hidden="true" />
             <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
           </span>
-          {mode === 'read' ? <span className="cwl-work-item-foot-hint">栏宽 &lt; 600 时批注收成底部抽屉</span> : null}
+          {/* 阈值和批注层共用 RAIL_BELOW，文案不再描述不存在的底部抽屉。 */}
+          {mode === 'read' ? <span className="cwl-work-item-foot-hint">栏宽 &lt; {RAIL_BELOW} 时批注收成右侧标记轨</span> : null}
         </footer>
       )}
     </section>
