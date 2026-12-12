@@ -46,3 +46,4 @@
 | 09:07 | DSH plan-gantt 第 2 轮通过：0.38/4.2（算法不动，只改演示估时），check 717、e2e 292 复跑通过，合并并接受基线。连续偏离计数 0。DSH 已合并 4 页 |
 | 09:19 | DSH inbox 第 1 轮：分支上 0.35/4.1；并入 main（甘特页新增收件箱演示事件）后 3.15/32.1。返工第 1 轮对数据。不计偏离 |
 | 09:21 | Gemini 5h 额度刷新为 100%（周 38%），按规则派 3 页返工给 Antigravity：studio #24、canvas #25、work-item-edit #26 |
+| 09:31 | DSH inbox 返工通过并合并（PR #32）：0.39/4.8，check 717、e2e 295。页脚改为「优先级高的在前」；窄面板计划页里收件箱区至少一屏高。连续偏离 0，DSH 共合并 5 页。Gemini 额度已恢复，暂停给 DSH 派新页；topics、main-overview 等 Antigravity 本轮结束后派给它 |
