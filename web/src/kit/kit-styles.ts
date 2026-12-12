@@ -603,6 +603,41 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
   padding: 6px 14px; border-top: 0.5px solid var(--cwk-borderSoft);
   color: var(--cwk-muted); font-size: 12px;
 }
+/* 阅读态头部与状态行按 WorkItemSidebar 设计稿；编辑 / 图表 / 画布仍用上面的基础样式。 */
+.cwl-work-item[data-mode="read"] .cwl-work-item-head {
+  padding: 8px 16px; border-bottom: 1px solid var(--cwl-hairline);
+}
+.cwl-work-item[data-mode="read"] .cwl-work-item-crumb {
+  gap: 8px; color: var(--cwk-soft); line-height: 18px;
+}
+.cwl-work-item[data-mode="read"] .cwl-work-item-path { color: var(--cwk-soft); }
+.cwl-work-item[data-mode="read"] .cwl-work-item-modes {
+  padding: 0; gap: 0; overflow: hidden;
+  border: 1px solid var(--cwk-border); border-radius: var(--cwk-radius-md); background: var(--cwk-surface);
+}
+.cwl-work-item[data-mode="read"] .cwl-btn.cwl-work-item-mode {
+  height: 26px; line-height: 18px; border: 0; border-radius: 0; background: transparent; color: var(--cwk-muted);
+}
+.cwl-work-item[data-mode="read"] .cwl-btn.cwl-work-item-mode + .cwl-btn.cwl-work-item-mode { border-left: 1px solid var(--cwk-border); }
+.cwl-work-item[data-mode="read"] .cwl-btn.cwl-work-item-mode:hover:not([aria-selected="true"]) { background: var(--cwk-surfaceMuted); }
+.cwl-work-item[data-mode="read"] .cwl-btn.cwl-work-item-mode[aria-selected="true"] {
+  background: var(--cwl-selected); color: var(--cwl-selected-ink); box-shadow: none;
+}
+.cwl-work-item[data-mode="read"] .cwl-btn.cwl-work-item-threads {
+  height: 28px; padding: 0 10px; line-height: 18px;
+  border: 1px solid var(--cwk-border); border-radius: var(--cwk-radius-md);
+  background: var(--cwk-surface); color: var(--cwk-accent); font-weight: 400;
+}
+.cwl-work-item[data-mode="read"] .cwl-btn.cwl-work-item-confirm {
+  padding: 0 12px; border-radius: var(--cwk-radius-md); font-weight: 400; line-height: 18px;
+}
+.cwl-work-item[data-mode="read"] .cwl-work-item-foot {
+  gap: 12px; padding: 8px 16px; border-top: 1px solid var(--cwk-borderSoft);
+  color: var(--cwk-soft); line-height: 18px;
+}
+.cwl-work-item-live { display: inline-flex; align-items: center; gap: 6px; }
+.cwl-work-item[data-mode="read"] .cwl-wil-live { width: 6px; height: 6px; border-radius: 50%; background: var(--cwl-dot-ok); }
+.cwl-work-item-foot-hint { color: var(--cwk-soft); }
 .cwl-work-item[data-threads="hidden"] .cwl-anno-gutter,
 .cwl-work-item[data-threads="hidden"] .cwl-anno-rail { visibility: hidden; }
 .cwl-work-item[data-threads="hidden"] .cwl-anno-grid { grid-template-columns: minmax(0, 1fr) 0; column-gap: 0; }
@@ -614,6 +649,7 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-work-item-source-no { flex: 0 0 28px; text-align: right; color: var(--cwk-soft); user-select: none; }
 .cwl-work-item-source-line code { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .cwl-work-item-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px 32px; }
+.cwl-work-item[data-mode="read"] .cwl-work-item-body { padding: 0; }
 .cwl-work-item-md { width: 100%; max-width: 760px; margin: 0 auto; box-sizing: border-box; }
 .cwl-work-item-loading { margin: 0; padding: 16px; color: var(--cwk-muted); font-size: 12px; }
 
