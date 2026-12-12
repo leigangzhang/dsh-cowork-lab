@@ -126,6 +126,9 @@ export const DIAGRAM_CSS = `
 .cwl-diagram-src-suggest {
   background: var(--cwk-successSoft);
 }
+.cwl-diagram-gutter-add {
+  color: var(--cwk-success);
+}
 
 /* 源码保存栏 */
 .cwl-diagram-src-bar {
@@ -221,7 +224,7 @@ export const DIAGRAM_CSS = `
   overflow: hidden;
   padding: 16px;
 }
-.cwl-diagram-preview[data-stale="true"] .cwl-diagram-svg { opacity: 0.5; }
+.cwl-diagram-preview[data-stale="true"] .cwl-diagram-svg { opacity: 0.92; }
 .cwl-diagram-canvas {
   position: relative;
   flex: 1; width: 100%; min-width: 0; min-height: 0;
@@ -232,7 +235,7 @@ export const DIAGRAM_CSS = `
   width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center;
   min-height: 0;
-  --pele-bg: var(--cwk-surface);
+  --pele-bg: var(--cwl-panel-tint);
   --pele-fg: var(--cwk-ink);
   --pele-muted: var(--cwk-muted);
   --pele-line: var(--cwk-soft);
@@ -246,8 +249,21 @@ export const DIAGRAM_CSS = `
 .cwl-diagram-svg svg {
   display: block;
   width: auto; height: auto;
-  max-width: 100%; max-height: 100%;
+  max-width: 100%; max-height: 440px;
   margin: 0 auto;
+  font-size: 13px;
+}
+.cwl-diagram-svg .pele-node rect,
+.cwl-diagram-svg .pele-node polygon,
+.cwl-diagram-svg .pele-edge path {
+  stroke-width: 1.5px;
+}
+.cwl-diagram-svg .pele-edge-labels {
+  font-size: 12px;
+  fill: var(--cwk-soft);
+}
+.cwl-diagram-svg .pele-edge-label rect {
+  fill: var(--cwl-panel-tint);
 }
 .cwl-diagram-svg [data-highlighted="true"] rect,
 .cwl-diagram-svg [data-highlighted="true"] polygon,
@@ -255,9 +271,37 @@ export const DIAGRAM_CSS = `
 .cwl-diagram-svg [data-highlighted="true"] ellipse,
 .cwl-diagram-svg [data-highlighted="true"] path {
   stroke: var(--cwk-accent);
-  stroke-width: 2px;
+  stroke-width: 1.5px;
+}
+.cwl-diagram-svg .pele-shape-diam[data-highlighted="true"] polygon {
+  fill: var(--cwk-accentSoft);
+  stroke: var(--cwk-accent);
+  stroke-width: 1.5px;
+}
+.cwl-diagram-svg .pele-shape-diam[data-highlighted="true"] text {
+  fill: var(--cwl-selected-ink);
+  font-size: 12px;
 }
 .cwl-diagram-svg [data-highlighted="true"] .pele-marker { fill: var(--cwk-accent); stroke: var(--cwk-accent); }
+.cwl-diagram-svg .pele-node[data-suggested="true"] rect,
+.cwl-diagram-svg .pele-node[data-suggested="true"] polygon {
+  fill: var(--cwk-successSoft);
+  stroke: var(--cwl-dot-ok);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 4;
+}
+.cwl-diagram-svg .pele-node[data-suggested="true"] text {
+  fill: var(--cwk-success);
+}
+.cwl-diagram-svg .pele-edge[data-suggested="true"] path {
+  stroke: var(--cwl-dot-ok);
+  stroke-width: 1.5px;
+  stroke-dasharray: 4 4;
+}
+.cwl-diagram-svg .pele-edge[data-suggested="true"] .pele-marker {
+  fill: var(--cwl-dot-ok);
+  stroke: none;
+}
 
 /* 选中元素浮动详情条 */
 .cwl-diagram-detail {
@@ -328,6 +372,23 @@ export const DIAGRAM_CSS = `
 .cwl-diagram[data-aside="stack"] .cwl-diagram-aside {
   width: 100%; flex: 0 0 auto; max-height: 36%;
   border-left: 0; border-top: 1px solid var(--cwk-borderSoft);
+}
+.cwl-diagram-aside-head {
+  display: flex; align-items: center; gap: 8px;
+}
+.cwl-diagram-threads-close {
+  margin-left: auto;
+  padding: 2px 8px; border: 0; border-radius: var(--cwk-radius-sm);
+  background: transparent; color: var(--cwk-soft);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.cwl-diagram-threads-close:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+.cwl-diagram-sugg-diff {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 6px 8px; border-radius: var(--cwk-radius-sm);
+  background: var(--cwk-surfaceMuted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .cwl-diagram-meta { font-size: 12px; color: var(--cwk-soft); }
 .cwl-diagram-threads-list {

@@ -15,6 +15,7 @@
  */
 import {
   EditorState,
+  RangeSet,
   RangeSetBuilder,
   StateEffect,
   StateField,
@@ -23,8 +24,11 @@ import {
 import {
   Decoration,
   EditorView,
+  GutterMarker,
+  gutterLineClass,
   highlightActiveLine,
   highlightActiveLineGutter,
+  lineNumberMarkers,
   lineNumbers,
   type DecorationSet,
 } from '@codemirror/view'
@@ -47,6 +51,7 @@ import {
   diagramSourceMap,
   elementsAtLine,
   resolveDiagramElement,
+  suggestionSegments,
   WorkItemError,
   type DiagramElement,
 } from '../../../src/core/index.ts'
@@ -126,12 +131,32 @@ function idPrefixOf(raw: string): string {
   return safe === '' ? SOURCE_ID_PREFIX : `${SOURCE_ID_PREFIX}${safe}`
 }
 
+/** 检测源码中首个未闭合方括号的行号（1 起）；无则返回 0。 */
+function findUnclosedBracketLine(source: string): number {
+  const lines = source.split('\n')
+  for (let index = 0; index < lines.length; index++) {
+    let depth = 0
+    for (const ch of lines[index] ?? '') {
+      if (ch === '[') depth++
+      else if (ch === ']' && depth > 0) depth--
+    }
+    if (depth > 0) return index + 1
+  }
+  return 0
+}
+
 function renderDiagram(source: string, idPrefix: string): RenderState {
   try {
     const result = render(source, { links: false, images: false, idPrefix })
     return { ok: true, svg: result.svg, type: result.type }
   } catch (error) {
     if (error instanceof PeleError) {
+      if (error.message.includes("got '$end'")) {
+        const unclosedLine = findUnclosedBracketLine(source)
+        if (unclosedLine > 0) {
+          return { ok: false, line: unclosedLine, column: 0, message: '方括号未闭合' }
+        }
+      }
       const lines = error.message.split('\n')
       const detail = lines.find((line) => line.startsWith('Expecting')) ?? lines[0] ?? '无法解析'
       return { ok: false, line: error.line, column: error.column, message: detail }
@@ -143,6 +168,20 @@ function renderDiagram(source: string, idPrefix: string): RenderState {
       message: error instanceof Error ? error.message : String(error),
     }
   }
+}
+
+/** 首次打开即含尾部语法错误时，退回渲染最长有效前缀，避免预览区空白。 */
+function renderValidPrefix(
+  source: string,
+  idPrefix: string,
+): { readonly svg: string; readonly type: string } | null {
+  const lines = source.split('\n')
+  for (let end = lines.length - 1; end >= 2; end--) {
+    const prefix = lines.slice(0, end).join('\n')
+    const attempt = renderDiagram(prefix, idPrefix)
+    if (attempt.ok) return { svg: attempt.svg, type: attempt.type }
+  }
+  return null
 }
 
 function failureText(failure: RenderFailure): string {
@@ -226,6 +265,87 @@ const suggestionHighlightField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
+class AddLineMarker extends GutterMarker {
+  override toDOM(): Node {
+    const span = document.createElement('span')
+    span.className = 'cwl-diagram-gutter-add'
+    span.textContent = '+'
+    return span
+  }
+}
+
+class SuggestGutterLineMarker extends GutterMarker {
+  override elementClass = 'cwl-diagram-src-suggest'
+}
+
+const addLineMarker = new AddLineMarker()
+const suggestGutterLineMarker = new SuggestGutterLineMarker()
+
+const suggestionGutterField = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(markers, transaction) {
+    let next = markers.map(transaction.changes)
+    for (const effect of transaction.effects) {
+      if (effect.is(setSuggestionHighlight)) {
+        const builder = new RangeSetBuilder<GutterMarker>()
+        const unique = [...new Set(effect.value)]
+          .filter((line) => Number.isInteger(line) && line >= 1 && line <= transaction.state.doc.lines)
+          .sort((left, right) => left - right)
+        for (const lineNumber of unique) {
+          const line = transaction.state.doc.line(lineNumber)
+          builder.add(line.from, line.from, addLineMarker)
+        }
+        next = builder.finish()
+      }
+    }
+    return next
+  },
+  provide: (field) => lineNumberMarkers.from(field),
+})
+
+const suggestionGutterBgField = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(markers, transaction) {
+    let next = markers.map(transaction.changes)
+    for (const effect of transaction.effects) {
+      if (effect.is(setSuggestionHighlight)) {
+        const builder = new RangeSetBuilder<GutterMarker>()
+        const unique = [...new Set(effect.value)]
+          .filter((line) => Number.isInteger(line) && line >= 1 && line <= transaction.state.doc.lines)
+          .sort((left, right) => left - right)
+        for (const lineNumber of unique) {
+          const line = transaction.state.doc.line(lineNumber)
+          builder.add(line.from, line.from, suggestGutterLineMarker)
+        }
+        next = builder.finish()
+      }
+    }
+    return next
+  },
+  provide: (field) => gutterLineClass.from(field),
+})
+
+function buildLineTestIds(doc: EditorState['doc']): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>()
+  for (let lineNumber = 1; lineNumber <= doc.lines; lineNumber++) {
+    const line = doc.line(lineNumber)
+    builder.add(
+      line.from,
+      line.from,
+      Decoration.line({ attributes: { 'data-testid': `diagram-source-line-${lineNumber}` } }),
+    )
+  }
+  return builder.finish()
+}
+
+const lineTestIdField = StateField.define<DecorationSet>({
+  create: (state) => buildLineTestIds(state.doc),
+  update(decorations, transaction) {
+    return transaction.docChanged ? buildLineTestIds(transaction.state.doc) : decorations
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
 const SOURCE_THEME: Extension = EditorView.theme({
   '&': {
     height: '100%',
@@ -245,17 +365,23 @@ const SOURCE_THEME: Extension = EditorView.theme({
     backgroundColor: 'transparent',
     color: 'var(--cwl-dot-idle)',
     border: 'none',
-    paddingLeft: '12px',
   },
   '.cm-lineNumbers .cm-gutterElement': {
-    minWidth: '20px',
-    padding: '0',
+    minWidth: '32px',
+    padding: '0 0 0 12px',
+    boxSizing: 'border-box',
     textAlign: 'right',
   },
   '.cm-activeLine': { backgroundColor: 'transparent' },
-  '&.cm-focused .cm-activeLine': { backgroundColor: 'var(--cwk-accentSoft)' },
+  '&.cm-focused .cm-activeLine': {
+    backgroundColor: 'var(--cwk-accentSoft)',
+  },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--cwl-dot-idle)' },
-  '&.cm-focused .cm-activeLineGutter': { color: 'var(--cwk-accent)' },
+  '&.cm-focused .cm-activeLineGutter': {
+    backgroundColor: 'var(--cwk-accentSoft)',
+    boxShadow: 'inset 3px 0 0 var(--cwk-accent)',
+    color: 'var(--cwl-dot-idle)',
+  },
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': {
     backgroundColor: 'var(--cwk-accentSoft)',
   },
@@ -335,11 +461,16 @@ export function DiagramView({
     () => view.suggestions.filter((suggestion) => suggestion.status === 'open'),
     [view.suggestions],
   )
+  const suggestionLayout = useMemo(
+    () => suggestionSegments(item.text, item.revision, view.suggestions),
+    [item.text, item.revision, view.suggestions],
+  )
   const openSuggestions = openSuggestionList.length
   const openThreadCount = useMemo(
     () => view.threads.filter((thread) => !thread.resolved).length,
     [view.threads],
   )
+  const asideCount = openThreadCount + openSuggestions
   const suggestLines = useMemo(
     () => suggestionLineNumbers(draft, openSuggestionList),
     [draft, openSuggestionList],
@@ -372,8 +503,12 @@ export function DiagramView({
     if (attempt.ok) setLastGood({ svg: attempt.svg, type: attempt.type })
   }, [attempt])
 
-  const shown = attempt.ok ? attempt : lastGood
-  const stale = !attempt.ok && lastGood !== null
+  const fallbackPrefix = useMemo(
+    () => (attempt.ok || lastGood !== null ? null : renderValidPrefix(previewSource, idPrefix)),
+    [attempt.ok, lastGood, previewSource, idPrefix],
+  )
+  const shown = attempt.ok ? attempt : (lastGood ?? fallbackPrefix)
+  const stale = !attempt.ok && shown !== null
   const markup = shown?.svg ?? ''
 
   // SVG 只在内容变化时重写；高亮另走一次 DOM 标记，避免每次选中都重建 SVG。
@@ -387,14 +522,17 @@ export function DiagramView({
     const host = svgHostRef.current
     if (host === null) return
     const wanted = new Set(highlightIds)
+    const suggestLineSet = new Set(suggestLines)
     for (const node of host.querySelectorAll<SVGElement>('[data-id]')) {
       const dataId = node.getAttribute('data-id')
       if (dataId === null) continue
       const element = resolveDiagramElement(map, dataId)
       if (element !== null && wanted.has(element.elementId)) node.setAttribute('data-highlighted', 'true')
       else node.removeAttribute('data-highlighted')
+      if (element !== null && suggestLineSet.has(element.defineLine)) node.setAttribute('data-suggested', 'true')
+      else node.removeAttribute('data-suggested')
     }
-  }, [markup, map, highlightIds])
+  }, [markup, map, highlightIds, suggestLines])
 
   const selectElement = (element: DiagramElement): void => {
     setSelectedId(element.elementId)
@@ -456,7 +594,10 @@ export function DiagramView({
         EditorState.readOnly.of(!editable),
         EditorView.editable.of(editable),
         EditorView.lineWrapping,
+        lineTestIdField,
         suggestionHighlightField,
+        suggestionGutterField,
+        suggestionGutterBgField,
         sourceHighlightField,
         SOURCE_THEME,
         EditorView.contentAttributes.of({
@@ -812,7 +953,7 @@ export function DiagramView({
             ariaPressed={showThreads}
             onClick={() => onToggleThreads?.()}
           >
-            批注 {openThreadCount}
+            批注 {asideCount}
           </Button>
         </div>
       </header>
@@ -1025,7 +1166,19 @@ export function DiagramView({
 
         {showThreads ? (
           <aside className="cwl-diagram-aside" aria-label="批注">
-            <div className="cwl-diagram-meta">批注 · 锚定到节点</div>
+            <div className="cwl-diagram-aside-head">
+              <span className="cwl-diagram-meta">批注 · 锚定到节点</span>
+              {openElementId === null ? null : (
+                <Button
+                  variant="ghost"
+                  className="cwl-diagram-threads-close"
+                  testId="diagram-threads-close"
+                  onClick={() => setOpenElementId(null)}
+                >
+                  关闭
+                </Button>
+              )}
+            </div>
 
             {draftElement === null ? null : (
               <div className="cwl-diagram-card cwl-diagram-compose" data-testid="diagram-compose">
@@ -1088,6 +1241,8 @@ export function DiagramView({
               <DiagramSuggestionCard
                 key={suggestion.suggestionId}
                 suggestion={suggestion}
+                conflict={suggestionLayout.conflicts.includes(suggestion.suggestionId)}
+                stale={suggestionLayout.stale.includes(suggestion.suggestionId)}
                 topicTitle={topicTitle}
                 actions={actions}
               />
@@ -1237,14 +1392,19 @@ function DiagramThread({
 
 function DiagramSuggestionCard({
   suggestion,
+  conflict,
+  stale,
   topicTitle,
   actions,
 }: {
   readonly suggestion: Suggestion
+  readonly conflict: boolean
+  readonly stale: boolean
   readonly topicTitle: string | null
   readonly actions: WorkItemActions | null
 }): ReactElement {
   const [busy, setBusy] = useState(false)
+  const [showDiff, setShowDiff] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const decide = (accept: boolean): void => {
@@ -1270,9 +1430,25 @@ function DiagramSuggestionCard({
         <span className="cwl-diagram-av" data-author={suggestion.author}>{AUTHOR_BADGE[suggestion.author]}</span>
         <span className="cwl-diagram-card-author">{label}</span>
       </div>
-      <p className="cwl-diagram-card-body">
+      <p
+        className="cwl-diagram-card-body"
+        onClick={() => setShowDiff((value) => !value)}
+        title="点击展开或收起源码改动对照"
+      >
         {suggestion.rationale === '' ? `建议修改：${suggestion.anchor.quote}` : suggestion.rationale}
       </p>
+      {showDiff ? (
+        <div className="cwl-diagram-sugg-diff" data-testid={`suggestion-diff-${suggestion.suggestionId}`}>
+          <del className="cwl-anno-del">{suggestion.anchor.quote}</del>
+          {suggestion.replacement === '' ? null : <ins className="cwl-anno-ins">{suggestion.replacement}</ins>}
+        </div>
+      ) : null}
+      {conflict || stale ? (
+        <div className="cwl-diagram-thread-tags">
+          {conflict ? <Chip className="cwl-chip" tone="warn" testId={`suggestion-conflict-${suggestion.suggestionId}`}>与前一条重叠，先处理前一条</Chip> : null}
+          {stale ? <Chip className="cwl-chip" tone="warn">原文已找不到</Chip> : null}
+        </div>
+      ) : null}
       <div className="cwl-diagram-card-actions">
         <Button
           variant="secondary"
@@ -1287,7 +1463,7 @@ function DiagramSuggestionCard({
           variant="primary"
           className="cwl-diagram-card-btn cwl-diagram-card-btn-primary"
           testId={`suggestion-accept-${suggestion.suggestionId}`}
-          disabled={actions === null || busy}
+          disabled={actions === null || busy || conflict || stale}
           onClick={() => decide(true)}
         >
           接受
