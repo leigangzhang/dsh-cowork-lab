@@ -33,11 +33,15 @@ export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostPro
   }
   const taskId = state.view.item.taskId
   const task = taskId === null ? null : panel.projection.tasks.get(taskId) ?? null
+  const feature = task === null ? null : panel.projection.features.get(task.featureId) ?? null
+  const topicId = feature?.topicId ?? null
+  const topicTitle = topicId === null ? null : panel.runtime?.topics.find((topic) => topic.topicId === topicId)?.title ?? null
   return (
     <WorkItemTab
       view={state.view}
       actions={actions}
       task={task === null ? null : { taskId: task.taskId, title: task.title }}
+      topicTitle={topicTitle}
       utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes}
     />
   )
