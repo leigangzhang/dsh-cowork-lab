@@ -313,3 +313,43 @@ test('收件箱操作：投递失败不影响结果', opts, async () => {
   }
   assert.deepEqual(await resolve(w, 'I1', 'answer', '好'), ['resolved:I1:answer：好', 'T1:blocked>running:answered'])
 })
+
+// --- 1.10.0：权限审批 ---------------------------------------------------------
+
+/** 会话挂起一条审批，并放一个 kind = approval 的收件箱条目。 */
+async function approvalItem(w: World): Promise<void> {
+  w.ports.sessions.approvalSignal({ kind: 'asked', sessionId: SESSION, requestId: 'R1', at: START, tool: 'bash', command: 'node x.mjs' })
+  await w.ports.events.append([{
+    at: START, projectId: 'proj', type: 'inbox.item_added', actor: 'watchdog',
+    payload: {
+      item: item('P1', 'approval', ['allow_once', 'reject', 'open_session'], {
+        sessionId: SESSION, approval: { requestId: 'R1', tool: 'bash', command: 'node x.mjs' },
+      }),
+    },
+  }])
+}
+
+for (const decision of ['allow_once', 'reject'] as const) {
+  test(`收件箱操作：审批 ${decision} → 决定交给宿主，条目记下处理结果`, opts, async () => {
+    const w = await world()
+    await approvalItem(w)
+    assert.deepEqual(await resolve(w, 'P1', decision), [`resolved:P1:${decision}`])
+    assert.deepEqual(w.ports.sessions.approvalDecisions, [{ sessionId: SESSION, requestId: 'R1', decision }])
+    assert.deepEqual((await w.store.snapshot()).inbox.get('P1')?.resolution, { actionId: decision, note: null })
+  })
+}
+
+test('收件箱操作：审批请求已在会话里处理过 → approval_gone，条目保持打开', opts, async () => {
+  const w = await world()
+  await approvalItem(w)
+  w.ports.sessions.approvalSignal({ kind: 'decided', sessionId: SESSION, requestId: 'R1', at: START })
+  await rejects(w, { itemId: 'P1', actionId: 'allow_once' }, 'approval_gone')
+  assert.equal((await w.store.snapshot()).inbox.get('P1')?.resolvedAt, null)
+})
+
+test('收件箱操作：回复的原话记在处理结果里', opts, async () => {
+  const w = await world()
+  await blocked(w)
+  await resolve(w, 'I1', 'answer', '放 docs/export.md')
+  assert.deepEqual((await w.store.snapshot()).inbox.get('I1')?.resolution, { actionId: 'answer', note: '放 docs/export.md' })
+})

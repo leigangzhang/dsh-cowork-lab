@@ -64,7 +64,7 @@ export class BusError extends Error {
   }
 }
 
-export type InboxResolveErrorCode = 'unknown_item' | 'already_resolved' | 'unknown_action' | 'note_required' | 'illegal_state'
+export type InboxResolveErrorCode = 'unknown_item' | 'already_resolved' | 'unknown_action' | 'note_required' | 'illegal_state' | 'approval_gone'
 
 /** 收件箱操作被拒：不写任何事件。 */
 export class InboxResolveError extends Error {

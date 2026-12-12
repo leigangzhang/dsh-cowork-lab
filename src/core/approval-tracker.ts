@@ -7,12 +7,18 @@
  * - decided：从挂起表删掉 requestId；不在表里 → 不变（重启前的请求在重启后才裁决）。
  * - host_restarted：清空挂起表（重启后孤儿 approval/asked 不算挂起，P2 侦察结论）。
  * pendingApprovalSince(state, sessionId)：该会话挂起请求里最早的 at；没有为 null。
+ * pendingApproval(state, sessionId)：最早那条挂起请求的 { requestId, tool, command }；asked 没带 tool 时为 null。
  */
 import type { ApprovalSignal } from '../ports/index.ts'
-import type { IsoTime, SessionId } from '../protocol/index.ts'
+import type { ApprovalRequest, IsoTime, SessionId } from '../protocol/index.ts'
 
 export interface ApprovalTrackerState {
-  readonly open: ReadonlyMap<string, { readonly sessionId: SessionId; readonly at: IsoTime }>
+  readonly open: ReadonlyMap<string, {
+    readonly sessionId: SessionId
+    readonly at: IsoTime
+    readonly tool: string | null
+    readonly command: string | null
+  }>
 }
 
 export const EMPTY_APPROVALS: ApprovalTrackerState = Object.freeze({ open: new Map() })
@@ -22,7 +28,12 @@ export function foldApprovalSignal(state: ApprovalTrackerState, signal: Approval
     case 'asked': {
       if (state.open.has(signal.requestId)) return state
       const open = new Map(state.open)
-      open.set(signal.requestId, { sessionId: signal.sessionId, at: signal.at })
+      open.set(signal.requestId, {
+        sessionId: signal.sessionId,
+        at: signal.at,
+        tool: signal.tool ?? null,
+        command: signal.command ?? null,
+      })
       return { open }
     }
     case 'decided': {
@@ -43,4 +54,13 @@ export function pendingApprovalSince(state: ApprovalTrackerState, sessionId: Ses
     if (earliest === null || Date.parse(entry.at) < Date.parse(earliest)) earliest = entry.at
   }
   return earliest
+}
+
+export function pendingApproval(state: ApprovalTrackerState, sessionId: SessionId): ApprovalRequest | null {
+  let found: { requestId: string; at: IsoTime; tool: string | null; command: string | null } | null = null
+  for (const [requestId, entry] of state.open) {
+    if (entry.sessionId !== sessionId) continue
+    if (found === null || Date.parse(entry.at) < Date.parse(found.at)) found = { requestId, ...entry }
+  }
+  return found === null || found.tool === null ? null : { requestId: found.requestId, tool: found.tool, command: found.command }
 }
