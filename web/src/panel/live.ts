@@ -50,6 +50,7 @@ import {
   projectEvents,
   projectStudioAssets,
   projectWorkItems,
+  runtimeView,
   serializeCanvasScene,
   studioEntries,
   workItemView,
@@ -79,6 +80,7 @@ import {
   type Policy,
   type ProjectId,
   type RunParams,
+  type RuntimeView,
   type SessionId,
   type StudioEntry,
   type Suggestion,
@@ -462,6 +464,8 @@ export interface LiveCore {
   /** 视图的「现在」：核心时钟（ManualClock），不是浏览器时间，保证截图稳定；种子跑完后随心跳前进（P7）。 */
   now(): IsoTime
   snapshot(): Promise<PanelSnapshot>
+  /** P8（1.7.0）：主题与会话运行态（GET /runtime 原型）。 */
+  runtime(): Promise<RuntimeView>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
   /** 提交补丁（actor planner）：直接应用或变成待批准提案。 */
   submitPatch(patch: PlanPatch): Promise<SubmitPatchResult>
@@ -1259,6 +1263,16 @@ export function createLiveCore(
       }
     },
 
+    async runtime() {
+      const [projection, topicList, sessions, events] = await Promise.all([
+        store.snapshot(),
+        topics.list(),
+        ports.sessions.listSessions(),
+        ports.events.read(),
+      ])
+      return runtimeView({ now: ports.clock.now(), projection, topics: topicList, sessions, events })
+    },
+
     async resolveInbox(itemId, actionId, note) {
       // 补丁提案的批准 / 驳回走 plan-submit，不走通用收件箱处置器。
       if (actionId === 'apply_patch' || actionId === 'reject_patch') {
@@ -1373,10 +1387,11 @@ export function createLiveCore(
 
 export interface LiveProjectionState {
   readonly projection: Projection
+  readonly runtime: RuntimeView | null
   readonly loaded: boolean
 }
 
-const INITIAL_LIVE_STATE: LiveProjectionState = { projection: EMPTY_PROJECTION, loaded: false }
+const INITIAL_LIVE_STATE: LiveProjectionState = { projection: EMPTY_PROJECTION, runtime: null, loaded: false }
 
 /**
  * 面板的本地投影：收到 hello 后拉一次快照，之后用 projectEvents 折叠推送来的领域事件。
@@ -1391,10 +1406,25 @@ export function useLivePanel(stream: SimulatedEventStream, live: LiveCore | null
     let disposed = false
     let loaded = false
     let projection = EMPTY_PROJECTION
+    let runtime: RuntimeView | null = null
     let pending: DomainEvent[] = []
 
     const publish = (): void => {
-      setState({ projection, loaded })
+      setState({ projection, runtime, loaded })
+    }
+
+    const refreshRuntime = (): void => {
+      const targetSeq = projection.seq
+      void core.runtime().then(
+        (nextRuntime) => {
+          if (disposed || nextRuntime.seq < targetSeq) return
+          runtime = nextRuntime
+          publish()
+        },
+        (error: unknown) => {
+          console.error('live 运行态加载失败', error)
+        },
+      )
     }
 
     function fold(events: readonly DomainEvent[]): void {
@@ -1417,15 +1447,17 @@ export function useLivePanel(stream: SimulatedEventStream, live: LiveCore | null
       if (next.seq === projection.seq) return
       projection = next
       publish()
+      refreshRuntime()
     }
 
     function load(): void {
       loaded = false
       pending = []
-      void core.snapshot().then(
-        (snapshot) => {
+      void Promise.all([core.snapshot(), core.runtime()]).then(
+        ([snapshot, nextRuntime]) => {
           if (disposed) return
           projection = projectionFromSnapshot(snapshot)
+          runtime = nextRuntime
           loaded = true
           publish()
           const buffered = pending

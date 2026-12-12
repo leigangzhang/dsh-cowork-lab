@@ -39,6 +39,7 @@ import {
   projectStudioAssets,
   projectWorkItems,
   runParamChanges,
+  runtimeView,
   serializeCanvasScene,
   studioEntries,
   workItemView,
@@ -62,7 +63,6 @@ import {
   type ProjectId,
   type SessionId,
   type Suggestion,
-  type Task,
   type TaskDraft,
   type ToolCaller,
   type WorkItem,
@@ -249,6 +249,7 @@ function taskContract(input: {
   readonly inScope: readonly string[]
   readonly tokens: number
   readonly size?: 'S' | 'M' | 'L'
+  readonly minutes?: number
   readonly reviewPolicy?: 'none' | 'independent'
 }): TaskDraft['contract'] {
   return {
@@ -258,18 +259,26 @@ function taskContract(input: {
     outOfScope: [],
     inputs: [],
     outputs: [],
-    estimate: { size: input.size ?? 'M', tokens: input.tokens },
+    estimate: {
+      size: input.size ?? 'M',
+      tokens: input.tokens,
+      ...(input.minutes === undefined ? {} : { minutes: input.minutes }),
+    },
     risk: 'low',
     affinity: { featureId: null, topicId: null },
     reviewPolicy: input.reviewPolicy ?? 'independent',
   }
 }
 
+const TOPIC_API_ID = 'topic-export-api'
+const TOPIC_UI_ID = 'topic-export-btn'
+const TOPIC_DOC_ID = 'topic-export-doc'
+
 function designDraft(): PlanDraft {
   const features: readonly FeatureDraft[] = [
-    { featureId: 'F-api', title: '后端 export API', dependsOn: [], ownedScope: ['src/domains/export/', 'src/store/schema.ts'] },
-    { featureId: 'F-ui', title: '前端导出', dependsOn: [], ownedScope: ['web/src/export/'] },
-    { featureId: 'F-doc', title: '文档', dependsOn: [], ownedScope: ['docs/export.md', 'docs/diagrams/export-flow.mmd', 'design/export-dialog.excalidraw'] },
+    { featureId: 'F-api', title: '后端 export API', dependsOn: [], topicId: TOPIC_API_ID, ownedScope: ['src/domains/export/', 'src/store/schema.ts'] },
+    { featureId: 'F-ui', title: '前端导出', dependsOn: [], topicId: TOPIC_UI_ID, ownedScope: ['web/src/export/'] },
+    { featureId: 'F-doc', title: '文档', dependsOn: [], topicId: TOPIC_DOC_ID, ownedScope: ['docs/export.md', 'docs/diagrams/export-flow.mmd', 'design/export-dialog.excalidraw'] },
   ]
   const tasks: readonly TaskDraft[] = [
     {
@@ -283,6 +292,7 @@ function designDraft(): PlanDraft {
         inScope: ['src/store/schema.ts'],
         tokens: 200_000,
         size: 'S',
+        minutes: 30,
         reviewPolicy: 'none',
       }),
     },
@@ -297,6 +307,7 @@ function designDraft(): PlanDraft {
         inScope: ['src/domains/export/', 'src/store/schema.ts'],
         tokens: 380_000,
         size: 'M',
+        minutes: 45,
       }),
     },
     {
@@ -310,6 +321,7 @@ function designDraft(): PlanDraft {
         inScope: ['web/src/export/'],
         tokens: 240_000,
         size: 'M',
+        minutes: 45,
       }),
     },
     {
@@ -323,6 +335,7 @@ function designDraft(): PlanDraft {
         inScope: ['docs/export.md'],
         tokens: 180_000,
         size: 'M',
+        minutes: 40,
       }),
     },
     {
@@ -336,6 +349,7 @@ function designDraft(): PlanDraft {
         inScope: ['tests/export/'],
         tokens: 260_000,
         size: 'L',
+        minutes: 50,
       }),
     },
     {
@@ -349,6 +363,7 @@ function designDraft(): PlanDraft {
         inScope: ['docs/release-notes.md'],
         tokens: 140_000,
         size: 'M',
+        minutes: 40,
       }),
     },
   ]
@@ -557,6 +572,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     newAssignmentId: () => `A${++assignmentSeq}`,
     newMsgId: () => `M${++messageSeq}`,
     newInboxItemId,
+    deferMerge: true,
   })
   // 保留 mergeFlow 以与 live 一致的架构能力（后续交互可用）
   void createMergeFlow({ projectId: PROJECT_ID, ports, store, mergeHost: new MemoryMergeHost(), newInboxItemId })
@@ -673,10 +689,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
   const linkWorkItem = async (taskId: string, workItem: WorkItem): Promise<void> => {
     const snap = await store.snapshot()
-    const task = snap.tasks.get(taskId)
-    const plan = snap.plans.get(PLAN_ID)
-    if (task === undefined || plan === undefined) throw new Error(`design 种子任务不存在：${taskId}`)
+    if (!snap.tasks.has(taskId)) throw new Error(`design 种子任务不存在：${taskId}`)
     const now = ports.clock.now()
+    // plan-projection.ts 会在 workitem.created 时自动绑定 task.workItemId，不增加 plan.rev。
     const created = await ports.events.append([{
       at: now,
       projectId: PROJECT_ID,
@@ -685,31 +700,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       payload: { item: workItem },
     }])
     for (const event of created) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
-
-    const linkedTask: Task = { ...task, workItemId: workItem.workItemId, planRev: plan.rev + 1 }
-    const patched = await ports.events.append([{
-      at: now,
-      projectId: PROJECT_ID,
-      type: 'plan.patched',
-      actor: 'topic',
-      payload: {
-        planId: PLAN_ID,
-        fromRev: plan.rev,
-        toRev: plan.rev + 1,
-        patch: {
-          planId: PLAN_ID,
-          baseRev: plan.rev,
-          reason: `关联工作项 ${workItem.workItemId}`,
-          ops: [],
-        },
-        features: [],
-        tasks: [linkedTask],
-      },
-    }])
-    for (const event of patched) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
 
-  const appendPolicy = async (policy: Policy): Promise<void> => {
+  const appendPolicy = async (policy: Policy, bumpPlanRev = true): Promise<void> => {
     const plan = (await store.snapshot()).plans.get(PLAN_ID)
     if (plan === undefined) throw new Error(`design 种子计划不存在：${PLAN_ID}`)
     const written = await ports.events.append([{
@@ -719,7 +712,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       actor: 'master',
       payload: {
         planId: PLAN_ID,
-        rev: plan.rev + 1,
+        rev: bumpPlanRev ? plan.rev + 1 : plan.rev,
         policiesRev: plan.policiesRev + 1,
         added: policy,
         removedPolicyId: null,
@@ -761,8 +754,38 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       taskId: null,
     })
 
-    // 18:30 导入并批准「导出功能」计划，写入规则 r1
+    // 18:30 预置 3 个设计稿主题并导入批准「导出功能」计划 v1，写入初始规则 r1
     ports.clock.set(atLocal(18, 30))
+    const uiSessionId = await ports.sessions.createTopicSession({ topicId: TOPIC_UI_ID, title: '导出按钮', seed: '导出按钮主题会话' })
+    const docSessionId = await ports.sessions.createTopicSession({ topicId: TOPIC_DOC_ID, title: '导出文档', seed: '导出文档主题会话' })
+    topics.seed({
+      topicId: TOPIC_API_ID,
+      title: '导出 API',
+      scope: '后端 export API',
+      ownedPaths: ['src/domains/export/', 'src/store/schema.ts'],
+      aliases: [],
+      sessionId: null,
+      archived: false,
+    })
+    topics.seed({
+      topicId: TOPIC_UI_ID,
+      title: '导出按钮',
+      scope: '前端导出',
+      ownedPaths: ['web/src/export/'],
+      aliases: [],
+      sessionId: uiSessionId,
+      archived: false,
+    })
+    topics.seed({
+      topicId: TOPIC_DOC_ID,
+      title: '导出文档',
+      scope: '文档',
+      ownedPaths: ['docs/export.md', 'docs/diagrams/export-flow.mmd', 'design/export-dialog.excalidraw'],
+      aliases: [],
+      sessionId: docSessionId,
+      archived: false,
+    })
+
     const imported = await handleCoworkPlan(store, MASTER, {
       action: 'import',
       draft: designDraft(),
@@ -780,36 +803,40 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       text: '每个 PR 合并前跑 npm run check',
       enforcedBy: null,
       createdAt: ports.clock.now(),
-    })
+    }, false)
 
-    // 18:31 派发第一轮：T1（后端 export API）、T4（前端导出）、T5（文档）
+    // 18:31 派发 T1（后端 export API：无会话 → rotate 第 1 次）；其余主题暂忙，稍后按设计稿时刻开工
     ports.clock.set(atLocal(18, 31))
+    topics.runtimeOverrides.set(TOPIC_UI_ID, { running: true })
+    topics.runtimeOverrides.set(TOPIC_DOC_ID, { running: true })
     const round1 = await orchestrator.runRound()
     const t1 = round1.dispatched.find((d) => d.taskId === 'T1')
-    const t4 = round1.dispatched.find((d) => d.taskId === 'T4')
-    const t5 = round1.dispatched.find((d) => d.taskId === 'T5')
-    if (t1 === undefined || t4 === undefined || t5 === undefined) {
-      throw new Error(`design 第一轮派发不完整：${round1.dispatched.map((d) => d.taskId).join(',')}`)
-    }
+    if (t1 === undefined) throw new Error('design 18:31 未派发 T1')
     updateSession(t1.sessionId, { running: true, lastEventAt: atLocal(18, 31) })
-    updateSession(t4.sessionId, { running: true, lastEventAt: atLocal(18, 31) })
-    updateSession(t5.sessionId, { running: true, lastEventAt: atLocal(18, 31) })
 
-    // 18:40 T5 上报进度进入 running
+    // 18:40 派发 T5（文档，44 分用时起点）并上报进度进入 running
     ports.clock.set(atLocal(18, 40))
+    topics.runtimeOverrides.delete(TOPIC_DOC_ID)
+    const roundT5 = await orchestrator.runRound()
+    const t5 = roundT5.dispatched.find((d) => d.taskId === 'T5')
+    if (t5 === undefined) throw new Error('design 18:40 未派发 T5')
+    updateSession(t5.sessionId, { running: true, totalTokens: 64_000, contextTokens: 63_000, contextWindow: 350_000, lastEventAt: atLocal(18, 40) })
     await orchestrator.taskReport(
       { topicId: t5.topicId, sessionId: t5.sessionId },
       { kind: 'progress', taskId: 'T5', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '开工撰写导出功能使用说明' },
     )
-    updateSession(t5.sessionId, { running: true, totalTokens: 64_000, contextTokens: 63_000, contextWindow: 350_000, lastEventAt: atLocal(18, 40) })
 
-    // 18:47 T4 上报进度进入 running
+    // 18:47 派发 T4（前端导出，37 分用时起点）并上报进度进入 running
     ports.clock.set(atLocal(18, 47))
+    topics.runtimeOverrides.delete(TOPIC_UI_ID)
+    const roundT4 = await orchestrator.runRound()
+    const t4 = roundT4.dispatched.find((d) => d.taskId === 'T4')
+    if (t4 === undefined) throw new Error('design 18:47 未派发 T4')
+    updateSession(t4.sessionId, { running: true, totalTokens: 110_000, contextTokens: 108_500, contextWindow: 350_000, lastEventAt: atLocal(18, 47) })
     await orchestrator.taskReport(
       { topicId: t4.topicId, sessionId: t4.sessionId },
       { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '实现列表右上角导出按钮与格式弹窗' },
     )
-    updateSession(t4.sessionId, { running: true, totalTokens: 110_000, contextTokens: 108_500, contextWindow: 350_000, lastEventAt: atLocal(18, 47) })
 
     // 18:50 T5 产出示例 HTML 到工作室
     ports.clock.set(atLocal(18, 50))
@@ -822,7 +849,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       taskId: 'T5',
     })
 
-    // 18:52 T1 完成（用时 21 分），派发 T2；同时 T5 会话变为空闲
+    // 18:52 T1 完成（用时 21 分），导出 API 上下文触发 rotate（续 2）派发 T2；同时 T5 会话变为空闲
     ports.clock.set(atLocal(18, 52))
     updateSession(t1.sessionId, { running: true, totalTokens: 120_000, lastEventAt: atLocal(18, 52) })
     await orchestrator.taskReport(
@@ -842,27 +869,33 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         },
       },
     )
+    topics.runtimeOverrides.set(TOPIC_API_ID, { contextTokens: 350_000, contextWindow: 350_000 })
     const round2 = await orchestrator.runRound()
+    topics.runtimeOverrides.delete(TOPIC_API_ID)
     const t2 = round2.dispatched.find((d) => d.taskId === 'T2')
     if (t2 === undefined) throw new Error('design 第二轮未派发 T2')
-    updateSession(t2.sessionId, { running: true, totalTokens: 120_000, contextTokens: 120_000, contextWindow: 350_000, lastEventAt: atLocal(18, 52) })
+    updateSession(t2.sessionId, { running: true, totalTokens: 0, contextTokens: 120_000, contextWindow: 350_000, lastEventAt: atLocal(18, 52) })
     updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(18, 52) })
 
-    // 19:02 决策 D1（导出分页用 cursor）+ T2 进度 + 看门狗首次询问 T5（silent_idle）
+    // 19:02 决策 D1（导出分页用 cursor）+ T2/T4 进度 + 看门狗首次询问 T5（silent_idle）
     ports.clock.set(atLocal(19, 2))
     const d1 = await decisions.propose({ title: '导出分页用 cursor', class: 'architecture', body: DECISION_CURSOR_PROPOSED, planId: PLAN_ID })
     if (d1.ok && d1.decisionId !== null) {
       await decisions.resolve({ decisionId: d1.decisionId, status: 'implemented', body: DECISION_CURSOR_IMPLEMENTED })
     }
+    updateSession(t2.sessionId, { running: true, totalTokens: 200_000, contextTokens: 140_000, contextWindow: 350_000, lastEventAt: atLocal(19, 2) })
+    updateSession(t4.sessionId, { running: true, lastEventAt: atLocal(19, 2) })
     await orchestrator.taskReport(
       { topicId: t2.topicId, sessionId: t2.sessionId },
       { kind: 'progress', taskId: 'T2', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: 'export API 分页改用 cursor，流式输出通过单测' },
     )
-    updateSession(t2.sessionId, { running: true, totalTokens: 320_000, contextTokens: 140_000, contextWindow: 350_000, lastEventAt: atLocal(19, 2) })
-    updateSession(t4.sessionId, { running: true, lastEventAt: atLocal(19, 2) })
+    await orchestrator.taskReport(
+      { topicId: t4.topicId, sessionId: t4.sessionId },
+      { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '对接导出对话框筛选选项' },
+    )
     await reconciler.reconcile({ dryRun: false })
 
-    // 19:04 规则 r2（锁定子代理模型为 deepseek-flash）
+    // 19:04 规则 r2（锁定子代理模型为 deepseek-flash），计划版本升至 v2
     ports.clock.set(atLocal(19, 4))
     await appendPolicy({
       policyId: 'r2',
@@ -871,8 +904,19 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       createdAt: ports.clock.now(),
     })
 
-    // 19:12 创建 3 个工作项（W1 文档、W2 图表、W3 画布）及批注与建议
+    // 19:12 看门狗复查（T5 询问 10 分钟无回应 → suspect 进收件箱，12 分钟前）+ 创建 3 个工作项及批注建议
     ports.clock.set(atLocal(19, 12))
+    updateSession(t2.sessionId, { running: true, totalTokens: 280_000, contextTokens: 150_000, contextWindow: 350_000, lastEventAt: atLocal(19, 12) })
+    updateSession(t4.sessionId, { running: true, lastEventAt: atLocal(19, 12) })
+    await orchestrator.taskReport(
+      { topicId: t2.topicId, sessionId: t2.sessionId },
+      { kind: 'progress', taskId: 'T2', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '流式导出接口完成，进入代码评审' },
+    )
+    await orchestrator.taskReport(
+      { topicId: t4.topicId, sessionId: t4.sessionId },
+      { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '发现与导出 API 写集合重叠' },
+    )
+    await reconciler.reconcile({ dryRun: false })
     const itemNow = ports.clock.now()
     await linkWorkItem('T5', {
       workItemId: W1_ID,
@@ -1034,20 +1078,6 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     }])
     for (const event of canvasThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
-    // 19:19 看门狗复查：T5 询问后仍无回应 → suspect（进收件箱）
-    ports.clock.set(atLocal(19, 19))
-    await orchestrator.taskReport(
-      { topicId: t2.topicId, sessionId: t2.sessionId },
-      { kind: 'progress', taskId: 'T2', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '代码评审通过，准备合并' },
-    )
-    await orchestrator.taskReport(
-      { topicId: t4.topicId, sessionId: t4.sessionId },
-      { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '发现与导出 API 写集合重叠' },
-    )
-    updateSession(t2.sessionId, { running: true, totalTokens: 480_000, contextTokens: 158_000, contextWindow: 350_000, lastEventAt: atLocal(19, 19) })
-    updateSession(t4.sessionId, { running: true, lastEventAt: atLocal(19, 19) })
-    await reconciler.reconcile({ dryRun: false })
-
     // 19:21 T4 上报跨主题冲突受阻 + 决策 D2
     ports.clock.set(atLocal(19, 21))
     await orchestrator.taskReport(
@@ -1078,13 +1108,27 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       throw new Error(`design 补丁 v3 未成为提案：${patchRes.status} (${patchRes.issues.map((i) => i.message).join('; ')})`)
     }
 
-    // 19:23 T2 最新心跳（1 分钟前）
+    // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文）
     ports.clock.set(atLocal(19, 23))
-    updateSession(t2.sessionId, { running: true, totalTokens: 500_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
+    updateSession(t2.sessionId, { running: true, totalTokens: 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
     await orchestrator.taskReport(
       { topicId: t2.topicId, sessionId: t2.sessionId },
-      { kind: 'progress', taskId: 'T2', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '评审通过，合并队列第 1 位' },
+      {
+        kind: 'done',
+        taskId: 'T2',
+        planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev,
+        body: '评审通过，合并队列第 1 位',
+        handoff: {
+          summary: '实现 CSV / JSON 流式导出与 cursor 分页',
+          head: 'b7e4c11',
+          changedPaths: ['src/domains/export/csv.ts', 'src/store/schema.ts'],
+          commands: [{ command: 'npm run check', exitCode: 0 }],
+          openQuestions: [],
+          outputs: [],
+        },
+      },
     )
+    await orchestrator.recordReview('T2', 'pass', '评审通过，合并队列第 1 位')
 
     // 19:24 固定设计稿时刻
     ports.clock.set(atLocal(19, 24))
@@ -1137,6 +1181,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         suspensions: projection.suspensions,
         projectRunParams: projection.projectRunParams,
       }
+    },
+
+    async runtime() {
+      const [projection, topicList, sessions, events] = await Promise.all([
+        store.snapshot(),
+        topics.list(),
+        ports.sessions.listSessions(),
+        ports.events.read(),
+      ])
+      return runtimeView({ now: ports.clock.now(), projection, topics: topicList, sessions, events })
     },
 
     async resolveInbox(itemId, actionId, note) {
