@@ -20,6 +20,7 @@ export const CANVAS_CSS = `
   padding: 12px 20px;
   background: var(--cwk-surface);
   min-width: 0;
+  flex-wrap: wrap; /* 窄栏放不下时整组工具换行，不把标题挤没 */
 }
 .cwl-canvas-back {
   display: inline-flex; align-items: center; justify-content: center;
@@ -32,6 +33,7 @@ export const CANVAS_CSS = `
 .cwl-canvas-title {
   margin: 0; font-size: 18px; font-weight: 500; line-height: 1.5;
   color: var(--cwk-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  min-width: min(6em, 100%);
 }
 .cwl-canvas-path {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -116,7 +118,7 @@ export const CANVAS_CSS = `
 }
 .cwl-canvas-stage {
   position: relative;
-  flex: 1; min-width: 0; min-height: 280px;
+  flex: 1; min-width: 0; min-height: 220px;
   background-color: var(--cwl-canvas-bg);
   background-image: radial-gradient(var(--cwl-canvas-dot) 1px, transparent 1px);
   background-size: 20px 20px;
