@@ -81,7 +81,7 @@ npm run visual:diff -- --only plan-list --check   # 没过就退出码 1
 
 ## 3. 流程
 
-每页一个分支、一个 PR，从最新 `main` 拉，分支名 `antigravity/<id>`。前一个合并后再开下一个：各页共用样式文件，并行会互相冲突。
+每页一个分支、一个 PR，从最新 `main` 拉，分支名 `antigravity/<id>`。默认前一个合并后再开下一个；并发按 3.1 节。
 
 **第 0 步 `antigravity/foundation`，先做，合并后才做页面：**
 1. 按 design/README.md 落地颜色变量与字号。
@@ -116,6 +116,17 @@ npm run visual:diff -- --only plan-list --check   # 没过就退出码 1
 2. 先对布局和尺寸，再对颜色和字号，最后收 1px 的偏差。文字整体偏 1px 就会让内容差异超过 50%。
 3. 反复跑 `npm run visual:diff -- --only <id>`，看 compare 图里的红色。
 4. 过了阈值，跑第 4 节的全部检查，提 PR。
+
+### 3.1 并发与自动合并（2026-12-12 用户定，覆盖上文和 2.1 节里的串行与「合并由用户定」）
+
+- 剩下的页面分批、从难到易并发做，每批最多 3 页，仍是一页一个分支、一个 PR。批次由 Claude 派发，前一批合完才开下一批。
+- 页面 PR 由 Claude 审核、反馈，过了第 4 节就直接合并。没过的不合并；卡在协议缺口上的交给用户定。
+- 每页用自己的工作树 `.claude/worktrees/ag-<id>`（从最新 `origin/main` 拉），主目录不切分支。工作树里没有 `node_modules` 和 `design/html/`，从主目录链接或复制。
+- **e2e 一次只跑一个工作树，并带 `CI=1`**：端口 4173 是固定的，不带 `CI=1` 会复用别的工作树起的服务，测到别人的构建。
+- 像素对比每个工作树用自己的端口：`VISUAL_PORT=42xx`。
+- `shots` 命令带 `SHOTS_HUB=<主目录>/.baselines`。先 `pull` main 的一套，只更新本页的截图，再 `push`。
+- 提 PR 前、以及别的 PR 合并后，先把 `origin/main` 合进本分支，冲突自己解决，重跑检查。
+- 会话上下文超过 40 万时，Claude 在一批做完后先让会话压缩（compact），再派下一批。
 
 ## 4. 验收标准
 
