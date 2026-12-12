@@ -391,3 +391,20 @@ test('对账：注入失败不中断，信号已记下', opts, async () => {
   const r = await step(w, 6)
   assert.deepEqual(r.events, ['signal:stale_dispatch:status_query:live:-'])
 })
+
+test('对账：审批挂起且宿主给出请求内容 → 审批条目，可允许一次或拒绝', opts, async () => {
+  const w = await world()
+  const s = w.ports.sessions.sessions.get(SESSION)
+  assert.ok(s !== undefined)
+  w.ports.sessions.sessions.set(SESSION, {
+    ...s, running: true, pendingApprovalSince: at(1),
+    pendingApproval: { requestId: 'R1', tool: 'bash', command: 'node x.mjs' },
+  })
+  const r = await step(w, 4)
+  const item = addedItem(r.raw)
+  assert.equal(item.kind, 'approval')
+  assert.deepEqual(item.approval, { requestId: 'R1', tool: 'bash', command: 'node x.mjs' })
+  assert.deepEqual(item.actions.map((x) => [x.actionId, x.label, x.primary]), [
+    ['allow_once', '允许一次', true], ['reject', '拒绝', false], ['open_session', '打开会话', false],
+  ])
+})

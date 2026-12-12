@@ -122,16 +122,50 @@ const W1_DOC = [
 ].join('\n')
 
 const W2_SUGGEST_QUOTE = 'D --> F[站内通知]'
-const W2_DIAGRAM = [
-  'flowchart TD',
-  '  A[用户点击导出] --> B[选择范围与格式]',
-  '  B --> C{数据量 > 10 万？}',
-  '  C -- 是 --> D[后台生成]',
-  '  C -- 否 --> E[直接下载]',
-  '  D --> F[站内通知]',
-  '  E --> G[完成]',
-  '  F --> G',
-].join('\n')
+const W2_DIAGRAM_REVISIONS = [
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+    '  C --是--> D[后台生成]',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+    '  C --是--> D[后台生成]',
+    '  C --否--> E[直接下载]',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+    '  C --是--> D[后台生成]',
+    '  C --否--> E[直接下载]',
+    '  D --> F[站内通知]',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+    '  C --是--> D[后台生成]',
+    '  C --否--> E[直接下载]',
+    '  D --> F[站内通知]',
+    '  E --> G[完成',
+    '  F --> ',
+  ].join('\n'),
+] as const
+const W2_DIAGRAM = W2_DIAGRAM_REVISIONS[W2_DIAGRAM_REVISIONS.length - 1]
+const W2_REVISION = W2_DIAGRAM_REVISIONS.length
 
 function canvasSeed(id: string): number {
   let hash = 0
@@ -941,11 +975,19 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       title: '导出流程图',
       path: 'docs/diagrams/export-flow.mmd',
       kind: 'diagram',
-      text: W2_DIAGRAM,
+      text: W2_DIAGRAM_REVISIONS[0],
       revision: 1,
       createdAt: itemNow,
       updatedAt: itemNow,
     })
+    for (let rev = 2; rev <= W2_REVISION; rev++) {
+      await workItems.revise({
+        workItemId: W2_ID,
+        baseRevision: rev - 1,
+        text: W2_DIAGRAM_REVISIONS[rev - 1]!,
+        source: 'user',
+      })
+    }
     await linkWorkItem('T4', {
       workItemId: W3_ID,
       planId: PLAN_ID,
@@ -988,7 +1030,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       suggestionId: 'SG-design-diagram',
       workItemId: W2_ID,
       threadId: null,
-      anchor: anchorFromRange(W2_DIAGRAM, diagSuggestAt, diagSuggestAt + W2_SUGGEST_QUOTE.length, 1),
+      anchor: anchorFromRange(W2_DIAGRAM, diagSuggestAt, diagSuggestAt + W2_SUGGEST_QUOTE.length, W2_REVISION),
       replacement: 'D --> F[站内通知]\n  F --> G[完成]',
       author: 'topic',
       rationale: '新增「站内通知」节点和一条连线（源码第 6 行）。',
@@ -1009,8 +1051,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     const diagThread: AnnotationThread = {
       threadId: 'TH-design-diagram',
       workItemId: W2_ID,
-      anchor: anchorFromRange(W2_DIAGRAM, diagNodeAt, diagNodeAt + 'E[直接下载]'.length, 1),
-      element: { elementId: 'E', label: '节点 E · 直接下载', revision: 1 },
+      anchor: anchorFromRange(W2_DIAGRAM, diagNodeAt, diagNodeAt + 'E[直接下载]'.length, W2_REVISION),
+      element: { elementId: 'E', label: '节点 E · 直接下载', revision: W2_REVISION },
       anchorStatus: 'exact',
       comments: [{
         commentId: 'C-design-diagram',
