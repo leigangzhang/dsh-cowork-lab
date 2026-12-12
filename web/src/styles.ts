@@ -15,6 +15,7 @@ import { BLOCK_EDITOR_CSS } from './panel/block-editor-styles.ts'
 import { WORK_ITEM_LIST_CSS } from './panel/work-item-list-styles.ts'
 import { ACTIVITY_STREAM_CSS } from './panel/activity-stream-styles.ts'
 import { PROJECT_MEMORY_CSS } from './panel/project-memory-styles.ts'
+import { TOPIC_LIST_CSS } from './panel/topic-list-styles.ts'
 import { COWORK_ALIASES, COWORK_DARK_OVERRIDES, type CoworkColorRole } from './shared/theme.ts'
 
 /**
@@ -173,7 +174,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 .cwl-host-tab:focus-visible, .cwl-panel-tab:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: -2px; border-radius: var(--cwk-radius-xs); }
 .cwl-host-tab-body { flex: 1; min-height: 0; display: flex; }
 
-.cwl-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.cwl-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; container: cwl-panel / inline-size; }
+/* 窄面板（活动流画板 420 宽）用紧凑标签条；宽面板保持原样。 */
+@container cwl-panel (max-width: 480px) {
+  .cwl-panel-tabs { gap: 2px; padding: 6px 8px 0; }
+  .cwl-panel-tab { padding: 10px 12px 8px; }
+}
 .cwl-panel-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
 .cwl-empty {
   padding: 24px 16px;
@@ -205,4 +211,4 @@ const GALLERY_CSS = `
 }
 `
 
-export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${DESIGN_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${DAG_CSS}\n${DIAGRAM_CSS}\n${CANVAS_CSS}\n${ARTIFACT_STUDIO_CSS}\n${ANNOTATION_CSS}\n${BLOCK_EDITOR_CSS}\n${WORK_ITEM_LIST_CSS}\n${ACTIVITY_STREAM_CSS}\n${PROJECT_MEMORY_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`
+export const LAB_STYLESHEET = `${HOST_TOKENS_CSS}\n${DESIGN_TOKENS_CSS}\n${CWK_CSS}\n${KIT_CSS}\n${DAG_CSS}\n${DIAGRAM_CSS}\n${CANVAS_CSS}\n${ARTIFACT_STUDIO_CSS}\n${ANNOTATION_CSS}\n${BLOCK_EDITOR_CSS}\n${WORK_ITEM_LIST_CSS}\n${ACTIVITY_STREAM_CSS}\n${PROJECT_MEMORY_CSS}\n${TOPIC_LIST_CSS}\n${LAB_CSS}\n${GALLERY_CSS}`

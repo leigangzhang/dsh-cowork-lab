@@ -283,19 +283,21 @@ function Switch({ checked, label, testId, onChange }: {
   )
 }
 
-function Select<T extends string>({ value, options, label, testId, disabled = false, onChange, wide = true }: {
+function Select<T extends string>({ value, options, label, testId, disabled = false, onChange, wide = true, tiny = false }: {
   readonly value: T
   readonly options: readonly { readonly value: T; readonly label: string }[]
   readonly label: string
   readonly testId: string
   readonly disabled?: boolean
   readonly wide?: boolean
+  /** 路由档位比模型下拉窄一档（设计稿 76px）。 */
+  readonly tiny?: boolean
   readonly onChange: (value: T) => void
 }): ReactElement {
   const all = options.some((option) => option.value === value) ? options : [...options, { value, label: value }]
   return (
     <select
-      className={wide ? 'cwl-rp-select' : 'cwl-rp-select cwl-rp-select-narrow'}
+      className={wide ? 'cwl-rp-select' : `cwl-rp-select cwl-rp-select-${tiny ? 'tiny' : 'narrow'}`}
       aria-label={label}
       data-testid={testId}
       value={value}
@@ -404,11 +406,11 @@ function RunParamsDialog({
         <div className="cwl-rp-head">
           <h2 className="cwl-rp-heading">运行参数</h2>
           <IconButton className="cwl-icon-btn cwl-rp-close" label="关闭" testId="run-params-close" onClick={onClose}>
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </IconButton>
         </div>
         <div className="cwl-rp-scope">
-          <div className="cwl-rp-seg" role="tablist" aria-label="范围">
+          <div className="cwl-rp-seg" role="tablist" aria-label="作用范围">
             {(['project', 'plan'] as const).map((value) => (
               <button
                 key={value}
@@ -473,6 +475,7 @@ function RunParamsDialog({
                 label="路由兜底档位"
                 testId="run-params-router.effort"
                 wide={false}
+                tiny
                 onChange={(value) => set({ routerEffort: value })}
               />
             </Row>
@@ -482,7 +485,7 @@ function RunParamsDialog({
           <section className="cwl-rp-section" aria-label="自治与合并">
             <h3 className="cwl-rp-section-h">自治与合并</h3>
             <Row title="计划与补丁的批准" hint={AUTONOMY_HINT[draft.autonomy]} dot={dot('autonomy')} testId="run-params-row-edit-autonomy">
-              <div className="cwl-rp-seg" role="radiogroup" aria-label="计划与补丁的批准">
+              <div className="cwl-rp-seg cwl-rp-seg-small" role="radiogroup" aria-label="计划与补丁的批准">
                 {AUTONOMY_LEVELS.map((level) => (
                   <button
                     key={level}
@@ -521,10 +524,6 @@ function RunParamsDialog({
 
           <section className="cwl-rp-section" aria-label="看门狗与上下文">
             <h3 className="cwl-rp-section-h">看门狗与上下文</h3>
-            <Row title="看门狗 tick" hint="看门狗多久巡检一次" dot={dot('watchdogTickSeconds')} testId="run-params-row-edit-tick">
-              <NumberBox value={draft.tick} label="看门狗 tick（秒）" unit="秒" testId="run-params-watchdogTickSeconds" onValue={(value) => set({ tick: value })} />
-            </Row>
-            {error('watchdogTickSeconds')}
             <Row title="投递到开工" dot={dot('deadlines.dispatchToStartMinutes')} testId="run-params-row-edit-dispatch">
               <NumberBox value={draft.dispatch} label="投递到开工（分钟）" unit="分钟" testId="run-params-deadlines.dispatchToStartMinutes" onValue={(value) => set({ dispatch: value })} />
             </Row>
@@ -542,6 +541,11 @@ function RunParamsDialog({
               <NumberBox value={draft.hard} label="强制轮换（k）" unit="k" testId="run-params-rotation.hardTokens" onValue={(value) => set({ hard: value })} />
             </Row>
             {error('rotation.softTokens', 'rotation.hardTokens', 'rotation')}
+            {/* 设计稿没有这一项；功能保留在区块末尾，避免挪动设计稿已有的各行。 */}
+            <Row title="看门狗 tick" hint="看门狗多久巡检一次" dot={dot('watchdogTickSeconds')} testId="run-params-row-edit-tick">
+              <NumberBox value={draft.tick} label="看门狗 tick（秒）" unit="秒" testId="run-params-watchdogTickSeconds" onValue={(value) => set({ tick: value })} />
+            </Row>
+            {error('watchdogTickSeconds')}
           </section>
         </div>
 
