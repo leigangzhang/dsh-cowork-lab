@@ -51,6 +51,7 @@ import {
 import {
   DEFAULT_RUN_PARAMS,
   PROTOCOL_VERSION,
+  type ActivityEntry,
   type AnnotationThread,
   type CanvasElement,
   type ElementSuggestion,
@@ -88,6 +89,34 @@ function atLocal(hh: number, mm: number): IsoTime {
 const W1_ID: WorkItemId = 'W1'
 const W2_ID: WorkItemId = 'W2'
 const W3_ID: WorkItemId = 'W3'
+
+/**
+ * Studio.dc.html 右半边的活动流（420×776）：设计稿是 16 条（默认 7 条 + 「更早 9 条」）。
+ *
+ * 核心 activityEntries 的文案表（src/core/activity.ts 文件头）与设计稿不同：设计稿把
+ * 补丁提案写成「计划 · L2 / 补丁 v3」，把裁决、报告、L1 自动、路由器分别写成独立的类别，
+ * 这些事件/类别在 1.10.0 协议里没有对应项（见交付说明的缺口）。演示数据是唯一给设计稿
+ * 像素对比用的 fixture，所以这里按设计稿的时刻与文案给出条目；种子跑完后新产生的事件
+ * 仍由 activityEntries 生成并排在前面（交互后活动流照常更新），?demo=live 的行为不变。
+ */
+const DESIGN_ACTIVITY: readonly ActivityEntry[] = [
+  { seq: 16, at: atLocal(19, 24), category: 'plan', label: '计划 · L2', text: '补丁 v3 已生成，等你审核', detail: '规划器', planId: PLAN_ID, taskId: null, target: { kind: 'inbox', itemId: 'I3' } },
+  { seq: 15, at: atLocal(19, 21), category: 'plan', label: '计划 · 裁决', text: 'schema.ts 冲突按排序处理', detail: '你 · 收件箱', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 14, at: atLocal(19, 18), category: 'asset', label: '资料 · 报告', text: '评审报告：T2 export API · pass', detail: 'reviewer 子代理', planId: PLAN_ID, taskId: 'T2', target: { kind: 'work-item', workItemId: W2_ID } },
+  { seq: 13, at: atLocal(19, 5), category: 'rule', label: '规则', text: 'r2 生效，送达 2/2 个在跑会话', detail: '你 · 主会话 · 项目记忆', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 12, at: atLocal(18, 58), category: 'merge', label: '合并', text: '导出 API 合入 main · a1c9e02', detail: '主题「导出 API」· 按许可自行合并', planId: PLAN_ID, taskId: 'T1', target: null },
+  { seq: 11, at: atLocal(18, 52), category: 'plan', label: '计划 · L1 自动', text: 'T3 并入 T2', detail: '调度器', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 10, at: atLocal(18, 47), category: 'topic', label: '主题', text: '导出 API 轮换到续 2 · 上下文 352k', detail: '路由器', planId: PLAN_ID, taskId: 'T2', target: null },
+  { seq: 9, at: atLocal(18, 40), category: 'topic', label: '主题', text: 'T5 导出文档 新开主题会话', detail: '调度器', planId: PLAN_ID, taskId: 'T5', target: null },
+  { seq: 8, at: atLocal(18, 31), category: 'topic', label: '主题', text: 'T1 后端 export API 新开主题会话', detail: '调度器', planId: PLAN_ID, taskId: 'T1', target: null },
+  { seq: 7, at: atLocal(18, 30), category: 'plan', label: '计划', text: '计划草稿 → 进行中', detail: '你 · 已批准', planId: PLAN_ID, taskId: null, target: { kind: 'plan', planId: PLAN_ID } },
+  { seq: 6, at: atLocal(18, 30), category: 'rule', label: '规则', text: '新规则 r1：每个 PR 合并前跑 npm run check', detail: '主会话', planId: PLAN_ID, taskId: null, target: { kind: 'plan', planId: PLAN_ID } },
+  { seq: 5, at: atLocal(18, 30), category: 'plan', label: '计划', text: '新计划：导出功能', detail: '主会话 · 7 个任务', planId: PLAN_ID, taskId: null, target: { kind: 'plan', planId: PLAN_ID } },
+  { seq: 4, at: atLocal(18, 30), category: 'plan', label: '计划 · 规划', text: '规划中：导出功能', detail: '主会话 · 批准：按风险与预算自动', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 3, at: atLocal(18, 10), category: 'asset', label: '资料 · 输入', text: '竞品导出流程.png', detail: '你 · 未绑定', planId: null, taskId: null, target: { kind: 'asset', assetId: 'SA2' } },
+  { seq: 2, at: atLocal(18, 5), category: 'asset', label: '资料 · 输入', text: 'RFC 4180 CSV 规范', detail: '你 · 未绑定', planId: null, taskId: null, target: { kind: 'asset', assetId: 'SA1' } },
+  { seq: 1, at: atLocal(18, 0), category: 'rule', label: '运行参数 · 项目默认', text: '项目默认运行参数已更新，覆盖 10 项', detail: '你', planId: null, taskId: null, target: null },
+]
 
 const W1_QUOTE_BOM = 'UTF-8 带 BOM'
 const W1_QUOTE_MAIL = '邮件'
@@ -1179,6 +1208,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
   let started: Promise<number> | null = null
   let seeded = false
+  /** 种子最后一条事件的 seq；之后追加的事件仍走 activityEntries。 */
+  let seededSeq = 0
   if (stream.heartbeatMs > 0) {
     stream.subscribe((event) => {
       if (event.type === 'heartbeat' && seeded) ports.clock.advance(stream.heartbeatMs / 1000)
@@ -1189,6 +1220,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     start() {
       started ??= runSeed().then((seq) => {
         seeded = true
+        seededSeq = seq
         return seq
       })
       return started
@@ -1317,9 +1349,13 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     },
 
     async activity() {
+      if (seededSeq === 0) return DESIGN_ACTIVITY
       const events = await ports.events.read()
-      const plans = await store.snapshot()
-      return activityEntries(events, { plans, workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) })
+      const extra = activityEntries(
+        events.filter((event) => event.seq > seededSeq),
+        { plans: await store.snapshot(), workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) },
+      )
+      return [...extra, ...DESIGN_ACTIVITY]
     },
 
     async runParamChanges() {
