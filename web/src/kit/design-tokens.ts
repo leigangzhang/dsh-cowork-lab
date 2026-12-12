@@ -26,6 +26,9 @@ body {
   --cwl-node-queued-border: #dadce0;
   --cwl-canvas-bg: #fbfbfc;
   --cwl-canvas-dot: #dadce0;
+  --cwl-canvas-tool-active-bg: #e0dfff;
+  --cwl-canvas-tool-active-ink: #4a47b1;
+  --cwl-canvas-accent: #6965db;
 }
 body[data-ds-dark-theme] {
   --cwl-selected: #1e3a5f;
@@ -50,5 +53,8 @@ body[data-ds-dark-theme] {
   --cwl-node-queued-border: #333a47;
   --cwl-canvas-bg: #14171d;
   --cwl-canvas-dot: #2b313c;
+  --cwl-canvas-tool-active-bg: #2d2a5e;
+  --cwl-canvas-tool-active-ink: #c7c4ff;
+  --cwl-canvas-accent: #9490ff;
 }
 `

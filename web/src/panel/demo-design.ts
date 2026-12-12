@@ -289,7 +289,7 @@ function canvasLine(
 }
 
 const DIALOG_FRAME = canvasRect('dialog-frame', 300, 110, 460, 330, '#1f1f1f', '#ffffff')
-const DIALOG_TITLE = canvasText('dialog-title', 322, 124, 80, 24, '导出数据', '#1f1f1f', 18)
+const DIALOG_TITLE = { ...canvasText('dialog-title', 322, 124, 80, 24, '导出数据', '#1f1f1f', 18), fontFamily: 1 }
 const FORMAT_LABEL = canvasText('format-label', 324, 182, 36, 20, '格式', '#1f1f1f', 14)
 const FORMAT_CSV_BOX = canvasRect('format-csv-box', 380, 174, 110, 36, '#1f1f1f', '#ffffff')
 const FORMAT_CSV = canvasText('format-csv', 412, 184, 52, 18, '○ CSV', '#1f1f1f', 13)
@@ -326,7 +326,7 @@ const W3_CANVAS = serializeCanvasScene({
     NOTE_BOX,
     NOTE_TEXT,
   ],
-  appState: { scrollX: 0, scrollY: 0 },
+  appState: { scrollX: 0, scrollY: 0, selectedElementIds: { 'dialog-title': true } },
   files: {},
 })
 

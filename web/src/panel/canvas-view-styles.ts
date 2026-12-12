@@ -123,6 +123,118 @@ export const CANVAS_CSS = `
   overflow: hidden;
 }
 .cwl-canvas-stage .excalidraw { height: 100%; --default-bg-color: transparent; }
+/* 隐藏 Excalidraw 自带工具栏/菜单/提示/缩放条，改用自有 token 组件渲染；保留画布交互与素材库侧栏。 */
+.cwl-canvas-stage .excalidraw .App-top-bar,
+.cwl-canvas-stage .excalidraw .App-bottom-bar,
+.cwl-canvas-stage .excalidraw .App-toolbar-container,
+.cwl-canvas-stage .excalidraw .App-toolbar,
+.cwl-canvas-stage .excalidraw .shapes-section,
+.cwl-canvas-stage .excalidraw .layer-ui__wrapper__top-right,
+.cwl-canvas-stage .excalidraw .HintViewer,
+.cwl-canvas-stage .excalidraw .App-menu_top__left,
+.cwl-canvas-stage .excalidraw .selected-shape-actions {
+  display: none !important;
+}
+.cwl-canvas-stage .excalidraw .layer-ui__wrapper__footer {
+  position: fixed !important;
+  left: -9999px !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* 自有悬浮工具条、属性面板与缩放/撤销栏（对齐 Excalidraw.dc.html） */
+.cwl-canvas-fl {
+  background: var(--cwk-surface);
+  border-radius: var(--cwk-radius-md);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--cwk-ink) 24%, transparent);
+}
+.cwl-canvas-toolbar {
+  position: absolute; left: 50%; top: 14px; transform: translateX(-50%);
+  z-index: 6;
+  display: flex; align-items: center; gap: 2px; padding: 4px;
+  max-width: calc(100% - 28px);
+  overflow-x: auto;
+}
+.cwl-canvas-tl {
+  width: 34px; height: 34px; flex: none;
+  border: 0; background: transparent;
+  border-radius: var(--cwk-radius-sm);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--cwk-muted);
+  font: inherit; font-size: 13px; font-weight: 400; line-height: 1;
+  cursor: pointer; padding: 0;
+}
+.cwl-canvas-tl:hover:not(:disabled) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+.cwl-canvas-tl[aria-pressed="true"] {
+  background: var(--cwl-canvas-tool-active-bg);
+  color: var(--cwl-canvas-tool-active-ink);
+}
+.cwl-canvas-tl:disabled { opacity: 0.45; cursor: default; }
+.cwl-canvas-tl:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: -2px; }
+.cwl-canvas-tl-text { font-size: 15px; }
+.cwl-canvas-tool-sep {
+  width: 1px; height: 20px; flex: none;
+  background: var(--cwk-borderSoft);
+  margin: 0 4px;
+}
+.cwl-canvas-mermaid-btn {
+  height: 30px; padding: 0 10px; flex: none;
+  border: 0; border-radius: var(--cwk-radius-sm);
+  background: var(--cwk-surfaceMuted);
+  font: inherit; font-size: 12px; font-weight: 400; line-height: 1.5;
+  color: var(--cwk-ink);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.cwl-canvas-props {
+  position: absolute; left: 14px; top: 80px; z-index: 6;
+  width: 220px; box-sizing: border-box;
+  padding: 12px;
+  display: flex; flex-direction: column; gap: 10px;
+  font-size: 12px; line-height: 1.5;
+}
+.cwl-canvas-props-label { padding-bottom: 4px; font-size: 12px; color: var(--cwk-soft); }
+.cwl-canvas-swatch-row { display: flex; gap: 6px; align-items: center; }
+.cwl-canvas-sw {
+  width: 22px; height: 22px; padding: 0; border: 0;
+  border-radius: 6px;
+  display: inline-block; cursor: pointer; flex: none;
+}
+.cwl-canvas-sw[data-bordered="true"] { box-shadow: inset 0 0 0 1px var(--cwk-border); }
+.cwl-canvas-sw[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--cwk-surface), 0 0 0 3.5px var(--cwl-canvas-accent);
+}
+.cwl-canvas-sw:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: 2px; }
+.cwl-canvas-pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.cwl-canvas-pill {
+  padding: 2px 8px; border: 0; border-radius: 6px;
+  background: var(--cwk-surfaceMuted); color: var(--cwk-ink);
+  font: inherit; font-size: 12px; font-weight: 400; line-height: 1.5;
+  cursor: pointer;
+}
+.cwl-canvas-pill[aria-pressed="true"] {
+  background: var(--cwl-canvas-tool-active-bg);
+  color: var(--cwl-canvas-tool-active-ink);
+}
+.cwl-canvas-pill:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: 1px; }
+.cwl-canvas-props-note { color: var(--cwk-soft); font-size: 12px; line-height: 1.5; }
+
+.cwl-canvas-zoombar {
+  position: absolute; left: 14px; bottom: 14px; z-index: 6;
+  display: flex; align-items: center; gap: 2px; padding: 2px;
+  font-size: 12px; line-height: 1.5;
+}
+.cwl-canvas-zoom-val {
+  width: 44px; padding: 0; border: 0; background: transparent;
+  color: var(--cwk-ink); font: inherit; font-size: 12px;
+  text-align: center; cursor: pointer;
+}
+.cwl-canvas-zoom-sep {
+  width: 1px; height: 20px; flex: none;
+  background: var(--cwk-borderSoft);
+  margin: 0 2px;
+}
 .cwl-canvas-thumb {
   position: absolute; inset: 0;
   display: flex; align-items: center; justify-content: center;

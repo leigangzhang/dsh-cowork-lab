@@ -191,8 +191,26 @@ function sceneHash(text: string): string {
   return hash.toString(16)
 }
 
+type CanvasTool = 'selection' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'freedraw' | 'text' | 'image' | 'eraser'
+
+const STROKE_SWATCHES: ReadonlyArray<{ readonly value: string; readonly label: string; readonly cssVar: string }> = [
+  { value: '#1f1f1f', label: '黑色', cssVar: 'var(--cwk-ink)' },
+  { value: '#d93025', label: '红色', cssVar: 'var(--cwl-dot-danger)' },
+  { value: '#1e8e3e', label: '绿色', cssVar: 'var(--cwl-dot-ok)' },
+  { value: '#175cd3', label: '蓝色', cssVar: 'var(--cwk-accent)' },
+  { value: '#f9ab00', label: '琥珀', cssVar: 'var(--cwl-dot-warn)' },
+]
+
+const BG_SWATCHES: ReadonlyArray<{ readonly value: string; readonly label: string; readonly cssVar: string; readonly bordered?: boolean }> = [
+  { value: '#ffffff', label: '白色', cssVar: 'var(--cwk-surface)', bordered: true },
+  { value: '#fce8e6', label: '浅红', cssVar: 'var(--cwk-dangerSoft)' },
+  { value: '#e6f4ea', label: '浅绿', cssVar: 'var(--cwk-successSoft)' },
+  { value: '#e8f0fe', label: '浅蓝', cssVar: 'var(--cwk-accentSoft)' },
+  { value: '#fef7e0', label: '浅黄', cssVar: 'var(--cwk-warnSoft)' },
+]
+
 function toCanvasElement(element: ExcalidrawElement): CanvasElement {
-  const base: CanvasElement = {
+  const base: Record<string, unknown> = {
     id: element.id,
     version: element.version,
     type: element.type,
@@ -201,8 +219,14 @@ function toCanvasElement(element: ExcalidrawElement): CanvasElement {
     width: element.width,
     height: element.height,
     angle: element.angle,
+    strokeColor: element.strokeColor,
+    backgroundColor: element.backgroundColor,
+    strokeWidth: element.strokeWidth,
+    roughness: element.roughness,
   }
-  return 'text' in element && typeof element.text === 'string' ? { ...base, text: element.text } : base
+  if ('text' in element && typeof element.text === 'string') base['text'] = element.text
+  if ('fontFamily' in element && typeof element.fontFamily === 'number') base['fontFamily'] = element.fontFamily
+  return base as unknown as CanvasElement
 }
 
 function initialDataFor(scene: CanvasScene, viewport: CanvasViewport): ExcalidrawInitialDataState {
@@ -265,6 +289,7 @@ export function CanvasView({
     () => parseCanvasScene(item.text)?.elements ?? [],
   )
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([])
+  const [activeTool, setActiveTool] = useState<CanvasTool>('selection')
   const [conflicts, setConflicts] = useState<readonly string[]>([])
   const [saveError, setSaveError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -532,6 +557,14 @@ export function CanvasView({
         ? previous
         : selected
     ))
+    const toolType = appState.activeTool?.type
+    if (
+      toolType === 'selection' || toolType === 'rectangle' || toolType === 'diamond'
+      || toolType === 'ellipse' || toolType === 'arrow' || toolType === 'freedraw'
+      || toolType === 'text' || toolType === 'image' || toolType === 'eraser'
+    ) {
+      setActiveTool((previous) => (previous === toolType ? previous : toolType))
+    }
 
     const signature = JSON.stringify(next)
     const changed = signature !== lastSignatureRef.current
@@ -548,6 +581,62 @@ export function CanvasView({
     setSaveError(null)
     scheduleSaveRef.current(loaded.serializeAsJSON(next, appState, files, 'local'))
   }, [])
+
+  const initialSelectionAppliedRef = useRef(false)
+  useEffect(() => {
+    if (mode !== 'edit' || !ready || initialSelectionAppliedRef.current) return
+    const api = apiRef.current
+    const savedSelected = parsed?.appState['selectedElementIds']
+    if (api === null || typeof savedSelected !== 'object' || savedSelected === null || Array.isArray(savedSelected)) return
+    const map: Record<string, true> = {}
+    for (const [key, val] of Object.entries(savedSelected)) {
+      if (val === true) map[key] = true
+    }
+    if (Object.keys(map).length === 0) return
+    initialSelectionAppliedRef.current = true
+    api.updateScene({ appState: { selectedElementIds: map } })
+  }, [mode, ready, parsed])
+
+  const selectTool = (tool: CanvasTool): void => {
+    const api = apiRef.current
+    if (api === null) return
+    setActiveTool(tool)
+    api.setActiveTool({ type: tool })
+  }
+
+  const updateSelectedStyle = (patch: Record<string, unknown>): void => {
+    const api = apiRef.current
+    if (api === null || selectedIds.length === 0) return
+    const idSet = new Set(selectedIds)
+    interactedRef.current = true
+    const current = api.getSceneElements()
+    const next = current.map((el) => (
+      idSet.has(el.id)
+        ? { ...el, ...patch, version: el.version + 1, versionNonce: (el.versionNonce + 1) >>> 0 }
+        : el
+    )) as unknown as ExcalidrawElement[]
+    api.updateScene({ elements: next })
+  }
+
+  const adjustZoom = (nextZoom: number): void => {
+    const api = apiRef.current
+    if (api === null) return
+    const clamped = Math.min(3, Math.max(0.1, Math.round(nextZoom * 100) / 100))
+    api.updateScene({ appState: { zoom: { value: clamped as NormalizedZoomValue } } })
+  }
+
+  const runHistory = (kind: 'undo' | 'redo'): void => {
+    const stage = stageRef.current
+    if (stage === null) return
+    const selector = kind === 'undo'
+      ? '.undo-redo-buttons button[aria-label="Undo"], .undo-redo-buttons button:first-of-type'
+      : '.undo-redo-buttons button[aria-label="Redo"], .undo-redo-buttons button:last-of-type'
+    const btn = stage.querySelector<HTMLButtonElement>(selector)
+    if (btn !== null) {
+      interactedRef.current = true
+      btn.click()
+    }
+  }
 
   const chooseMode = (next: 'view' | 'edit'): void => {
     interactedRef.current = false
@@ -848,6 +937,280 @@ export function CanvasView({
                   }}
                 />
               )}
+              {ready && ExcalidrawComponent !== null && mode === 'edit' ? (
+                <div className="cwl-canvas-fl cwl-canvas-toolbar" role="toolbar" aria-label="绘图工具" data-testid="canvas-toolbar">
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="选择"
+                    aria-pressed={activeTool === 'selection'}
+                    onClick={() => selectTool('selection')}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+                      <path d="M6 3l12 9-5.5 1L15 20l-2.5 1-2.5-7L6 17z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="矩形"
+                    aria-pressed={activeTool === 'rectangle'}
+                    onClick={() => selectTool('rectangle')}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="4" y="5" width="16" height="14" rx="2" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="菱形"
+                    aria-pressed={activeTool === 'diamond'}
+                    onClick={() => selectTool('diamond')}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M12 3l9 9-9 9-9-9z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="椭圆"
+                    aria-pressed={activeTool === 'ellipse'}
+                    onClick={() => selectTool('ellipse')}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                      <ellipse cx="12" cy="12" rx="9" ry="7" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="箭头"
+                    aria-pressed={activeTool === 'arrow'}
+                    onClick={() => selectTool('arrow')}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M4 20L20 4M11 4h9v9" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="画笔"
+                    aria-pressed={activeTool === 'freedraw'}
+                    onClick={() => selectTool('freedraw')}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M4 20l4-1 11-11-3-3L5 16z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl cwl-canvas-tl-text"
+                    aria-label="文字"
+                    aria-pressed={activeTool === 'text'}
+                    onClick={() => selectTool('text')}
+                  >
+                    A
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="图片"
+                    aria-pressed={activeTool === 'image'}
+                    onClick={() => selectTool('image')}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="3" y="5" width="18" height="14" rx="2" />
+                      <path d="M3 16l5-5 4 4 3-3 6 6" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="橡皮擦"
+                    aria-pressed={activeTool === 'eraser'}
+                    onClick={() => selectTool('eraser')}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M8 20h12M5 15l9-9 5 5-8 8H8z" />
+                    </svg>
+                  </button>
+                  <span className="cwl-canvas-tool-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="cwl-canvas-mermaid-btn"
+                    disabled
+                    title="请从图表工作项点击「转为画布」生成"
+                  >
+                    从 Mermaid 生成
+                  </button>
+                </div>
+              ) : null}
+
+              {ready && ExcalidrawComponent !== null && mode === 'edit' && selectedElement !== null ? (
+                <div className="cwl-canvas-fl cwl-canvas-props" data-testid="canvas-props" aria-label="样式属性">
+                  <div>
+                    <div className="cwl-canvas-props-label">描边</div>
+                    <div className="cwl-canvas-swatch-row">
+                      {STROKE_SWATCHES.map((swatch) => {
+                        const active = (selectedElement['strokeColor'] ?? '#1f1f1f') === swatch.value
+                        return (
+                          <button
+                            key={swatch.value}
+                            type="button"
+                            className="cwl-canvas-sw"
+                            aria-label={`描边 ${swatch.label}`}
+                            aria-pressed={active}
+                            style={{ background: swatch.cssVar }}
+                            onClick={() => updateSelectedStyle({ strokeColor: swatch.value })}
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="cwl-canvas-props-label">背景</div>
+                    <div className="cwl-canvas-swatch-row">
+                      {BG_SWATCHES.map((swatch) => {
+                        const bg = selectedElement['backgroundColor']
+                        const active = bg === swatch.value
+                        return (
+                          <button
+                            key={swatch.value}
+                            type="button"
+                            className="cwl-canvas-sw"
+                            data-bordered={swatch.bordered ? 'true' : undefined}
+                            aria-label={`背景 ${swatch.label}`}
+                            aria-pressed={active}
+                            style={{ background: swatch.cssVar }}
+                            onClick={() => updateSelectedStyle({ backgroundColor: swatch.value })}
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="cwl-canvas-props-label">线宽 · 风格</div>
+                    <div className="cwl-canvas-pill-row">
+                      <button
+                        type="button"
+                        className="cwl-canvas-pill"
+                        aria-pressed={(numberField(selectedElement, 'strokeWidth') ?? 2) <= 2}
+                        onClick={() => updateSelectedStyle({ strokeWidth: 2 })}
+                      >
+                        细
+                      </button>
+                      <button
+                        type="button"
+                        className="cwl-canvas-pill"
+                        aria-pressed={(numberField(selectedElement, 'strokeWidth') ?? 2) > 2}
+                        onClick={() => updateSelectedStyle({ strokeWidth: 4 })}
+                      >
+                        中
+                      </button>
+                      <button
+                        type="button"
+                        className="cwl-canvas-pill"
+                        aria-pressed={selectedElement['type'] !== 'text' && (numberField(selectedElement, 'roughness') ?? 0) >= 1}
+                        onClick={() => updateSelectedStyle({ roughness: 1 })}
+                      >
+                        手绘
+                      </button>
+                      <button
+                        type="button"
+                        className="cwl-canvas-pill"
+                        aria-pressed={selectedElement['type'] !== 'text' && (numberField(selectedElement, 'roughness') ?? 0) === 0}
+                        onClick={() => updateSelectedStyle({ roughness: 0 })}
+                      >
+                        规整
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="cwl-canvas-props-label">字体</div>
+                    <div className="cwl-canvas-pill-row">
+                      <button
+                        type="button"
+                        className="cwl-canvas-pill"
+                        aria-pressed={selectedElement['fontFamily'] === 1}
+                        onClick={() => updateSelectedStyle({ fontFamily: 1 })}
+                      >
+                        手写
+                      </button>
+                      <button
+                        type="button"
+                        className="cwl-canvas-pill"
+                        aria-pressed={(selectedElement['fontFamily'] ?? 2) === 2}
+                        onClick={() => updateSelectedStyle({ fontFamily: 2 })}
+                      >
+                        常规
+                      </button>
+                      <button
+                        type="button"
+                        className="cwl-canvas-pill"
+                        aria-pressed={selectedElement['fontFamily'] === 3}
+                        onClick={() => updateSelectedStyle({ fontFamily: 3 })}
+                      >
+                        等宽
+                      </button>
+                    </div>
+                  </div>
+                  <div className="cwl-canvas-props-note">中文回退：思源黑体</div>
+                </div>
+              ) : null}
+
+              {ready && ExcalidrawComponent !== null ? (
+                <div className="cwl-canvas-fl cwl-canvas-zoombar" data-testid="canvas-zoombar" aria-label="缩放与撤销">
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="缩小"
+                    onClick={() => adjustZoom(viewport.zoom - 0.1)}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-zoom-val"
+                    aria-label="重置缩放"
+                    onClick={() => adjustZoom(1)}
+                  >
+                    {Math.round(viewport.zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="放大"
+                    onClick={() => adjustZoom(viewport.zoom + 0.1)}
+                  >
+                    +
+                  </button>
+                  <span className="cwl-canvas-zoom-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="撤销"
+                    disabled={mode !== 'edit'}
+                    title={mode !== 'edit' ? '进入编辑模式后可撤销' : '撤销'}
+                    onClick={() => runHistory('undo')}
+                  >
+                    ↶
+                  </button>
+                  <button
+                    type="button"
+                    className="cwl-canvas-tl"
+                    aria-label="重做"
+                    disabled={mode !== 'edit'}
+                    title={mode !== 'edit' ? '进入编辑模式后可重做' : '重做'}
+                    onClick={() => runHistory('redo')}
+                  >
+                    ↷
+                  </button>
+                </div>
+              ) : null}
+
               {ready && ExcalidrawComponent !== null ? (
                 <div className="cwl-canvas-highlights" aria-hidden="true">
                   {highlightBoxes.map(({ elementId, box }) => (
