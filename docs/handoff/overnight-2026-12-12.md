@@ -54,3 +54,4 @@
 | 09:59 | Antigravity 上下文 40.8 万 > 40 万，发 compact；Gemini 5h 58%、周 27%，之后派 2 页 |
 | 10:02 | compact 经桥接发送无效（只能用户在 Antigravity 聊天框输入 `/compact`）。不为此停工：照常派 studio、work-item-edit。上下文约 40.6 万，回来后可手动压缩 |
 | 10:12 | 第 3 批复核：work-item-edit 5.94/36.2、studio 17.61→场景下 23.91/40.8（plan-list 已恢复）。都不合并，原因和选项记在「等用户」 |
+| 10:13 | Gemini 5h 44%、周 23%：按规则派 1 页 topics 给 Antigravity；总览页（main-overview）派 DSH 并行。主会话只等完成通知 |
