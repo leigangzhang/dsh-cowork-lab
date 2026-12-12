@@ -411,7 +411,7 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
       )}
       <div className="cwl-inbox-foot">
         <span>键盘：J / K 上下 · Enter 展开 · A 批准 · R 退回</span>
-        <span>排序：优先级高的在前；同一主题不合并</span>
+        <span>排序：优先级高的在前</span>
       </div>
     </section>
   )

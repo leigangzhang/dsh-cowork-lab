@@ -10,7 +10,7 @@
  * - T1 已完成（18:31–18:52，21 分）；T2 运行中（18:52 起，32 分，38 万 token）；
  * - T4 受阻（schema.ts 跨主题冲突，19:21 进收件箱）；T5 疑似停滞（18:52 空闲，19:02 询问，19:19 无响应进收件箱）；
  * - T6、T7 排队；补丁 v3 提案（T4 拆成 T4a、T4b，19:22 进收件箱）；
- * - 19:24 收件箱按设计稿文案补 6 条（含权限审批）；核心自动生成的 3 条同事项条目先关闭，避免同一件事两行；
+ * - 19:24 收件箱按设计稿文案补 6 条（含权限审批）；核心自动生成的两条同事项历史条目先关闭，避免同一件事两行；
  * - 工作项 W1（docs/export.md）、W2（docs/diagrams/export-flow.mmd）、W3（design/export-dialog.excalidraw）；
  * - 规则 r1 / r2、决策记录 2 条、运行参数（项目默认 + 本计划覆盖主题会话模型）、工作室资料 3 条。
  */
@@ -1265,11 +1265,24 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     for (const event of canvasThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
     // 19:13 T5 的会话在 19:10 挂到宿主审批上（设计稿「审批挂起 14 分」）；状态仍是 19:12 判定的 suspect。
+    // 审批请求只在这里交给宿主一次；会话观测事件和 19:24 的收件箱条目都读这同一个挂起请求。
     ports.clock.set(atLocal(19, 13))
-    updateSession(t5.sessionId, { running: false, pendingApprovalSince: atLocal(19, 10), lastEventAt: atLocal(19, 13) })
+    const approvalRequestId = 'approval-design-doc'
+    if (!approvalGone) {
+      ports.sessions.approvalSignal({
+        kind: 'asked',
+        sessionId: t5.sessionId,
+        requestId: approvalRequestId,
+        at: atLocal(19, 10),
+        tool: 'bash',
+        command: 'python tools/export_docs.py --write docs/export.md',
+      })
+    }
+    updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(19, 13) })
     await sessionObserver.observe()
 
-    // 19:15 T4 交付并通过评审 → merge_ready；跨主题冲突进收件箱（conflict），随后一次模拟合并冲突把它置为 blocked。
+    // 19:15 T4 交付并通过评审 → merge_ready；一次模拟合并冲突把它置为 blocked。
+    // 收件箱的「跨主题冲突」条目由 19:24 的设计稿事件提供，这里不再生成第二条同事项条目。
     ports.clock.set(atLocal(19, 15))
     updateSession(t4.sessionId, { running: true, totalTokens: 110_000, lastEventAt: atLocal(19, 15) })
     await orchestrator.taskReport(
@@ -1294,21 +1307,6 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     const t4Task = t4Snapshot.tasks.get('T4')
     const t4Feature = t4Task === undefined ? undefined : t4Snapshot.features.get(t4Task.featureId)
     if (t4Task === undefined || t4Feature === undefined) throw new Error('design 19:15 T4 不在快照里')
-    const t4Merge = await mergeFlow.merge({
-      task: t4Task,
-      feature: t4Feature,
-      head: 'conflict-t4',
-      changedPaths: ['src/store/schema.ts'],
-      gates: [{ command: 'npm run check', exitCode: 0 }],
-      requiredGates: [],
-      review: { head: 'conflict-t4', verdict: 'pass' },
-      otherFeatures: [...t4Snapshot.features.values()],
-      // 设计稿的裁决是「排序」：这一刻只报 Feature 之间的写集合冲突，不把 API 的在途锁算成集成建议。
-      inFlight: [],
-    })
-    if (t4Merge.status !== 'escalated' || t4Merge.target !== 'master') {
-      throw new Error(`design 19:15 T4 冲突未进入收件箱：${t4Merge.status}`)
-    }
     mergeHost.conflicts.set('conflict-t4', ['src/store/schema.ts'])
     const t4Blocked = await mergeFlow.merge({
       task: t4Task,
@@ -1367,11 +1365,11 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     await orchestrator.recordReview('T2', 'pass', '评审通过，合并队列第 1 位')
 
     // 19:24 固定设计稿时刻。设计稿的收件箱条目文案（标题不带任务号、补丁叫「计划补丁 v3」）
-    // 与核心自动生成的文案不同：先关闭三条自动生成的同事项条目，再按设计稿文案补收件箱事件。
+    // 与核心自动生成的文案不同：先关闭两条自动生成的同事项历史条目，再按设计稿文案补收件箱事件。
     // 任务、提案、审批请求仍是前面种子产生的真实状态，按钮走现有 resolve。
     ports.clock.set(atLocal(19, 24))
     const superseded = [...(await store.snapshot()).inbox.values()].filter(
-      (item) => item.resolvedAt === null && (item.kind === 'alert' || item.kind === 'blocker' || item.kind === 'replan'),
+      (item) => item.resolvedAt === null && (item.kind === 'alert' || item.kind === 'replan'),
     )
     for (const item of superseded) await closeInboxItem(item.itemId)
 
@@ -1382,18 +1380,6 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     })
     if (pendingPlan.planId === null) {
       throw new Error(`design 收件箱草稿计划导入失败：${pendingPlan.issues.map((issue) => issue.message).join('; ')}`)
-    }
-
-    const approvalRequestId = 'approval-design-doc'
-    if (!approvalGone) {
-      ports.sessions.approvalSignal({
-        kind: 'asked',
-        sessionId: docSessionId,
-        requestId: approvalRequestId,
-        at: atLocal(19, 10),
-        tool: 'bash',
-        command: 'python tools/export_docs.py --write docs/export.md',
-      })
     }
 
     const act = (actionId: string, label: string, primary = false): InboxAction => ({ actionId, label, primary })
