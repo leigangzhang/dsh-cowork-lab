@@ -2,32 +2,35 @@
  * Artifact 工作室样式（P6 补充，T-0044）。颜色只用 var(--cwk-*) 与 var(--cwl-*)；字重 ≤ 500；圆角只用 --cwk-radius-*。
  */
 export const ARTIFACT_STUDIO_CSS = `
-.cwl-main-body:has(> .cwl-studio) { padding: 0; display: flex; flex-direction: column; }
+.cwl-main-body:has(> .cwl-studio) { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .cwl-studio {
-  display: flex; flex-direction: column; flex: 1 0 auto; gap: 0;
-  min-width: 0; min-height: 100%; box-sizing: border-box;
+  display: flex; flex-direction: column; flex: 1 1 0; gap: 0;
+  min-width: 0; min-height: 0; height: 100%; overflow: hidden; box-sizing: border-box;
+  line-height: 1.5;
   container-type: inline-size;
 }
 .cwl-studio[data-dragging="true"] { outline: 2px dashed var(--cwk-accent); outline-offset: -2px; border-radius: var(--cwk-radius-md); }
 
 .cwl-studio-head {
+  flex-shrink: 0;
   display: flex; align-items: center; justify-content: space-between;
   gap: 10px; flex-wrap: wrap; padding: 16px 20px 4px;
 }
 .cwl-studio-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .cwl-studio-title { margin: 0; font-size: 18px; font-weight: 500; line-height: 1.5; color: var(--cwk-ink); }
 .cwl-studio-count { color: var(--cwk-soft); font-size: 12px; line-height: 1.5; white-space: nowrap; }
-.cwl-studio-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.cwl-studio-tools { display: flex; align-items: stretch; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .cwl-studio-viewtoggle {
-  display: inline-flex;
+  display: inline-flex; box-sizing: border-box;
   border: 1px solid var(--cwk-border); border-radius: var(--cwk-radius-sm);
   overflow: hidden; background: var(--cwk-surface);
 }
 .cwl-studio-viewbtn {
-  height: 26px; padding: 0 10px;
+  display: inline-flex; align-items: flex-start;
+  padding: 4px 10px;
   border: 0; border-radius: 0;
   background: transparent; color: var(--cwk-muted);
-  font: inherit; font-size: 12px; font-weight: 400; line-height: 1.5; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 400; line-height: 1.5; white-space: nowrap; cursor: pointer;
 }
 .cwl-studio-viewbtn:hover:not([aria-pressed="true"]) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
 .cwl-studio-viewbtn[aria-pressed="true"] {
@@ -39,10 +42,11 @@ export const ARTIFACT_STUDIO_CSS = `
   height: 32px; padding: 0 14px;
   border-radius: var(--cwk-radius-md);
   background: var(--cwk-accent); color: var(--cwk-surface);
-  font-size: 13px; font-weight: 400;
+  font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5;
 }
 
 .cwl-studio-filterbar {
+  flex-shrink: 0;
   display: flex; align-items: center; justify-content: flex-start;
   gap: 6px; padding: 8px 20px 0; flex-wrap: wrap;
 }
@@ -70,27 +74,30 @@ export const ARTIFACT_STUDIO_CSS = `
 
 /* 工作室自身筛选条严格按 Studio 设计稿（1px 边框、#d3e3fd / #0b3f9e 选中态、12px 计数）。 */
 .cwl-studio .cwl-studio-chip {
-  gap: 4px; height: 28px; padding: 0 10px;
+  gap: 0; height: 28px; padding: 0 10px;
   border: 1px solid var(--cwk-border); border-radius: var(--cwk-radius-sm);
   background: var(--cwk-surface); color: var(--cwk-muted);
-  box-shadow: none; font-size: 12px; font-weight: 400; white-space: nowrap;
+  box-shadow: none; font-size: 12px; font-weight: 400; line-height: 1.5; white-space: nowrap;
 }
 .cwl-studio .cwl-studio-chip:hover:not([aria-pressed="true"]) { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
 .cwl-studio .cwl-studio-chip[aria-pressed="true"] {
   border-color: var(--cwl-selected); background: var(--cwl-selected); color: var(--cwl-selected-ink);
   box-shadow: none; font-weight: 400;
 }
-.cwl-studio .cwl-studio-chip-count { color: inherit; font-size: 12px; font-variant-numeric: tabular-nums; }
+.cwl-studio .cwl-studio-chip-count { color: inherit; font-size: 12px; }
 .cwl-studio .cwl-studio-chip[aria-pressed="true"] .cwl-studio-chip-count { color: inherit; }
 
 .cwl-studio-grid {
-  flex: 1 0 auto; margin-top: 12px; padding: 16px 20px;
+  flex: 1 1 0; min-height: 0; overflow-y: auto;
+  margin-top: 12px; padding: 16px 20px;
   background: var(--cwl-panel-tint);
   display: grid; gap: 14px; align-content: start;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: max-content;
 }
 .cwl-studio-stage {
-  flex: 1 0 auto; margin-top: 12px; padding: 16px 20px;
+  flex: 1 1 0; min-height: 0; overflow-y: auto;
+  margin-top: 12px; padding: 16px 20px;
   background: var(--cwl-panel-tint);
 }
 .cwl-studio-stage .cwl-empty { background: var(--cwk-surface); }
@@ -100,13 +107,13 @@ export const ARTIFACT_STUDIO_CSS = `
   min-width: 0; overflow: hidden;
   border-radius: var(--cwk-radius-lg);
   background: var(--cwk-surface);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--cwk-ink) 12%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--cwk-ink) 16%, transparent);
 }
 .cwl-studio-card:hover { box-shadow: 0 1px 3px color-mix(in srgb, var(--cwk-ink) 20%, transparent); }
 
 .cwl-studio-thumb {
   display: flex; align-items: center; justify-content: center;
-  height: 112px; box-sizing: border-box;
+  flex-shrink: 0; height: 112px; box-sizing: border-box;
   overflow: hidden;
 }
 .cwl-studio-thumb[data-category="work-item"] { padding: 10px; background: var(--cwk-page); }
@@ -153,7 +160,7 @@ export const ARTIFACT_STUDIO_CSS = `
   box-sizing: border-box; overflow: hidden;
   border-radius: var(--cwk-radius-sm);
   background: var(--cwk-surface); color: var(--cwk-muted);
-  box-shadow: 0 0 0 1px var(--cwk-borderSoft);
+  box-shadow: 0 0 0 1px var(--cwl-node-queued-border);
   font-size: 12px; line-height: 1.5; white-space: nowrap; text-overflow: ellipsis;
 }
 .cwl-studio-file[data-tone="success"] {
@@ -200,7 +207,8 @@ export const ARTIFACT_STUDIO_CSS = `
 .cwl-studio-danger:hover { color: var(--cwk-danger); }
 
 .cwl-studio-list {
-  flex: 1 0 auto; margin-top: 12px; padding: 16px 20px;
+  flex: 1 1 0; min-height: 0; overflow-y: auto;
+  margin-top: 12px; padding: 16px 20px;
   background: var(--cwl-panel-tint);
   display: flex; flex-direction: column; gap: 10px;
 }
@@ -219,7 +227,7 @@ export const ARTIFACT_STUDIO_CSS = `
   border-radius: var(--cwk-radius-md);
   background: var(--cwk-surfaceMuted);
 }
-.cwl-studio > .cwl-studio-form { margin: 12px 20px 0; }
+.cwl-studio > .cwl-studio-form { flex-shrink: 0; margin: 12px 20px 0; }
 .cwl-studio-form-row { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cwl-studio-form-label { color: var(--cwk-muted); font-size: 12px; }
 .cwl-studio-segments { display: flex; padding: 2px; border-radius: var(--cwk-radius-sm); background: var(--cwk-surface); }
@@ -235,7 +243,7 @@ export const ARTIFACT_STUDIO_CSS = `
 .cwl-studio-form .cwl-input { background: var(--cwk-surface); box-shadow: inset 0 0 0 1px var(--cwk-borderSoft); }
 .cwl-studio-form-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
 .cwl-studio-error { grid-column: 1 / -1; margin: 0; color: var(--cwk-danger); font-size: 12px; }
-.cwl-studio > .cwl-studio-error { margin: 10px 20px 0; }
+.cwl-studio > .cwl-studio-error { flex-shrink: 0; margin: 10px 20px 0; }
 
 .cwl-studio-preview {
   display: flex; flex-direction: column; gap: 4px;
@@ -243,7 +251,7 @@ export const ARTIFACT_STUDIO_CSS = `
   border-radius: var(--cwk-radius-md);
   background: var(--cwk-surfaceMuted);
 }
-.cwl-studio > .cwl-studio-preview { margin: 12px 20px 0; }
+.cwl-studio > .cwl-studio-preview { flex-shrink: 0; margin: 12px 20px 0; }
 .cwl-studio-preview-head { display: flex; align-items: center; gap: 8px; }
 .cwl-studio-preview-title { font-weight: 500; color: var(--cwk-ink); }
 .cwl-studio-preview-head .cwl-studio-action { margin-left: auto; }
@@ -251,6 +259,7 @@ export const ARTIFACT_STUDIO_CSS = `
 .cwl-studio-preview-note { margin: 0; color: var(--cwk-soft); font-size: 11px; }
 
 .cwl-studio-foot {
+  flex-shrink: 0;
   margin-top: 0; padding: 8px 20px;
   background: var(--cwl-panel-tint);
   color: var(--cwk-soft); font-size: 12px; line-height: 1.5;

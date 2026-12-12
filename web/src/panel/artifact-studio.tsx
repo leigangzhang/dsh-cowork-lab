@@ -580,9 +580,11 @@ export function ArtifactStudio({
               ariaPressed={category === entry.id}
               onClick={() => setCategory(entry.id)}
             >
-              {entry.label}
-              <span className="cwl-studio-chip-count">
-                {entry.id === 'all' ? entries.length : counts.get(entry.id) ?? 0}
+              <span>
+                {entry.label}{' '}
+                <span className="cwl-studio-chip-count">
+                  {entry.id === 'all' ? entries.length : counts.get(entry.id) ?? 0}
+                </span>
               </span>
             </Button>
           ))}
@@ -729,7 +731,7 @@ export function ArtifactStudio({
                         testId={`studio-source-${entry.entryId}`}
                         onClick={() => openEntry(entry)}
                       >
-                        打开来源
+                        {entry.target.kind === 'plan' ? '打开计划' : '打开来源'}
                       </Button>
                     ) : null}
                     {entry.category === 'decision' ? (
