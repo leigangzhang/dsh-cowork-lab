@@ -52,6 +52,7 @@ import {
   DEFAULT_RUN_PARAMS,
   PROTOCOL_VERSION,
   type AnnotationThread,
+  type ArtifactRef,
   type CanvasElement,
   type ElementSuggestion,
   type FeatureDraft,
@@ -281,6 +282,7 @@ function taskContract(input: {
   readonly objective: string
   readonly acceptance: readonly string[]
   readonly inScope: readonly string[]
+  readonly inputs?: readonly ArtifactRef[]
   readonly tokens: number
   readonly size?: 'S' | 'M' | 'L'
   readonly minutes?: number
@@ -291,7 +293,7 @@ function taskContract(input: {
     acceptance: [...input.acceptance],
     inScope: [...input.inScope],
     outOfScope: [],
-    inputs: [],
+    inputs: [...(input.inputs ?? [])],
     outputs: [],
     estimate: {
       size: input.size ?? 'M',
@@ -339,6 +341,7 @@ function designDraft(): PlanDraft {
         objective: '实现 CSV / JSON 导出接口与 cursor 分页流式输出',
         acceptance: ['支持 UTF-8 BOM 与大文件后台生成'],
         inScope: ['src/domains/export/', 'src/store/schema.ts'],
+        inputs: [{ kind: 'doc', ref: 'https://www.rfc-editor.org/rfc/rfc4180', fromTaskId: null }],
         tokens: 380_000,
         size: 'M',
         minutes: 45,
@@ -367,6 +370,7 @@ function designDraft(): PlanDraft {
         objective: '编写导出功能使用说明、流程图与对话框草图',
         acceptance: ['说明 CSV BOM 编码与大文件通知方式'],
         inScope: ['docs/export.md'],
+        inputs: [{ kind: 'doc', ref: 'https://www.rfc-editor.org/rfc/rfc4180', fromTaskId: null }],
         tokens: 180_000,
         size: 'M',
         minutes: 40,
