@@ -431,16 +431,24 @@ export function PlanDag({
     }
   })
 
-  const height = Math.min(440, Math.max(160, graphH))
+  const baseHeight = Math.min(440, Math.max(160, graphH))
+  const [narrowCanvas, setNarrowCanvas] = useState(false)
+  const height = narrowCanvas ? Math.min(220, baseHeight) : baseHeight
 
   const fitGraph = useCallback((): void => {
     const element = canvasRef.current
     if (element === null) return
     const width = element.clientWidth
     if (width === 0) return
-    const zoom = Math.min(1, width / graphW, height / graphH)
-    setViewport({ x: (width - graphW * zoom) / 2, y: (height - graphH * zoom) / 2, zoom })
-  }, [graphW, graphH, height])
+    const isNarrow = width < 380
+    setNarrowCanvas(isNarrow)
+    const viewH = isNarrow ? Math.min(220, baseHeight) : baseHeight
+    const rawZoom = Math.min(1, width / graphW, viewH / graphH)
+    const zoom = isNarrow ? Math.max(0.6, rawZoom) : rawZoom
+    const x = graphW * zoom <= width ? (width - graphW * zoom) / 2 : 0
+    const y = graphH * zoom <= viewH ? (viewH - graphH * zoom) / 2 : 0
+    setViewport({ x, y, zoom })
+  }, [graphW, graphH, baseHeight])
 
   useEffect(() => {
     const element = canvasRef.current
