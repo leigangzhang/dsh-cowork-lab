@@ -32,3 +32,4 @@
 | 07:15 | DSH 会话 29de8a84 开工 memory（工作树 dsh-memory，分支 dsh/memory-1） |
 | 07:16 | Antigravity 第二批开出 PR：#24 studio 28.26/43.6、#25 canvas 4.75/26.4、#26 work-item-edit 6.32/37.6（数字是它报的，未复跑）。都超上限，不合并，返工意见已写在各 PR |
 | 07:18 | Gemini 5 小时余量 9%（07:04 为 17%，第二批收尾用掉约 8 个点）；10:20 刷新后派返工 |
+| 07:39 | DSH memory 第 1 轮：6.92/43.7 → 1.17/12.1，check 717、e2e 288 复跑通过；超上限，返工第 1 轮。同时开 run-params（会话 bf76f907，分支 dsh/run-params-1） |
