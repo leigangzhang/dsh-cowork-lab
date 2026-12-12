@@ -152,6 +152,9 @@ test('项目记忆（?runparams=1）：policies r2、两条规则 + 禁开时段
   await expect(page.getByTestId('project-memory-policy-state-r2')).toHaveText('已强制')
   await expect(page.getByTestId('project-memory-policy-meta-r2')).toContainText('强制方式：子代理模型配置')
   await expect(page.getByTestId('project-memory-runparam-rule-0')).toContainText('09:00–12:00 不开新会话')
+  // 设计稿这一行不显示时区；完整文案（含 UTC+8）留在 title 里，信息不丢。
+  await expect(page.getByTestId('project-memory-runparam-rule-0').locator('.cwl-mem-card-title'))
+    .toHaveAttribute('title', /（UTC\+8）$/)
   await expect(page.getByTestId('project-memory-run-params-0')).toContainText('主题会话模型')
   await expect(page.getByTestId('project-memory-run-params-1')).toContainText('项目默认')
 })

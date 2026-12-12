@@ -768,7 +768,27 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
   }
 
   const runSeed = async (): Promise<number> => {
+    // 17:00–17:35 项目默认的历史调整：项目记忆「变更记录」9 条 = 这 8 条 + 18:00 的最终值。
+    // 只改事件历史，最终值仍是设计稿的 Settings 值，计划页/甘特不受影响。
+    ports.clock.set(atLocal(17, 0))
+    await runParams.setProjectDefaults({ maxActiveTopics: 2 })
+    ports.clock.set(atLocal(17, 5))
+    await runParams.setProjectDefaults({ maxActiveTopics: 3 })
+    ports.clock.set(atLocal(17, 10))
+    await runParams.setProjectDefaults({ watchdogTickSeconds: 90 })
+    ports.clock.set(atLocal(17, 15))
+    await runParams.setProjectDefaults({ watchdogTickSeconds: 120 })
+    ports.clock.set(atLocal(17, 20))
+    await runParams.setProjectDefaults({ watchdogTickSeconds: 60 })
+    ports.clock.set(atLocal(17, 25))
+    await runParams.setProjectDefaults({ autonomy: 'auto' })
+    ports.clock.set(atLocal(17, 30))
+    await runParams.setProjectDefaults({ autonomy: 'manual' })
+    ports.clock.set(atLocal(17, 35))
+    await runParams.setProjectDefaults({ budgets: { ...DEFAULT_RUN_PARAMS.budgets, maxReplans: 3 } })
+
     // 18:00 项目级运行参数默认（Settings 设计稿）
+    ports.clock.set(atLocal(18, 0))
     await runParams.setProjectDefaults({
       maxActiveTopics: 3,
       featureBindsTopic: true,
@@ -988,6 +1008,25 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       },
     ])
     for (const event of r2Events) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    // 19:10 项目约定 4 条（项目记忆「约定与所有权」的计数与设计稿一致）
+    ports.clock.set(atLocal(19, 10))
+    await memoryCommands.addConvention({
+      text: 'schema.ts 归后端主题，前端只读',
+      paths: ['src/store/schema.ts'],
+      topicId: TOPIC_API_ID,
+    })
+    await memoryCommands.addConvention({
+      text: '导出文档放 docs/export.md',
+      paths: ['docs/export.md'],
+      topicId: TOPIC_DOC_ID,
+    })
+    await memoryCommands.addConvention({
+      text: '导出按钮的样式改动先对设计稿',
+      paths: ['web/src/export/'],
+      topicId: TOPIC_UI_ID,
+    })
+    await memoryCommands.addConvention({ text: '计划补丁先提案，批准后再应用', paths: [] })
 
     // 19:12 看门狗复查（T5 询问 10 分钟无回应 → suspect 进收件箱，12 分钟前）+ 创建 3 个工作项及批注建议
     ports.clock.set(atLocal(19, 12))
@@ -1223,8 +1262,22 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await orchestrator.recordReview('T2', 'pass', '评审通过，合并队列第 1 位')
 
-    // 19:24 固定设计稿时刻
+    // 19:24 固定设计稿时刻；同一时刻释放 T5 的无响应会话（session_lost）。
+    // 任务仍是 suspect、收件箱条目保留，用时还是 44/40；项目记忆的「在跑会话」从 3 回到 2，
+    // r2 的送达与设计稿一样是 2/2。
     ports.clock.set(atLocal(19, 24))
+    const t5Assignment = [...(await store.snapshot()).assignments.values()].find(
+      (assignment) => assignment.taskId === 'T5' && assignment.state !== 'released',
+    )
+    if (t5Assignment === undefined) throw new Error('design 种子 T5 的在途 assignment 不存在')
+    const t5Released = await ports.events.append([{
+      at: ports.clock.now(),
+      projectId: PROJECT_ID,
+      type: 'assignment.released',
+      actor: 'watchdog',
+      payload: { assignmentId: t5Assignment.assignmentId, reason: 'session_lost' },
+    }])
+    for (const event of t5Released) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     return ports.events.head()
   }
 

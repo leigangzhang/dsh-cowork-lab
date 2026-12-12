@@ -82,6 +82,12 @@ function formatUtc(at: string): string {
   return `${at.slice(0, 16).replace('T', ' ')} UTC`
 }
 
+/** 禁开时段的文案带 `（UTC+8）` 后缀；设计稿这一行只显示时段，时区留在 title 里。 */
+function splitBlackoutRule(text: string): string {
+  const at = text.lastIndexOf('（UTC')
+  return at < 0 ? text : text.slice(0, at)
+}
+
 interface OrderedRule {
   readonly rule: RuleView
   readonly ordinal: number
@@ -246,7 +252,7 @@ export function ProjectMemory({
                   key={`${rule.field}-${rule.planId ?? 'project'}-${index}`}
                 >
                   <div className="cwl-mem-card-head">
-                    <p className="cwl-mem-card-title">{rule.text}</p>
+                    <p className="cwl-mem-card-title" title={rule.text}>{splitBlackoutRule(rule.text)}</p>
                     <Chip className="cwl-chip" tone="ok">已强制</Chip>
                   </div>
                   <div className="cwl-mem-card-meta">
