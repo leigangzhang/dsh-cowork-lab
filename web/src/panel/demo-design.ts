@@ -255,11 +255,11 @@ function canvasBase(
     fillStyle: 'solid',
     strokeWidth: 2,
     strokeStyle: 'solid',
-    roughness: 1,
+    roughness: 0,
     opacity: 100,
     groupIds: [],
     frameId: null,
-    roundness: { type: 3 },
+    roundness: null,
     seed,
     version: 1,
     versionNonce: seed,
@@ -291,13 +291,14 @@ function canvasText(
   height: number,
   text: string,
   strokeColor = '#1f1f1f',
+  fontSize = 14,
 ): CanvasElement {
   return {
     ...canvasBase(id, 'text', x, y, width, height, strokeColor, 'transparent'),
     roundness: null,
     text,
     originalText: text,
-    fontSize: 16,
+    fontSize,
     fontFamily: 2,
     textAlign: 'left',
     verticalAlign: 'top',
@@ -306,33 +307,67 @@ function canvasText(
   }
 }
 
-const DIALOG_FRAME = canvasRect('dialog-frame', 60, 40, 420, 280, '#c4c7c5', '#ffffff')
-const DIALOG_TITLE = canvasText('dialog-title', 84, 62, 160, 28, '导出数据')
-const FORMAT_LABEL = canvasText('format-label', 84, 108, 80, 22, '格式', '#444746')
-const FORMAT_CSV = canvasText('format-csv', 84, 138, 100, 22, '○ CSV')
-const FORMAT_JSON = canvasText('format-json', 196, 138, 100, 22, '● JSON')
-const FILTER_CHECK = canvasText('filter-check', 84, 180, 220, 22, '☐ 仅导出当前筛选')
-const NOTE_TEXT = canvasText('note-text', 84, 214, 340, 22, '完成后弹出站内通知，不再发邮件', '#5f6368')
-const BTN_CANCEL = canvasRect('btn-cancel', 260, 260, 88, 36, '#c4c7c5', '#ffffff')
-const BTN_CANCEL_TEXT = canvasText('btn-cancel-text', 286, 268, 40, 22, '取消')
-const BTN_EXPORT = canvasRect('btn-export', 362, 260, 94, 36, '#175cd3', '#e8f0fe')
-const BTN_EXPORT_TEXT = canvasText('btn-export-text', 392, 268, 40, 22, '导出', '#175cd3')
+function canvasLine(
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  points: ReadonlyArray<readonly [number, number]>,
+  strokeColor = '#1f1f1f',
+): CanvasElement {
+  return {
+    ...canvasBase(id, 'line', x, y, width, height, strokeColor, 'transparent'),
+    roundness: null,
+    points: points.map(([px, py]) => [px, py]),
+    lastCommittedPoint: null,
+    startBinding: null,
+    endBinding: null,
+    startArrowhead: null,
+    endArrowhead: null,
+  }
+}
+
+const DEG = Math.PI / 180
+const DIALOG_FRAME = { ...canvasRect('dialog-frame', 301, 111, 458, 328, '#1f1f1f', '#ffffff'), angle: -0.4 * DEG, roundness: { type: 3, value: 6 } }
+const DIALOG_TITLE = { ...canvasText('dialog-title', 326, 126, 80, 24, '导出数据', '#1f1f1f', 18), fontFamily: 1 }
+const FORMAT_LABEL = canvasText('format-label', 324, 184, 36, 20, '格式', '#1f1f1f', 14)
+const FORMAT_CSV_BOX = { ...canvasRect('format-csv-box', 381, 175, 108, 34, '#1f1f1f', '#ffffff'), roundness: { type: 3, value: 6 } }
+const FORMAT_CSV = canvasText('format-csv', 416, 184, 48, 18, '○ CSV', '#1f1f1f', 13)
+const FORMAT_JSON_BOX = { ...canvasRect('format-json-box', 505, 175, 108, 34, '#1f1f1f', '#e8f0fe'), roundness: { type: 3, value: 6 } }
+const FORMAT_JSON = canvasText('format-json', 534, 184, 54, 18, '● JSON', '#1f1f1f', 13)
+const FILTER_BOX = { ...canvasRect('filter-box', 325, 238, 18, 18, '#1f1f1f', '#ffffff'), roundness: { type: 3, value: 3 } }
+const FILTER_CHECK = canvasText('filter-check', 352, 238, 116, 20, '仅导出当前筛选', '#1f1f1f', 14)
+const DIVIDER_LINE = { ...canvasLine('divider-line', 324, 287, 410, 0, [[0, 0], [410, 0]]), angle: 0.3 * DEG }
+const BTN_CANCEL = { ...canvasRect('btn-cancel', 521, 371, 98, 42, '#1f1f1f', '#ffffff'), roundness: { type: 3, value: 6 } }
+const BTN_CANCEL_TEXT = canvasText('btn-cancel-text', 556, 384, 30, 18, '取消', '#1f1f1f', 14)
+const BTN_EXPORT = { ...canvasRect('btn-export', 637, 371, 102, 42, '#1f1f1f', '#e6f4ea'), roundness: { type: 3, value: 6 } }
+const BTN_EXPORT_TEXT = canvasText('btn-export-text', 674, 384, 30, 18, '导出', '#1f1f1f', 14)
+const NOTE_LINE = canvasLine('note-line', 748, 410, 120, 0, [[0, 0], [120, 0]])
+const NOTE_BOX = { ...canvasRect('note-box', 871, 371, 196, 65, '#1f1f1f', '#fff4c2'), angle: 1 * DEG, roundness: { type: 3, value: 4 } }
+const NOTE_TEXT = { ...canvasText('note-text', 884, 384, 170, 40, '完成后弹出站内通知，不再发\n邮件', '#1f1f1f', 13), angle: 1 * DEG }
 
 const W3_CANVAS = serializeCanvasScene({
   elements: [
     DIALOG_FRAME,
     DIALOG_TITLE,
     FORMAT_LABEL,
+    FORMAT_CSV_BOX,
     FORMAT_CSV,
+    FORMAT_JSON_BOX,
     FORMAT_JSON,
+    FILTER_BOX,
     FILTER_CHECK,
-    NOTE_TEXT,
+    DIVIDER_LINE,
     BTN_CANCEL,
     BTN_CANCEL_TEXT,
     BTN_EXPORT,
     BTN_EXPORT_TEXT,
+    NOTE_LINE,
+    NOTE_BOX,
+    NOTE_TEXT,
   ],
-  appState: {},
+  appState: { scrollX: 0, scrollY: 0, selectedElementIds: { 'dialog-title': true } },
   files: {},
 })
 

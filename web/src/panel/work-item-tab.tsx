@@ -88,6 +88,33 @@ export function WorkItemTab({
     )
   }
 
+  if (canvas) {
+    return (
+      <section
+        className="cwl-work-item"
+        data-testid="work-item-tab"
+        data-mode="canvas"
+        data-threads={showThreads ? 'shown' : 'hidden'}
+        data-suggestions={pendingSuggestions}
+      >
+        <div className="cwl-work-item-body cwl-work-item-body-canvas" data-testid="work-item-body">
+          <CanvasView
+            view={view}
+            actions={actions}
+            task={task}
+            utcOffsetMinutes={utcOffsetMinutes}
+            openThreads={openThreads}
+            confirmed={confirmed}
+            confirming={confirming}
+            confirmError={error}
+            onConfirm={confirm}
+            onBack={onBack}
+          />
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section
       className="cwl-work-item"
