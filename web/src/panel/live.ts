@@ -500,6 +500,8 @@ export interface LiveCore {
   runParamChanges(): Promise<readonly RunParamChange[]>
   /** 撤回一条插话（P7，POST /interjections/:id/revoke 的原型）；不能撤回时返回原因文本，成功为 null。 */
   revokeInterjection(interjectionId: string): Promise<string | null>
+  /** 每个任务收到的 assignment.progress 上报次数（主题页底部「进度 · 上报 N 次，已静默更新」）。 */
+  progressCounts?(): Promise<ReadonlyMap<TaskId, number>>
 }
 
 /** 面板首屏快照 → 本地投影。 */
