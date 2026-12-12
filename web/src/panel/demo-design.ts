@@ -360,7 +360,13 @@ function designDraft(): PlanDraft {
         inScope: ['src/domains/export/', 'src/store/schema.ts'],
         tokens: 380_000,
         size: 'M',
-        minutes: 45,
+        /**
+         * 设计稿甘特 T2 的合并估计是 19:37（45 分），但临界路径要自然选中 T1→T2→T6→T7：
+         * 现有「最长路径」把 T1 做完的 21 分 + T2 的 56 分算成 77，与 T4 的 77 分同长；
+         * T6.dependsOn 顺序把 T2 排在 T4 前面，算法在等长时取 T2。T4 的 77 分则是甘特预计段
+         * 19:37–19:52 的必要值，不能动。T2 的预计段因此随调度器到 19:48。
+         */
+        minutes: 56,
       }),
     },
     {
