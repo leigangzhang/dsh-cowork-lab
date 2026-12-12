@@ -212,17 +212,18 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-notif-head:hover { color: var(--cwk-ink); }
 .cwl-notif-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .cwl-notif-item {
-  width: 100%; display: flex; align-items: center; gap: 6px;
+  width: 100%; display: flex; align-items: center; gap: 4px; position: relative;
   border: 0; padding: 0; border-radius: var(--cwk-radius-xs);
   background: transparent; color: var(--cwk-soft); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
 }
 .cwl-notif-item:hover { color: var(--cwk-ink); }
-.cwl-notif-dot { width: 6px; height: 6px; border-radius: var(--cwk-radius-xs); flex: 0 0 auto; background: var(--cwk-border); }
+/* 类别点放在左侧留白里，正文与标题左对齐（Main 画板）。 */
+.cwl-notif-dot { width: 6px; height: 6px; border-radius: var(--cwk-radius-xs); position: absolute; left: -9px; background: var(--cwk-border); }
 .cwl-notif-dot[data-category="plan"] { background: var(--cwk-accent); }
 .cwl-notif-dot[data-category="merge"] { background: var(--cwk-success); }
 .cwl-notif-dot[data-category="topic"] { background: var(--cwk-warn); }
 .cwl-notif-dot[data-category="rule"] { background: var(--cwk-model); }
-.cwl-notif-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-notif-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cwl-notif-time { flex: 0 0 auto; color: var(--cwk-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
 
 /* 主题：一行一个主题，任务号、状态与上下文用量；标题和任务标题超长省略，不撑宽面板。 */
