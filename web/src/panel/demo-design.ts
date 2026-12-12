@@ -366,12 +366,14 @@ function taskContract(input: {
 const TOPIC_API_ID = 'topic-export-api'
 const TOPIC_UI_ID = 'topic-export-btn'
 const TOPIC_DOC_ID = 'topic-export-doc'
+const TOPIC_TEST_ID = 'topic-test-suite'
 
-function designDraft(): PlanDraft {
+function designDraft(isTopicsScene = false): PlanDraft {
   const features: readonly FeatureDraft[] = [
     { featureId: 'F-api', title: '后端 export API', dependsOn: [], topicId: TOPIC_API_ID, ownedScope: ['src/domains/export/', 'src/store/schema.ts'] },
     { featureId: 'F-ui', title: '前端导出', dependsOn: [], topicId: TOPIC_UI_ID, ownedScope: ['web/src/export/'] },
     { featureId: 'F-doc', title: '文档', dependsOn: [], topicId: TOPIC_DOC_ID, ownedScope: ['docs/export.md', 'docs/diagrams/export-flow.mmd', 'design/export-dialog.excalidraw'] },
+    ...(isTopicsScene ? [{ featureId: 'F-test', title: '测试补全', dependsOn: [], topicId: TOPIC_TEST_ID, ownedScope: ['tests/export/'] }] : []),
   ]
   const tasks: readonly TaskDraft[] = [
     {
@@ -440,9 +442,9 @@ function designDraft(): PlanDraft {
     },
     {
       taskId: 'T6',
-      featureId: 'F-ui',
+      featureId: isTopicsScene ? 'F-test' : 'F-ui',
       title: '测试补全',
-      dependsOn: ['T2', 'T4'],
+      dependsOn: isTopicsScene ? ['T2'] : ['T2', 'T4'],
       contract: taskContract({
         objective: '补齐导出 API 与前端交互的端到端测试',
         acceptance: ['CSV / JSON 导出与异常路径全绿'],
@@ -701,6 +703,7 @@ export function designScene(): string | null {
 }
 
 export function createDesignCore(stream: SimulatedEventStream): LiveCore {
+  const isTopicsScene = designScene() === 'topics'
   // e2e 用来演「审批请求已被宿主撤掉」：仍显示审批条目，但宿主里没有这条挂起请求。
   const approvalGone = demoParam('approvalGone') === '1'
   const ports = createMemoryPorts(atLocal(18, 0))
@@ -950,6 +953,78 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       taskId: null,
     })
 
+    // 18:24 Topics 场景：补齐计划外空闲主题「网站结构讨论」、排队主题「测试补全」与 3 个已归档主题
+    if (isTopicsScene) {
+      ports.clock.set(atLocal(18, 24))
+      const siteSessionId = await ports.sessions.createTopicSession({ topicId: 'topic-site-structure', title: '网站结构讨论', seed: '网站结构讨论主题会话' })
+      updateSession(siteSessionId, { running: false, totalTokens: 77_000, contextTokens: 77_000, contextWindow: 350_000, lastEventAt: atLocal(18, 24) })
+      topics.seed({
+        topicId: 'topic-site-structure',
+        title: '网站结构讨论',
+        scope: '计划外临时需求',
+        ownedPaths: [],
+        aliases: [],
+        sessionId: siteSessionId,
+        archived: false,
+      })
+      topics.seed({
+        topicId: TOPIC_TEST_ID,
+        title: '测试补全',
+        scope: '测试补全',
+        ownedPaths: ['tests/export/'],
+        aliases: [],
+        sessionId: null,
+        archived: false,
+      })
+      for (const [id, title] of [
+        ['topic-archive-1', '登录态重构'],
+        ['topic-archive-2', '列表筛选器'],
+        ['topic-archive-3', '暗色主题适配'],
+      ] as const) {
+        topics.seed({
+          topicId: id,
+          title,
+          scope: title,
+          ownedPaths: [],
+          aliases: [],
+          sessionId: null,
+          archived: true,
+        })
+      }
+      const idleEvents = await ports.events.append([
+        {
+          at: atLocal(18, 24),
+          projectId: PROJECT_ID,
+          type: 'session.observed',
+          actor: 'watchdog',
+          payload: { sessionId: siteSessionId, running: false, pendingApprovalSince: null, lastEventAt: atLocal(18, 24) },
+        },
+        {
+          at: atLocal(18, 24),
+          projectId: PROJECT_ID,
+          type: 'message.posted',
+          actor: 'topic',
+          payload: {
+            message: {
+              msgId: `M${++messageSeq}`,
+              from: { role: 'topic', topicId: 'topic-site-structure', sessionId: siteSessionId },
+              to: { role: 'master' },
+              kind: 'progress',
+              taskId: null,
+              planRev: null,
+              priority: 'normal',
+              needsReply: false,
+              body: '计划外的临时需求，等待下一轮讨论',
+              refs: [],
+              dedupeKey: null,
+              createdAt: atLocal(18, 24),
+            },
+          },
+        },
+      ])
+      for (const event of idleEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+    }
+
     // 18:30 预置 3 个设计稿主题并导入批准「导出功能」计划 v1，写入初始规则 r1
     ports.clock.set(atLocal(18, 30))
     const uiSessionId = await ports.sessions.createTopicSession({ topicId: TOPIC_UI_ID, title: '导出按钮', seed: '导出按钮主题会话' })
@@ -984,7 +1059,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     const imported = await handleCoworkPlan(store, MASTER, {
       action: 'import',
-      draft: designDraft(),
+      draft: designDraft(isTopicsScene),
       sourceRef: 'design/export-plan.md',
     })
     if (!imported.ok || imported.planId === null) throw new Error(`design 种子导入失败：${imported.summary}`)
@@ -1034,6 +1109,33 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       { topicId: t5.topicId, sessionId: t5.sessionId },
       { kind: 'progress', taskId: 'T5', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '开工撰写导出功能使用说明' },
     )
+    if (isTopicsScene) {
+      await orchestrator.taskReport(
+        { topicId: t5.topicId, sessionId: t5.sessionId },
+        { kind: 'progress', taskId: 'T5', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '补充 CSV / JSON 格式说明' },
+      )
+      await orchestrator.taskReport(
+        { topicId: t5.topicId, sessionId: t5.sessionId },
+        { kind: 'progress', taskId: 'T5', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '补充大文件导出流程' },
+      )
+      // 18:44 T5 提问并由用户回答（Topics 设计稿右侧收件箱已处理条目）
+      ports.clock.set(atLocal(18, 44))
+      await appendInboxItem({
+        itemId: 'I-doc-q',
+        kind: 'question',
+        priority: 'normal',
+        title: '问：文档放 docs/ 还是 README？',
+        body: '问：文档放 docs/ 还是 README？',
+        planId: PLAN_ID,
+        taskId: 'T5',
+        msgId: null,
+        sessionId: docSessionId,
+        actions: [{ actionId: 'answer', label: '回复', primary: true }],
+        createdAt: atLocal(18, 44),
+        resolvedAt: null,
+      }, 'plugin')
+      await resolver.resolve({ itemId: 'I-doc-q', actionId: 'answer', note: '放 docs/export.md' })
+    }
 
     // 18:47 T4 进度：上下文到 31%（列表设计稿）
     ports.clock.set(atLocal(18, 47))
@@ -1315,6 +1417,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     // 审批请求只在这里交给宿主一次；会话观测事件和 19:24 的收件箱条目都读这同一个挂起请求。
     ports.clock.set(atLocal(19, 13))
     const approvalRequestId = 'approval-design-doc'
+    const approvalCommand = isTopicsScene
+      ? 'node scripts/export-sample.mjs --out ~/Desktop/export-demo'
+      : 'python tools/export_docs.py --write docs/export.md'
     if (!approvalGone) {
       ports.sessions.approvalSignal({
         kind: 'asked',
@@ -1322,7 +1427,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         requestId: approvalRequestId,
         at: atLocal(19, 10),
         tool: 'bash',
-        command: 'python tools/export_docs.py --write docs/export.md',
+        command: approvalCommand,
       })
     }
     updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(19, 13) })
@@ -1411,6 +1516,48 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await orchestrator.recordReview('T2', 'pass', '评审通过，合并队列第 1 位')
 
+    if (isTopicsScene) {
+      const topicsEvents = await ports.events.append([
+        {
+          at: atLocal(19, 21),
+          projectId: PROJECT_ID,
+          type: 'session.observed',
+          actor: 'watchdog',
+          payload: { sessionId: t4.sessionId, running: true, pendingApprovalSince: null, lastEventAt: atLocal(19, 21) },
+        },
+        {
+          at: atLocal(19, 21),
+          projectId: PROJECT_ID,
+          type: 'message.posted',
+          actor: 'topic',
+          payload: {
+            message: {
+              msgId: `M${++messageSeq}`,
+              from: { role: 'topic', topicId: TOPIC_UI_ID, sessionId: t4.sessionId },
+              to: { role: 'master' },
+              kind: 'blocker',
+              taskId: 'T4',
+              planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev,
+              priority: 'high',
+              needsReply: true,
+              body: '与「导出 API」写集合冲突，已暂停',
+              refs: [],
+              dedupeKey: null,
+              createdAt: atLocal(19, 21),
+            },
+          },
+        },
+        {
+          at: atLocal(19, 23),
+          projectId: PROJECT_ID,
+          type: 'session.observed',
+          actor: 'watchdog',
+          payload: { sessionId: t2.sessionId, running: true, pendingApprovalSince: null, lastEventAt: atLocal(19, 23) },
+        },
+      ])
+      for (const event of topicsEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+    }
+
     // 19:24 固定设计稿时刻。设计稿的收件箱条目文案（标题不带任务号、补丁叫「计划补丁 v3」）
     // 与核心自动生成的文案不同：先关闭两条自动生成的同事项历史条目，再按设计稿文案补收件箱事件。
     // 任务、提案、审批请求仍是前面种子产生的真实状态，按钮走现有 resolve。
@@ -1478,14 +1625,14 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'approval',
       priority: 'normal',
       title: '权限审批',
-      body: '导出文档 · danger-full-access',
+      body: isTopicsScene ? '请求 danger-full-access，在仓库外生成示例文件。' : '导出文档 · danger-full-access',
       planId: PLAN_ID,
       taskId: 'T5',
       sessionId: docSessionId,
       approval: {
         requestId: approvalRequestId,
         tool: 'bash',
-        command: 'python tools/export_docs.py --write docs/export.md',
+        command: approvalCommand,
       },
       actions: [act('allow_once', '允许一次', true), act('reject', '拒绝'), act('open_session', '打开会话')],
       createdAt: atLocal(19, 10),
@@ -1496,7 +1643,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'alert',
       priority: 'normal',
       title: '主题无响应',
-      body: '导出文档 · 已自动询问',
+      body: isTopicsScene ? '空闲 12 分钟未上报，自动询问后仍无回应。' : '导出文档 · 已自动询问',
       planId: PLAN_ID,
       taskId: 'T5',
       sessionId: docSessionId,
@@ -1726,6 +1873,19 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         if (error.code === 'not_revocable') return '已经生效，不能再撤回'
         return '找不到这条插话'
       }
+    },
+
+    async progressCounts() {
+      const [events, projection] = await Promise.all([ports.events.read(), store.snapshot()])
+      const counts = new Map<string, number>()
+      for (const event of events) {
+        if (event.type !== 'assignment.progress') continue
+        const assignment = projection.assignments.get(event.payload.assignmentId)
+        if (assignment !== undefined) {
+          counts.set(assignment.taskId, (counts.get(assignment.taskId) ?? 0) + 1)
+        }
+      }
+      return counts
     },
   }
 }
