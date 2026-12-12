@@ -469,10 +469,12 @@ function designDraft(): PlanDraft {
   ]
   return {
     goal: '导出功能',
+    autonomy: 'auto-low',
     /** 设计稿头部「截止 周五 18:00」：2026-12-11（周五）18:00 UTC+8。 */
     deadline: atLocal(18, 0, 11),
     runParams: {
       maxActiveTopics: 3,
+      autonomy: 'auto-low',
       models: { ...DEFAULT_RUN_PARAMS.models, topic: 'deepseek-pro' },
     },
     features,
@@ -701,6 +703,9 @@ export function designScene(): string | null {
 }
 
 export function createDesignCore(stream: SimulatedEventStream): LiveCore {
+  // 运行总览画板画的是 19:24 这一刻：计划待确认已处理、高敏感合并还没出现、通知只积了 6 条。
+  // 场景只改事件（跳过哪条、条目的时间与文案），组件与行为不变。
+  const mainOverview = designScene() === 'main-overview'
   // e2e 用来演「审批请求已被宿主撤掉」：仍显示审批条目，但宿主里没有这条挂起请求。
   const approvalGone = demoParam('approvalGone') === '1'
   const ports = createMemoryPorts(atLocal(18, 0))
@@ -1391,7 +1396,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文）
     ports.clock.set(atLocal(19, 23))
-    updateSession(t2.sessionId, { running: true, totalTokens: 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
+    updateSession(t2.sessionId, { running: true, totalTokens: mainOverview ? 280_000 : 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
     await orchestrator.taskReport(
       { topicId: t2.topicId, sessionId: t2.sessionId },
       {
@@ -1420,15 +1425,6 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     for (const item of superseded) await closeInboxItem(item.itemId)
 
-    const pendingPlan = await store.importPlan({
-      draft: pendingDesignDraft(),
-      sourceRef: 'design/inbox-plan.md',
-      planId: 'plan-export-pending',
-    })
-    if (pendingPlan.planId === null) {
-      throw new Error(`design 收件箱草稿计划导入失败：${pendingPlan.issues.map((issue) => issue.message).join('; ')}`)
-    }
-
     const act = (actionId: string, label: string, primary = false): InboxAction => ({ actionId, label, primary })
     const inboxItem = (input: Omit<InboxItem, 'resolvedAt' | 'msgId'>): InboxItem => ({
       ...input,
@@ -1436,27 +1432,42 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       resolvedAt: null,
     })
 
-    await appendInboxItem(inboxItem({
-      itemId: 'I-plan',
-      kind: 'plan-approval',
-      priority: 'urgent',
-      title: '计划待确认 · v1',
-      body: '导出功能 · 3 个 Feature · 7 个任务',
-      planId: pendingPlan.planId,
-      taskId: null,
-      actions: [act('approve', '同意执行', true)],
-      createdAt: atLocal(19, 24),
-    }), 'plugin')
+    // 运行总览画板里没有「计划待确认」：那条计划已经批准，收件箱只剩 4 项。
+    if (!mainOverview) {
+      const pendingPlan = await store.importPlan({
+        draft: pendingDesignDraft(),
+        sourceRef: 'design/inbox-plan.md',
+        planId: 'plan-export-pending',
+      })
+      if (pendingPlan.planId === null) {
+        throw new Error(`design 收件箱草稿计划导入失败：${pendingPlan.issues.map((issue) => issue.message).join('; ')}`)
+      }
+      await appendInboxItem(inboxItem({
+        itemId: 'I-plan',
+        kind: 'plan-approval',
+        priority: 'urgent',
+        title: '计划待确认 · v1',
+        body: '导出功能 · 3 个 Feature · 7 个任务',
+        planId: pendingPlan.planId,
+        taskId: null,
+        actions: [act('approve', '同意执行', true)],
+        createdAt: atLocal(19, 24),
+      }), 'plugin')
+    }
 
     await appendInboxItem(inboxItem({
       itemId: 'I-patch',
       kind: 'replan',
-      priority: 'high',
+      priority: mainOverview ? 'urgent' : 'high',
       title: '计划补丁 v3',
-      body: 'T4 停滞 3 轮 · 拆分\n\n新增 2 个任务：T4a、T4b',
+      body: mainOverview
+        ? 'T4 停滞 3 轮 · 拆成 T4a、T4b\n− T4 导出按钮\n+ T4a 按钮 · + T4b 设置项'
+        : 'T4 停滞 3 轮 · 拆分\n\n新增 2 个任务：T4a、T4b',
       planId: PLAN_ID,
       taskId: null,
-      actions: [act('apply_patch', '批准补丁', true), act('reject_patch', '驳回')],
+      actions: mainOverview
+        ? [act('reject_patch', '退回'), act('apply_patch', '批准', true)]
+        : [act('apply_patch', '批准补丁', true), act('reject_patch', '驳回')],
       createdAt: atLocal(19, 22),
     }), 'plugin')
 
@@ -1465,12 +1476,12 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'conflict',
       priority: 'high',
       title: '跨主题冲突',
-      body: '导出 API × 导出按钮',
+      body: mainOverview ? '导出 API × 导出按钮 · schema.ts' : '导出 API × 导出按钮',
       planId: PLAN_ID,
       taskId: 'T4',
       sessionId: t4.sessionId,
       actions: [act('answer', '回复', true), act('cancel', '取消任务')],
-      createdAt: atLocal(19, 23),
+      createdAt: mainOverview ? atLocal(19, 21) : atLocal(19, 23),
     }), 'plugin')
 
     await appendInboxItem(inboxItem({
@@ -1496,7 +1507,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'alert',
       priority: 'normal',
       title: '主题无响应',
-      body: '导出文档 · 已自动询问',
+      body: mainOverview ? '导出文档 · 已自动询问一次' : '导出文档 · 已自动询问',
       planId: PLAN_ID,
       taskId: 'T5',
       sessionId: docSessionId,
@@ -1504,18 +1515,38 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       createdAt: atLocal(19, 19),
     }), 'watchdog')
 
-    await appendInboxItem(inboxItem({
-      itemId: 'I-merge',
-      kind: 'merge-high-risk',
-      priority: 'low',
-      title: '高敏感合并',
-      body: '导出 API · 触及 AGENTS.md',
-      planId: PLAN_ID,
-      taskId: 'T2',
-      sessionId: t2.sessionId,
-      actions: [act('open', '查看', true)],
-      createdAt: atLocal(19, 16),
-    }), 'plugin')
+    // 运行总览画板还没出现「高敏感合并」：T2 刚进合并队列，还没到那条。
+    if (!mainOverview) {
+      await appendInboxItem(inboxItem({
+        itemId: 'I-merge',
+        kind: 'merge-high-risk',
+        priority: 'low',
+        title: '高敏感合并',
+        body: '导出 API · 触及 AGENTS.md',
+        planId: PLAN_ID,
+        taskId: 'T2',
+        sessionId: t2.sessionId,
+        actions: [act('open', '查看', true)],
+        createdAt: atLocal(19, 16),
+      }), 'plugin')
+    }
+
+    if (mainOverview) {
+      // 通知只留最近 6 条未读：把更早的标记为已读（事件，不改组件）。
+      const projection = await store.snapshot()
+      const view = notificationsView({ events: await ports.events.read(), projection, topics: await topics.list() })
+      const newestFirst = [...view.entries].sort((left, right) => right.seq - left.seq)
+      const cutoff = newestFirst[6]?.seq ?? 0
+      if (cutoff > 0) {
+        await ports.events.append([{
+          at: ports.clock.now(),
+          projectId: PROJECT_ID,
+          type: 'notification.read',
+          actor: 'user',
+          payload: { upToSeq: cutoff },
+        }])
+      }
+    }
 
     return ports.events.head()
   }

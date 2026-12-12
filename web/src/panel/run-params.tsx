@@ -68,11 +68,13 @@ function ReadOnlyParams({
   params,
   overridden,
   onEdit,
+  summaryOnly = false,
 }: {
   readonly plan: Plan
   readonly params: RunParams
   readonly overridden: readonly RunParamKey[]
   readonly onEdit: () => void
+  readonly summaryOnly?: boolean
 }): ReactElement {
   const overriddenKeys = new Set<string>(overridden)
   const rows = [
@@ -87,7 +89,7 @@ function ReadOnlyParams({
   ] as const
 
   return (
-    <Card as="article" className="cwl-card cwl-params" testId="run-params">
+    <Card as="article" className="cwl-card cwl-params" testId="run-params" data={summaryOnly ? { 'data-collapsed': 'true' } : undefined}>
       <div className="cwl-params-h">
         <span className="cwl-params-title">运行参数</span>
         <span className="cwl-params-plan" data-testid="run-params-plan" title={plan.goal}>{plan.goal}</span>
@@ -567,15 +569,29 @@ export interface RunParamsCardProps {
   readonly defaults?: RunParams
   /** P7：「存为项目默认」；不给就不显示这个按钮。 */
   readonly onSaveDefaults?: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>
+  /** 面板头部的设置按钮：数字变化时打开弹窗（运行总览把设置入口放在页头）。 */
+  readonly openSignal?: number
+  /** 运行总览把设置入口放在页头：页内只留标题行，明细在「编辑」弹窗里。 */
+  readonly summaryOnly?: boolean
 }
 
-export function RunParamsCard({ plan, onSave, defaults = DEFAULT_RUN_PARAMS, onSaveDefaults }: RunParamsCardProps): ReactElement {
+export function RunParamsCard({
+  plan,
+  onSave,
+  defaults = DEFAULT_RUN_PARAMS,
+  onSaveDefaults,
+  openSignal = 0,
+  summaryOnly = false,
+}: RunParamsCardProps): ReactElement {
   const { params, overridden } = effectiveRunParams(defaults, plan)
   const [editing, setEditing] = useState(false)
   const close = useCallback(() => setEditing(false), [])
+  useEffect(() => {
+    if (openSignal > 0) setEditing(true)
+  }, [openSignal])
   return (
     <>
-      <ReadOnlyParams plan={plan} params={params} overridden={overridden} onEdit={() => setEditing(true)} />
+      <ReadOnlyParams plan={plan} params={params} overridden={overridden} onEdit={() => setEditing(true)} summaryOnly={summaryOnly} />
       {editing ? (
         <RunParamsDialog
           plan={plan}
