@@ -41,6 +41,7 @@ export interface WorkItemTabProps {
   readonly task?: WorkItemTaskRef | null
   readonly topicName?: string | null
   readonly topicActive?: boolean
+  readonly topicTitle?: string | null
   readonly onBack?: (() => void) | null
   readonly utcOffsetMinutes?: number
   readonly initialMode?: WorkItemMode
@@ -52,6 +53,7 @@ export function WorkItemTab({
   task = null,
   topicName = null,
   topicActive = false,
+  topicTitle = null,
   onBack = null,
   utcOffsetMinutes = 0,
   initialMode = 'read',
@@ -89,81 +91,90 @@ export function WorkItemTab({
       data-threads={showThreads ? 'shown' : 'hidden'}
       data-suggestions={pendingSuggestions}
     >
-      <header className={editDoc ? 'cwl-work-item-head cwl-work-item-head-edit' : 'cwl-work-item-head'}>
-        {editDoc ? (
-          <div className="cwl-wi-edit-head-left" data-testid="work-item-crumb">
-            <button
-              type="button"
-              className="cwl-wi-back"
-              aria-label="返回工作项列表"
-              disabled={onBack === null}
-              title={onBack === null ? '当前为独立视图' : '返回工作项列表'}
-              onClick={onBack ?? undefined}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M15 6l-6 6 6 6" />
-              </svg>
-            </button>
-            <h1 className="cwl-wi-edit-title">{view.item.title}</h1>
-            <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
-            {topicName !== null && topicActive ? (
-              <span className="cwl-wi-edit-badge">
-                <span className="cwl-wi-edit-badge-dot" aria-hidden="true" />
-                {topicName} 正在修改
-              </span>
-            ) : null}
-          </div>
-        ) : (
-          <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
-            <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
-            <span className="cwl-work-item-crumb-rest">
-              {'\u00a0· 工作项'}
-              {task === null ? ' · 手动打开' : ` · ${task.title} ${task.taskId}`}
-            </span>
-          </p>
-        )}
-        <div className="cwl-work-item-tools">
-          {diagram || canvas ? null : (
-            <div className="cwl-work-item-modes" role="tablist" aria-label="文档模式">
-              {WORK_ITEM_MODES.map((entry) => (
-                  <Button
-                    key={entry.id}
-                    role="tab"
-                    variant="ghost"
-                    className="cwl-btn cwl-work-item-mode"
-                    testId={`work-item-mode-${entry.id}`}
-                    ariaSelected={mode === entry.id}
-                    onClick={() => setMode(entry.id)}
-                  >
-                    {entry.label}
-                  </Button>
-                ))}
+      {diagram ? null : (
+        <header className={editDoc ? 'cwl-work-item-head cwl-work-item-head-edit' : 'cwl-work-item-head'}>
+          {editDoc ? (
+            <div className="cwl-wi-edit-head-left" data-testid="work-item-crumb">
+              <button
+                type="button"
+                className="cwl-wi-back"
+                aria-label="返回工作项列表"
+                disabled={onBack === null}
+                title={onBack === null ? '当前为独立视图' : '返回工作项列表'}
+                onClick={onBack ?? undefined}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M15 6l-6 6 6 6" />
+                </svg>
+              </button>
+              <h1 className="cwl-wi-edit-title">{view.item.title}</h1>
+              <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
+              {topicName !== null && topicActive ? (
+                <span className="cwl-wi-edit-badge">
+                  <span className="cwl-wi-edit-badge-dot" aria-hidden="true" />
+                  {topicName} 正在修改
+                </span>
+              ) : null}
             </div>
+          ) : (
+            <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
+              <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
+              <span className="cwl-work-item-crumb-rest">
+                {'\u00a0· 工作项'}
+                {task === null ? ' · 手动打开' : ` · ${task.title} ${task.taskId}`}
+              </span>
+            </p>
           )}
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-work-item-threads"
-            testId="work-item-thread-count"
-            ariaPressed={showThreads}
-            onClick={() => setShowThreads((value) => !value)}
-          >
-            批注 {openThreads}
-          </Button>
-          <Button
-            variant="primary"
-            className="cwl-btn cwl-work-item-confirm"
-            testId="work-item-confirm"
-            disabled={actions === null || confirmed || confirming}
-            onClick={confirm}
-          >
-            {confirmed ? '已确认' : '确认'}
-          </Button>
-        </div>
-      </header>
+          <div className="cwl-work-item-tools">
+            {canvas ? null : (
+              <div className="cwl-work-item-modes" role="tablist" aria-label="文档视图">
+                {WORK_ITEM_MODES.map((entry) => (
+                    <Button
+                      key={entry.id}
+                      role="tab"
+                      variant="ghost"
+                      className="cwl-btn cwl-work-item-mode"
+                      testId={`work-item-mode-${entry.id}`}
+                      ariaSelected={mode === entry.id}
+                      onClick={() => setMode(entry.id)}
+                    >
+                      {entry.label}
+                    </Button>
+                  ))}
+              </div>
+            )}
+            <Button
+              variant="secondary"
+              className="cwl-btn cwl-work-item-threads"
+              testId="work-item-thread-count"
+              ariaPressed={showThreads}
+              onClick={() => setShowThreads((value) => !value)}
+            >
+              批注 {openThreads}
+            </Button>
+            <Button
+              variant="primary"
+              className="cwl-btn cwl-work-item-confirm"
+              testId="work-item-confirm"
+              disabled={actions === null || confirmed || confirming}
+              onClick={confirm}
+            >
+              {confirmed ? '已确认' : '确认'}
+            </Button>
+          </div>
+        </header>
+      )}
       {error === null ? null : <p className="cwl-work-item-error" role="alert" data-testid="work-item-error">{error}</p>}
       {diagram ? (
         <div className="cwl-work-item-body cwl-work-item-body-diagram" data-testid="work-item-body">
-          <DiagramView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+          <DiagramView
+            view={view}
+            actions={actions}
+            topicTitle={topicTitle}
+            showThreads={showThreads}
+            onToggleThreads={() => setShowThreads((value) => !value)}
+            utcOffsetMinutes={utcOffsetMinutes}
+          />
         </div>
       ) : canvas ? (
         <div className="cwl-work-item-body cwl-work-item-body-canvas" data-testid="work-item-body">
@@ -186,19 +197,21 @@ export function WorkItemTab({
           )}
         </div>
       )}
-      <footer className={editDoc ? 'cwl-work-item-foot cwl-work-item-foot-edit' : 'cwl-work-item-foot'}>
-        <span className="cwl-work-item-foot-live">
-          <span className="cwl-wil-live" aria-hidden="true" />
-          {editDoc ? (
-            <span>已保存 · <span data-testid="work-item-revision">r{view.item.revision}</span> · 实时</span>
-          ) : (
-            <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
-          )}
-        </span>
-        {editDoc && pendingSuggestions > 0 ? (
-          <span>主题建议修改 {pendingSuggestions} 处待处理</span>
-        ) : null}
-      </footer>
+      {diagram ? null : (
+        <footer className={editDoc ? 'cwl-work-item-foot cwl-work-item-foot-edit' : 'cwl-work-item-foot'}>
+          <span className="cwl-work-item-foot-live">
+            <span className="cwl-wil-live" aria-hidden="true" />
+            {editDoc ? (
+              <span>已保存 · <span data-testid="work-item-revision">r{view.item.revision}</span> · 实时</span>
+            ) : (
+              <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
+            )}
+          </span>
+          {editDoc && pendingSuggestions > 0 ? (
+            <span>主题建议修改 {pendingSuggestions} 处待处理</span>
+          ) : null}
+        </footer>
+      )}
     </section>
   )
 }

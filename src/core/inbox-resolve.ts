@@ -7,6 +7,8 @@
  *    unknown_item（快照里没有这个条目）→ already_resolved（resolvedAt 不为 null）→
  *    unknown_action（actionId 不在条目的 actions 里）→ note_required（answer 而 note 去首尾空白后为空）→
  *    illegal_state（下表要做的状态转换不在 TASK_TRANSITIONS / PLAN_TRANSITIONS 里，或需要任务、计划而找不到）。
+ *    1.10.0：actionId 是 allow_once / reject 时，先调 sessions.decideApproval({ sessionId, requestId, decision: actionId })，
+ *    再写事件；条目缺 approval / sessionId 或宿主没实现 → illegal_state；返回 false → approval_gone（不写事件，条目保持打开）。
  * 二、事件（projectId，actor = 'user'，at = clock.now()），全部一次 append，写入后逐条推送：
  *    先 inbox.item_resolved { itemId, resolution }，resolution = note 非空时 `<actionId>：<note>`，否则 actionId；
  *    再按 actionId（task = 条目 taskId 对应的任务；live = 该任务在快照里最后一条 state ≠ released 的 assignment，可能没有）：
@@ -140,6 +142,15 @@ export function createInboxResolver(deps: InboxResolverDeps): InboxResolver {
       const note = input.note?.trim() ?? ''
       if (input.actionId === 'answer' && note === '') {
         throw new InboxResolveError('note_required', '回复必须带正文')
+      }
+
+      if (input.actionId === 'allow_once' || input.actionId === 'reject') {
+        const decide = ports.sessions.decideApproval?.bind(ports.sessions)
+        if (decide === undefined || item.approval === undefined || item.sessionId === undefined || item.sessionId === null) {
+          illegal('这个条目不能在收件箱里审批')
+        }
+        const decided = await decide({ sessionId: item.sessionId, requestId: item.approval.requestId, decision: input.actionId })
+        if (!decided) throw new InboxResolveError('approval_gone', `审批请求已不在挂起中：${item.approval.requestId}`)
       }
 
       const now = ports.clock.now()

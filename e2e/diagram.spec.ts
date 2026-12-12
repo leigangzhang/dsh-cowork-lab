@@ -24,10 +24,8 @@ async function openDiagram(page: Page): Promise<void> {
 
 /** 接受种子建议，把 Mermaid 源码改坏：错误条出现，上一次的 SVG 仍保留。 */
 async function breakSource(page: Page): Promise<void> {
-  await page.getByTestId('diagram-mode-review').click()
   await page.getByTestId('suggestion-accept-SG-diagram-demo').click()
-  await expect(page.getByTestId('suggestion-empty')).toBeVisible()
-  await page.getByTestId('diagram-mode-preview').click()
+  await expect(page.getByTestId('suggestion-accept-SG-diagram-demo')).toHaveCount(0)
   await expect(page.getByTestId('diagram-error')).toContainText('第 8 行第 10 列')
   await expect(page.getByTestId('diagram-preview')).toHaveAttribute('data-stale', 'true')
 }
@@ -122,7 +120,8 @@ test('元素批注：选中节点批注后 SVG 上出现圆点，点开显示讨
   const dot = page.getByTestId('diagram-dot-C')
   await expect(dot).toBeVisible()
   await expect(dot).toHaveText('1')
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 1')
+  // 右栏含 1 条元素批注 + 1 条待处理建议（共 2 项）。
+  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 2')
 
   await dot.click()
   await expect(page.getByTestId('diagram-threads')).toBeVisible()
@@ -198,10 +197,9 @@ test('源码编辑：有未处理建议时提示，版本落后不自动覆盖',
   await page.keyboard.insertText('flowchart TD\n  A[我的草稿] --> B[未保存]')
   await expect(page.getByTestId('diagram-source-suggestion-warn')).toHaveText('有 1 处待处理建议，保存后可能失效')
 
-  // 在「修订」里接受种子建议：工作项被别处改到 r2，编辑器里的草稿保留。
-  await page.getByTestId('diagram-mode-review').click()
+  // 在右侧批注栏接受种子建议：工作项被别处改到 r2，编辑器里的草稿保留。
   await page.getByTestId('suggestion-accept-SG-diagram-demo').click()
-  await expect(page.getByTestId('suggestion-empty')).toBeVisible()
+  await expect(page.getByTestId('suggestion-accept-SG-diagram-demo')).toHaveCount(0)
   await page.getByTestId('diagram-mode-source').click()
   await expect(source).toContainText('我的草稿')
   await expect(page.getByTestId('work-item-revision')).toHaveText('r2')

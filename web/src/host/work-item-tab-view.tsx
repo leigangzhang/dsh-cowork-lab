@@ -46,6 +46,7 @@ export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostPro
       task={task === null ? null : { taskId: task.taskId, title: task.title }}
       topicName={topicName}
       topicActive={topicActive}
+      topicTitle={topicName}
       onBack={() => openCoworkPanel('work-items')}
       utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes}
     />
