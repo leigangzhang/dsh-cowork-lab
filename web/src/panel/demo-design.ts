@@ -971,7 +971,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     // 19:02 决策 D1（导出分页用 cursor）+ T2/T4 进度 + 看门狗首次询问 T5（silent_idle）
     ports.clock.set(atLocal(19, 2))
-    const d1 = await decisions.propose({ title: '导出分页用 cursor', class: 'architecture', body: DECISION_CURSOR_PROPOSED, planId: PLAN_ID })
+    const d1 = await decisions.propose({ title: '导出分页用 cursor', class: 'architecture', body: DECISION_CURSOR_PROPOSED, planId: PLAN_ID, taskId: 'T2' })
     if (d1.ok && d1.decisionId !== null) {
       await decisions.resolve({ decisionId: d1.decisionId, status: 'implemented', body: DECISION_CURSOR_IMPLEMENTED })
     }
@@ -1010,6 +1010,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await reconciler.reconcile({ dryRun: false })
     const itemNow = ports.clock.now()
+    // 工作项的 updatedAt 早于 18:05，使工作室默认首屏 6 张卡按设计稿时间序排在工作项之前；
+    // 事件时间戳仍留在 19:12（晚于 18:47），不影响活动流「更早 9 条」计数。
     await linkWorkItem('T5', {
       workItemId: W1_ID,
       planId: PLAN_ID,
@@ -1019,10 +1021,11 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'markdown',
       text: W1_DOC,
       revision: 1,
-      createdAt: itemNow,
-      updatedAt: itemNow,
+      createdAt: atLocal(18, 3),
+      updatedAt: atLocal(18, 3),
     })
     // 设计稿的状态行是 r14：正文不变，只把修订号推到 14，后面批注的锚点按这个版本记。
+    ports.clock.set(atLocal(18, 3))
     for (let revision = 2; revision <= 14; revision++) {
       await workItems.revise({
         workItemId: W1_ID,
@@ -1031,6 +1034,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         source: 'user',
       })
     }
+    ports.clock.set(itemNow)
     await linkWorkItem('T2', {
       workItemId: W2_ID,
       planId: PLAN_ID,
@@ -1040,9 +1044,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'diagram',
       text: W2_DIAGRAM_REVISIONS[0],
       revision: 1,
-      createdAt: itemNow,
-      updatedAt: itemNow,
+      createdAt: atLocal(18, 2),
+      updatedAt: atLocal(18, 2),
     })
+    ports.clock.set(atLocal(18, 2))
     for (let rev = 2; rev <= W2_REVISION; rev++) {
       await workItems.revise({
         workItemId: W2_ID,
@@ -1051,6 +1056,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         source: 'user',
       })
     }
+    ports.clock.set(itemNow)
     await linkWorkItem('T4', {
       workItemId: W3_ID,
       planId: PLAN_ID,
@@ -1060,8 +1066,20 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       kind: 'canvas',
       text: W3_CANVAS,
       revision: 1,
-      createdAt: itemNow,
-      updatedAt: itemNow,
+      createdAt: atLocal(18, 1),
+      updatedAt: atLocal(18, 1),
+    })
+    await linkWorkItem('T1', {
+      workItemId: 'W4',
+      planId: PLAN_ID,
+      taskId: 'T1',
+      title: 'schema 扩展说明',
+      path: 'docs/schema-migration.md',
+      kind: 'markdown',
+      text: '# schema 扩展说明\n\n为导出任务与分页游标新增存储字段，兼容既有数据。\n',
+      revision: 1,
+      createdAt: atLocal(18, 0),
+      updatedAt: atLocal(18, 0),
     })
 
     // W1 批注 + 回复 + 建议：一条批注，两处建议（新增 BOM 说明、邮件改站内通知）。
@@ -1262,6 +1280,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       class: 'process',
       body: DECISION_ORDER_PROPOSED,
       planId: PLAN_ID,
+      taskId: 'T4',
     })
     if (d2.ok && d2.decisionId !== null) {
       await decisions.resolve({ decisionId: d2.decisionId, status: 'implemented', body: DECISION_ORDER_IMPLEMENTED })
