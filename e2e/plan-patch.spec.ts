@@ -14,6 +14,7 @@ const VIEWPORTS = {
 async function openPatched(page: Page, theme = 'light'): Promise<void> {
   await page.goto(`/?hb=0&demo=live&patch=1&theme=${theme}`)
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+  await page.getByTestId('dag-patch-preview-toggle').click()
   await expect(page.getByTestId('dag-patch')).toBeVisible()
 }
 
@@ -38,7 +39,7 @@ test('补丁预览：隐藏预览回到原图', async ({ page }) => {
   await page.getByTestId('dag-patch-toggle').click()
   await expect(page.getByTestId('dag-node-T2a')).toHaveCount(0)
   await expect(page.getByTestId('dag-node-T2')).not.toHaveAttribute('data-diff', /.+/)
-  await page.getByTestId('dag-patch-toggle').click()
+  await page.getByTestId('dag-patch-preview-toggle').click()
   await expect(page.getByTestId('dag-node-T2a')).toBeVisible()
 })
 

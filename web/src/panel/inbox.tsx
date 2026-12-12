@@ -24,6 +24,7 @@ const KIND_LABEL: Readonly<Record<InboxKind, { readonly label: string; readonly 
   replan: { label: '重规划', tone: 'accent', glyph: '补' },
   'merge-high-risk': { label: '高风险合并', tone: 'warn', glyph: '合' },
   alert: { label: '告警', tone: 'warn', glyph: '看' },
+  approval: { label: '权限审批', tone: 'warn', glyph: '审' },
 }
 
 function firstLine(body: string): string {

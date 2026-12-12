@@ -4,7 +4,7 @@
  * 宿主适配器对应 DSH 的 sessionController / session/list / prompt(queue|steer) /
  * session/updateQueue / agent.inject；原型适配器可以内存模拟，或经调试端口连真实 DSH。
  */
-import type { IsoTime, SessionId, TopicId } from '../protocol/index.ts'
+import type { ApprovalDecision, ApprovalRequest, IsoTime, SessionId, TopicId } from '../protocol/index.ts'
 
 /** session/list 里一行的观察值。 */
 export interface ObservedSession {
@@ -22,6 +22,8 @@ export interface ObservedSession {
   readonly queuedMessageIds: readonly string[]
   /** 会话正挂在宿主审批上时，审批开始的时间；没有待决审批为 null（P2 加）。 */
   readonly pendingApprovalSince: IsoTime | null
+  /** 1.10.0：最早那条待决审批的内容；宿主给不出时缺省。 */
+  readonly pendingApproval?: ApprovalRequest | null
 }
 
 export type DeliveryMode = 'queue' | 'steer'
@@ -47,7 +49,7 @@ export interface SessionToolCall {
  * ObservedSession.pendingApprovalSince。
  */
 export type ApprovalSignal =
-  | { readonly kind: 'asked'; readonly sessionId: SessionId; readonly requestId: string; readonly at: IsoTime }
+  | { readonly kind: 'asked'; readonly sessionId: SessionId; readonly requestId: string; readonly at: IsoTime; readonly tool?: string; readonly command?: string | null }
   | { readonly kind: 'decided'; readonly sessionId: SessionId; readonly requestId: string; readonly at: IsoTime }
   | { readonly kind: 'host_restarted'; readonly at: IsoTime }
 
@@ -64,6 +66,11 @@ export interface SessionHost {
   /** 唤醒 master 开一轮。 */
   wakeMaster(text: string): Promise<void>
   archiveSession(sessionId: SessionId): Promise<void>
+  /**
+   * 1.10.0：把用户的决定交给宿主。请求已不在挂起中返回 false。
+   * 宿主不支持代为提交时不实现本方法，收件箱只给「打开会话」。
+   */
+  decideApproval?(input: { readonly sessionId: SessionId; readonly requestId: string; readonly decision: ApprovalDecision }): Promise<boolean>
   /** 最近的工具调用，按时间升序，最多 limit 条（P7，会话巡检用）。 */
   recentToolCalls(sessionId: SessionId, limit: number): Promise<readonly SessionToolCall[]>
 }

@@ -2,9 +2,9 @@
  * 内存适配器：原型与单测用。全部状态在进程内，可以丢弃，不迁回 dsh-cowork。
  * 时钟手动推进；ticker 由测试或宿主模拟显式触发。
  */
-import type { DomainEvent, IsoTime, NewDomainEvent, PanelStreamEvent, ProjectId, RepoPath, SessionId, TaskId, TopicId } from '../../protocol/index.ts'
+import type { ApprovalDecision, DomainEvent, IsoTime, NewDomainEvent, PanelStreamEvent, ProjectId, RepoPath, SessionId, TaskId, TopicId } from '../../protocol/index.ts'
 import type { ApprovalSignal, Clock, EventLog, KvStore, MergeHost, ObservedSession, PanelPublisher, Ports, SessionHost, SessionToolCall, Ticker } from '../../ports/index.ts'
-import { EMPTY_APPROVALS, foldApprovalSignal, pendingApprovalSince, type ApprovalTrackerState } from '../../core/approval-tracker.ts'
+import { EMPTY_APPROVALS, foldApprovalSignal, pendingApproval, pendingApprovalSince, type ApprovalTrackerState } from '../../core/approval-tracker.ts'
 
 export class ManualClock implements Clock {
   #now: number
@@ -118,8 +118,22 @@ export class MemorySessionHost implements SessionHost {
     this.#approvals = foldApprovalSignal(this.#approvals, signal)
     for (const session of this.sessions.values()) {
       const since = pendingApprovalSince(this.#approvals, session.sessionId)
-      if (since !== session.pendingApprovalSince) this.sessions.set(session.sessionId, { ...session, pendingApprovalSince: since })
+      const request = pendingApproval(this.#approvals, session.sessionId)
+      if (since !== session.pendingApprovalSince || request?.requestId !== session.pendingApproval?.requestId) {
+        this.sessions.set(session.sessionId, { ...session, pendingApprovalSince: since, pendingApproval: request })
+      }
     }
+  }
+
+  /** 1.10.0：记下用户的决定（测试与演示用）。 */
+  readonly approvalDecisions: { sessionId: SessionId; requestId: string; decision: ApprovalDecision }[] = []
+
+  async decideApproval(input: { sessionId: SessionId; requestId: string; decision: ApprovalDecision }): Promise<boolean> {
+    const open = this.#approvals.open.get(input.requestId)
+    if (open?.sessionId !== input.sessionId) return false
+    this.approvalDecisions.push({ ...input })
+    this.approvalSignal({ kind: 'decided', sessionId: input.sessionId, requestId: input.requestId, at: open.at })
+    return true
   }
 
   async recentToolCalls(sessionId: SessionId, limit: number): Promise<readonly SessionToolCall[]> {

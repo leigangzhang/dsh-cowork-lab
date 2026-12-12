@@ -40,7 +40,10 @@
  *  5. 收件箱条目：inbox.item_added { item }，item = { itemId: inboxItemId, kind: 'alert', priority: 'high',
  *     title: `<taskId> <标签>：<evidence 第一行去首尾空白后截到 40 码点>`, body: evidence, planId: task.planId, taskId,
  *     msgId: null, sessionId: finding.sessionId, actions, createdAt: now, resolvedAt: null }。actions：
- *       审批挂起 → [open_session「打开会话」主操作]；超时 → [open_session「打开会话」主操作, cancel「取消任务」]；
+ *       审批挂起 → [open_session「打开会话」主操作]；
+ *       例外（1.10.0）：会话带 pendingApproval 且宿主实现了 decideApproval 时，kind = 'approval'，item 加 approval = pendingApproval，
+ *       actions = [allow_once「允许一次」主操作, reject「拒绝」, open_session「打开会话」]；
+ *       超时 → [open_session「打开会话」主操作, cancel「取消任务」]；
  *       疑似停滞、会话丢失 → [requeue「重新派发」主操作, cancel「取消任务」]。
  *     事件顺序：watchdog.signal → assignment.released（reclaim）→ task.status_changed（按发生顺序）→ inbox.item_added。
  *  6. 返回 { dryRun, findings }。
@@ -163,6 +166,12 @@ export interface ReconcileReport {
 export interface Reconciler {
   reconcile(options: { readonly dryRun: boolean; readonly resumedFrom?: IsoTime | null }): Promise<ReconcileReport>
 }
+
+const APPROVAL_ACTIONS: readonly InboxAction[] = [
+  { actionId: 'allow_once', label: '允许一次', primary: true },
+  { actionId: 'reject', label: '拒绝', primary: false },
+  { actionId: 'open_session', label: '打开会话', primary: false },
+]
 
 const INBOX_ACTIONS: Readonly<Record<'open_session' | 'requeue' | 'cancel', InboxAction>> = {
   open_session: { actionId: 'open_session', label: '打开会话', primary: true },
@@ -304,9 +313,12 @@ export function createReconciler(deps: ReconcileDeps): Reconciler {
           }
 
           if (inboxItemId !== null) {
+            const approval = finding.kind === 'approval_pending' && ports.sessions.decideApproval !== undefined
+              ? sessions.find((session) => session.sessionId === finding.sessionId)?.pendingApproval ?? null
+              : null
             const item: InboxItem = {
               itemId: inboxItemId,
-              kind: 'alert',
+              kind: approval === null ? 'alert' : 'approval',
               priority: 'high',
               title: titleFor(finding),
               body: finding.evidence,
@@ -314,7 +326,8 @@ export function createReconciler(deps: ReconcileDeps): Reconciler {
               taskId: task.taskId,
               msgId: null,
               sessionId: finding.sessionId,
-              actions: inboxActions(finding),
+              actions: approval === null ? inboxActions(finding) : APPROVAL_ACTIONS,
+              ...(approval === null ? {} : { approval }),
               createdAt: now,
               resolvedAt: null,
             }
