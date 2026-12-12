@@ -42,6 +42,7 @@ export interface WorkItemTabProps {
   readonly topicTitle?: string | null
   readonly utcOffsetMinutes?: number
   readonly initialMode?: WorkItemMode
+  readonly onBack?: (() => void) | null
   /** 打开正文里指向的工作项文件（图表的链接卡）；没接上时链接走普通跳转。 */
   readonly onOpenPath?: (path: string) => void
 }
@@ -53,6 +54,7 @@ export function WorkItemTab({
   topicTitle = null,
   utcOffsetMinutes = 0,
   initialMode = 'read',
+  onBack = null,
   onOpenPath,
 }: WorkItemTabProps): ReactElement {
   const [mode, setMode] = useState<WorkItemMode>(initialMode)
@@ -78,6 +80,33 @@ export function WorkItemTab({
         setConfirming(false)
         setError(workItemErrorText(reason))
       },
+    )
+  }
+
+  if (canvas) {
+    return (
+      <section
+        className="cwl-work-item"
+        data-testid="work-item-tab"
+        data-mode="canvas"
+        data-threads={showThreads ? 'shown' : 'hidden'}
+        data-suggestions={pendingSuggestions}
+      >
+        <div className="cwl-work-item-body cwl-work-item-body-canvas" data-testid="work-item-body">
+          <CanvasView
+            view={view}
+            actions={actions}
+            task={task}
+            utcOffsetMinutes={utcOffsetMinutes}
+            openThreads={openThreads}
+            confirmed={confirmed}
+            confirming={confirming}
+            confirmError={error}
+            onConfirm={confirm}
+            onBack={onBack}
+          />
+        </div>
+      </section>
     )
   }
 

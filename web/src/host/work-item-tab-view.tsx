@@ -10,7 +10,7 @@ import { WorkItemTab } from '../panel/work-item-tab.tsx'
 import { workItemActions } from '../panel/work-item-actions.ts'
 import { useWorkItemSummaries } from '../panel/work-item-list.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import { openWorkItem, type SimulatedEventStream } from './host-sim.ts'
+import { openWorkItem, sidebarRightTabs, type SimulatedEventStream } from './host-sim.ts'
 
 export interface WorkItemTabHostProps {
   readonly live: LiveCore
@@ -50,6 +50,7 @@ export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostPro
       task={task === null ? null : { taskId: task.taskId, title: task.title }}
       topicTitle={topicTitle}
       utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes}
+      onBack={() => sidebarRightTabs.activate('cowork')}
       onOpenPath={openPath}
     />
   )
