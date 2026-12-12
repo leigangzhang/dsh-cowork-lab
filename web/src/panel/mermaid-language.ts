@@ -52,13 +52,36 @@ const KEYWORD_RE = new RegExp(`^(?:${KEYWORDS.join('|')})\\b`, 'i')
 /** flowchart / graph 的方向。 */
 const DIRECTION_RE = /^(?:TB|TD|BT|RL|LR)\b/i
 /** 常见箭头；长的写在前面，避免 `-->` 被 `---` 或 `->` 抢先。 */
-const ARROW_RE = /^(?:<-->|-->>|->>|-->|---|-\.->|==>|===|--x|--o|\.\.>|-\.-|->|--\)|-x)/
+const ARROW_RE = /^(?:<-->|-->>|->>|-->|---|-\.->|==>|===|--x|--o|\.\.>|-\.-|->|--\)|-x|--)/
 
-const mermaidLanguage = StreamLanguage.define<null>({
+interface MermaidState {
+  closeBracket: string | null
+}
+
+const CLOSE_FOR: Readonly<Record<string, string>> = {
+  '[': ']',
+  '(': ')',
+  '{': '}',
+  '|': '|',
+}
+
+const mermaidLanguage = StreamLanguage.define<MermaidState>({
   name: 'mermaid',
-  startState: () => null,
+  startState: () => ({ closeBracket: null }),
+  copyState: (state) => ({ closeBracket: state.closeBracket }),
   languageData: { commentTokens: { line: '%%' } },
-  token(stream) {
+  token(stream, state) {
+    if (state.closeBracket !== null) {
+      if (stream.peek() === state.closeBracket) {
+        stream.next()
+        state.closeBracket = null
+        return 'bracket'
+      }
+      const close = state.closeBracket
+      while (!stream.eol() && stream.peek() !== close) stream.next()
+      return 'string'
+    }
+
     if (stream.eatSpace()) return null
 
     // %% 注释到行尾。
@@ -67,22 +90,26 @@ const mermaidLanguage = StreamLanguage.define<null>({
       return 'comment'
     }
 
-    // 引号字符串；方括号 / 圆括号 / 花括号 / 竖线里的标签整体算一个 string。
+    // 引号字符串。
     if (stream.match(/^"[^"\n]*"/)) return 'string'
-    if (stream.match(/^\[[^\]\n]*\]/)) return 'string'
-    if (stream.match(/^\([^)\n]*\)/)) return 'string'
-    if (stream.match(/^\{[^}\n]*\}/)) return 'string'
-    if (stream.match(/^\|[^|\n]*\|/)) return 'string'
+
+    // 方括号 / 圆括号 / 花括号 / 竖线：括号本身走 bracket，里面的标签走 string。
+    const ch = stream.peek()
+    if (ch !== undefined && ch in CLOSE_FOR) {
+      stream.next()
+      state.closeBracket = CLOSE_FOR[ch] ?? null
+      return 'bracket'
+    }
 
     if (stream.match(ARROW_RE)) return 'operator'
     if (stream.match(KEYWORD_RE)) return 'keyword'
-    if (stream.match(DIRECTION_RE)) return 'keyword'
+    if (stream.match(DIRECTION_RE)) return null
 
     // 节点 id（含 subgraph id、participant 别名）。
     if (stream.match(/^[A-Za-z_][A-Za-z0-9_-]*/)) return 'variableName'
     if (stream.match(/^\d+(?:\.\d+)?/)) return 'number'
 
-    if (stream.match(/^[\[\](){}|;:]/)) return 'bracket'
+    if (stream.match(/^[\](){};:]/)) return 'bracket'
 
     // 兜底必须前进，否则 StreamLanguage 会报「parser failed to advance」。
     stream.next()
@@ -91,12 +118,12 @@ const mermaidLanguage = StreamLanguage.define<null>({
 })
 
 const mermaidHighlight = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--cwk-accent)', fontWeight: '500' },
-  { tag: tags.operator, color: 'var(--cwk-warn)' },
+  { tag: tags.keyword, color: 'var(--cwl-model)' },
+  { tag: tags.operator, color: 'var(--cwk-soft)' },
   { tag: tags.string, color: 'var(--cwk-success)' },
-  { tag: tags.variableName, color: 'var(--cwk-ink)' },
-  { tag: tags.number, color: 'var(--cwk-model)' },
-  { tag: tags.bracket, color: 'var(--cwk-muted)' },
+  { tag: tags.variableName, color: 'var(--cwl-selected-ink)' },
+  { tag: tags.number, color: 'var(--cwl-model)' },
+  { tag: tags.bracket, color: 'var(--cwk-ink)' },
   { tag: tags.comment, color: 'var(--cwk-soft)', fontStyle: 'italic' },
 ])
 
