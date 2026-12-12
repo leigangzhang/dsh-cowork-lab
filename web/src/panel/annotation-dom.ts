@@ -37,6 +37,8 @@ export function collectBlocks(root: HTMLElement, text: string): readonly LeafBlo
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       const value = node.nodeValue ?? ''
       if (value === '') continue
+      // 建议预览是批注层插进去的，不属于原文；对齐时跳过。
+      if (node.parentElement?.closest('.cwl-anno-ins-inline') != null) continue
       texts.push({ node: node as Text, from: rendered.length })
       rendered += value
     }
