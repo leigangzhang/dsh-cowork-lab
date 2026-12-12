@@ -15,7 +15,7 @@
 import { useState, type ReactElement } from 'react'
 import type { WorkItemView } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
-import { AnnotatedDocument } from './annotation-layer.tsx'
+import { AnnotatedDocument, RAIL_BELOW } from './annotation-layer.tsx'
 import { CanvasView } from './canvas-view.tsx'
 import { DiagramView } from './diagram-view.tsx'
 import { EditableDocument } from './editable-document.tsx'
@@ -45,6 +45,8 @@ export interface WorkItemTabProps {
   readonly onBack?: (() => void) | null
   readonly utcOffsetMinutes?: number
   readonly initialMode?: WorkItemMode
+  /** 打开正文里指向的工作项文件（图表的链接卡）；没接上时链接走普通跳转。 */
+  readonly onOpenPath?: (path: string) => void
 }
 
 export function WorkItemTab({
@@ -57,6 +59,7 @@ export function WorkItemTab({
   onBack = null,
   utcOffsetMinutes = 0,
   initialMode = 'read',
+  onOpenPath,
 }: WorkItemTabProps): ReactElement {
   const [mode, setMode] = useState<WorkItemMode>(initialMode)
   const [showThreads, setShowThreads] = useState(true)
@@ -65,6 +68,8 @@ export function WorkItemTab({
   const pendingSuggestions = view.suggestions.filter((suggestion) => suggestion.status === 'open').length
     + view.elementSuggestions.filter((suggestion) => suggestion.status === 'open').length
   const openThreads = view.threads.filter((thread) => !thread.resolved).length
+  // 同一批注下有多条建议并进汇总卡时，批注按钮把它们一起计数（设计稿的「批注 3」= 1 条批注 + 2 处建议）。
+  const groupedSuggestions = view.suggestions.filter((suggestion) => suggestion.threadId !== null && suggestion.status === 'open').length
   const diagram = view.item.kind === 'diagram'
   const canvas = view.item.kind === 'canvas'
   const editDoc = !diagram && !canvas && mode === 'edit'
@@ -118,10 +123,10 @@ export function WorkItemTab({
             </div>
           ) : (
             <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
-              <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
+              <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>{' '}
               <span className="cwl-work-item-crumb-rest">
-                {'\u00a0· 工作项'}
-                {task === null ? ' · 手动打开' : ` · ${task.title} ${task.taskId}`}
+                {'· 工作项'}
+                {task === null ? ' · 手动打开' : ` · ${view.item.title} ${task.taskId}`}
               </span>
             </p>
           )}
@@ -150,7 +155,7 @@ export function WorkItemTab({
               ariaPressed={showThreads}
               onClick={() => setShowThreads((value) => !value)}
             >
-              批注 {openThreads}
+              批注 {openThreads + (groupedSuggestions > 1 ? groupedSuggestions : 0)}
             </Button>
             <Button
               variant="primary"
@@ -183,7 +188,7 @@ export function WorkItemTab({
       ) : (
         <div className={editDoc ? 'cwl-work-item-body cwl-work-item-body-edit' : 'cwl-work-item-body'} data-testid="work-item-body">
           {mode === 'read' ? (
-            <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+            <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} onOpenPath={onOpenPath} />
           ) : mode === 'source' ? (
             <SourceView text={view.item.text} />
           ) : (
@@ -193,13 +198,14 @@ export function WorkItemTab({
               utcOffsetMinutes={utcOffsetMinutes}
               showThreads={showThreads}
               topicName={topicName}
+              onOpenPath={onOpenPath}
             />
           )}
         </div>
       )}
       {diagram ? null : (
         <footer className={editDoc ? 'cwl-work-item-foot cwl-work-item-foot-edit' : 'cwl-work-item-foot'}>
-          <span className="cwl-work-item-foot-live">
+          <span className="cwl-work-item-live">
             <span className="cwl-wil-live" aria-hidden="true" />
             {editDoc ? (
               <span>已保存 · <span data-testid="work-item-revision">r{view.item.revision}</span> · 实时</span>
@@ -210,6 +216,8 @@ export function WorkItemTab({
           {editDoc && pendingSuggestions > 0 ? (
             <span>主题建议修改 {pendingSuggestions} 处待处理</span>
           ) : null}
+          {/* 阈值和批注层共用 RAIL_BELOW，文案不再描述不存在的底部抽屉。 */}
+          {mode === 'read' ? <span className="cwl-work-item-foot-hint">栏宽 &lt; {RAIL_BELOW} 时批注收成右侧标记轨</span> : null}
         </footer>
       )}
     </section>

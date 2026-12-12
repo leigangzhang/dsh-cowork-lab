@@ -8,6 +8,8 @@ body {
   --cwl-selected-ink: #0b3f9e;
   --cwl-panel-tint: #f8fafd;
   --cwl-hairline: #f0f0f0;
+  --cwl-grid: #eef0f3;
+  --cwl-row-tint: #f5f8ff;
   --cwl-dot-ok: #1e8e3e;
   --cwl-dot-warn: #f9ab00;
   --cwl-dot-danger: #d93025;
@@ -34,6 +36,8 @@ body[data-ds-dark-theme] {
   --cwl-selected-ink: #a8c7fa;
   --cwl-panel-tint: #1a1e26;
   --cwl-hairline: #252a33;
+  --cwl-grid: #262b33;
+  --cwl-row-tint: #1b2230;
   --cwl-dot-ok: #4ade80;
   --cwl-dot-warn: #fbbf24;
   --cwl-dot-danger: #f87171;

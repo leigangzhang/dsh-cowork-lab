@@ -60,6 +60,7 @@ export function CoworkPanel({
       live.now(),
       liveState.projection.suspensions,
       liveState.runtime,
+      liveState.timeline,
     )
     : null
   const [focusTask, setFocusTask] = useState<{ readonly taskId: string; readonly nonce: number }>({

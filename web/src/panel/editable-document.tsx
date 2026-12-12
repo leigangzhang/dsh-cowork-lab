@@ -96,6 +96,7 @@ export interface EditableDocumentProps {
   readonly utcOffsetMinutes?: number
   readonly showThreads?: boolean
   readonly topicName?: string | null
+  readonly onOpenPath?: (path: string) => void
 }
 
 export function EditableDocument({
@@ -104,6 +105,7 @@ export function EditableDocument({
   utcOffsetMinutes = 0,
   showThreads = true,
   topicName = null,
+  onOpenPath,
 }: EditableDocumentProps): ReactElement {
   const { text, revision } = view.item
   const blocks = useMemo(() => topLevelBlocks(text), [text])
@@ -178,12 +180,12 @@ export function EditableDocument({
       }
     }
     for (const suggestion of view.suggestions) {
-      if (suggestion.threadId !== null || suggestion.status !== 'open') continue
+      if (suggestion.status !== 'open') continue
       const hit = relocateAnchor(text, revision, suggestion.anchor)
       if (hit.status === 'stale') continue
       placed.push({ id: suggestion.suggestionId, kind: 'suggestion', suggestion, start: hit.start, end: hit.end })
       const hitBlock = blockForOffset(hit.start)
-      if (hitBlock !== null) {
+      if (hitBlock !== null && !suggestion.replacement.includes('\n')) {
         addHl(hitBlock.lineStart, {
           text: text.slice(hit.start, hit.end),
           className: 'cwl-edit-sugg-del',
@@ -411,7 +413,7 @@ export function EditableDocument({
                       <span className="cwl-edit-mermaid-hint">Mermaid · 点击编辑源码</span>
                     </div>
                   ) : (
-                    <MarkdownText text={source} highlights={highlights} />
+                    <MarkdownText text={source} highlights={highlights} onOpenPath={onOpenPath} />
                   )}
                 </div>
               )
