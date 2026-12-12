@@ -652,10 +652,22 @@ const DECISION_ORDER_IMPLEMENTED = `# 决定：schema.ts 冲突按排序处理�
 - [A1] 收件箱裁决记录与调度依赖一致
 `
 
+function demoParam(name: string): string | null {
+  return typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(name)
+}
+
+/**
+ * 各设计稿画板画的是不同时刻的同一项目（文档版本、条目先后不同），一套种子无法同时对上。
+ * `&scene=<visual 目标 id>`（写在 visual/targets.mjs 该目标的 query 里）让种子按那块画板取场景；
+ * 缺省为 null，即现在这套全量数据。场景之间只能差在事件（时间、版本、条目），不能差在组件或核心行为。
+ */
+export function designScene(): string | null {
+  return demoParam('scene')
+}
+
 export function createDesignCore(stream: SimulatedEventStream): LiveCore {
   // e2e 用来演「审批请求已被宿主撤掉」：仍显示审批条目，但宿主里没有这条挂起请求。
-  const approvalGone = typeof window !== 'undefined'
-    && new URLSearchParams(window.location.search).get('approvalGone') === '1'
+  const approvalGone = demoParam('approvalGone') === '1'
   const ports = createMemoryPorts(atLocal(18, 0))
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
