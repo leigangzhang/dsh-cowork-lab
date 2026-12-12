@@ -555,4 +555,12 @@ export const TOPIC_LIST_CSS = `
     overflow-y: visible;
   }
 }
+
+/* 窄栏：标签换行、去掉用量条，让主题名能读（用量条的数值在宽栏看）。 */
+.cwl-topic-tr-list { container: cwl-topics / inline-size; }
+@container cwl-topics (max-width: 380px) {
+  .cwl-topic-tr-top { flex-wrap: wrap; row-gap: 2px; }
+  .cwl-topic-tr-title { flex: 1 0 100%; }
+  .cwl-topic-meter { display: none; }
+}
 `
