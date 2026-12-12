@@ -50,6 +50,14 @@ export const PLAN_LIST_CSS = `
 .cwl-pl-search-input {
   border: 0; background: transparent; color: var(--cwk-ink);
   font: inherit; font-size: 12px; width: 150px; min-width: 0; outline-offset: 2px;
+  /* input[type=search] 的浏览器自带外观（放大镜、清除按钮、圆角）全部去掉，只留我们自己的图标。 */
+  appearance: none; -webkit-appearance: none;
+}
+.cwl-pl-search-input::-webkit-search-decoration,
+.cwl-pl-search-input::-webkit-search-cancel-button,
+.cwl-pl-search-input::-webkit-search-results-button,
+.cwl-pl-search-input::-webkit-search-results-decoration {
+  appearance: none; -webkit-appearance: none; display: none;
 }
 .cwl-pl-search-input::placeholder { color: var(--cwk-soft); }
 
