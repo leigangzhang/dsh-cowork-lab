@@ -794,7 +794,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       router: { model: 'deepseek-flash', effort: 'low' },
       autonomy: 'auto-low',
       lowRiskSelfMerge: true,
-      budgets: { ...DEFAULT_RUN_PARAMS.budgets, tokens: 1_200_000, wallClockMinutes: 360, maxReplans: 3 },
+      budgets: { ...DEFAULT_RUN_PARAMS.budgets, tokens: 1_200_000, wallClockMinutes: 360, maxReplans: 5 },
     })
 
     // 18:05 / 18:10 工作室未绑定输入资料
