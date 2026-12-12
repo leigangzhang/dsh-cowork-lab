@@ -31,14 +31,14 @@ import type { DocumentSummary, DocumentView, NotificationsView, PlanTimeline, Pr
 import type { ActivityCategory, ExportFormat, LibraryItem, StudioAsset, StudioAssetRole, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）。 */
-export const PROTOCOL_VERSION = '1.9.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）；1.10.0：收件箱权限审批条目与处理结果。 */
+export const PROTOCOL_VERSION = '1.10.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
 // ---------------------------------------------------------------------------
 
-export const INBOX_KINDS = ['plan-approval', 'question', 'blocker', 'conflict', 'replan', 'merge-high-risk', 'alert'] as const
+export const INBOX_KINDS = ['plan-approval', 'question', 'blocker', 'conflict', 'replan', 'merge-high-risk', 'alert', 'approval'] as const
 export type InboxKind = (typeof INBOX_KINDS)[number]
 
 export interface InboxAction {
@@ -46,6 +46,26 @@ export interface InboxAction {
   readonly label: string
   /** 主操作只有一个。 */
   readonly primary: boolean
+}
+
+/** 1.10.0：会话挂着的一次宿主审批。 */
+export interface ApprovalRequest {
+  readonly requestId: string
+  /** 请求权限的工具名。 */
+  readonly tool: string
+  /** shell 类工具要跑的命令；其他工具为 null。 */
+  readonly command: string | null
+}
+
+/** 1.10.0：用户对审批条目能做的两个决定；插件只在用户点了之后转给宿主，从不自动代答。 */
+export const APPROVAL_DECISIONS = ['allow_once', 'reject'] as const
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number]
+
+/** 1.10.0：条目是怎么处理掉的。 */
+export interface InboxResolution {
+  readonly actionId: string
+  /** 用户写的话；没写为 null。 */
+  readonly note: string | null
 }
 
 export interface InboxItem {
@@ -65,6 +85,10 @@ export interface InboxItem {
   readonly actions: readonly InboxAction[]
   readonly createdAt: IsoTime
   readonly resolvedAt: IsoTime | null
+  /** 1.10.0：kind = approval 时带着这次审批；其他条目没有这个字段。 */
+  readonly approval?: ApprovalRequest
+  /** 1.10.0：已处理的条目记下用户的选择（由 inbox.item_resolved 折叠）；未处理时没有。 */
+  readonly resolution?: InboxResolution
 }
 
 // ---------------------------------------------------------------------------
