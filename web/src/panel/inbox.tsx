@@ -1,31 +1,63 @@
 /**
- * 收件箱（P1 起，Claude 写；P2 统一）：所有审核项只进收件箱，一行一项，原位展开一项。
+ * 收件箱（P1 起，Claude 写；P2 统一；1.10.0 审批与处理结果）：所有审核项只进收件箱，一行一项，原位展开一项。
  * 来源统一：主题上报（受阻、复核未过）、看门狗告警（审批挂起、疑似停滞、会话丢失、超时）、计划批准都是同一种 InboxItem。
  *
  * - 排序：priority 高的在前（urgent > high > normal > low），同级按 createdAt 早的在前，再按输入顺序。
- * - 行：类型标记 + 一行标题（超长省略）+ 任务号。整行是按钮，aria-expanded 表示展开。
+ * - 行：图标 + 一行标题（超长省略）+ 相对时间 + 摘要。类型名和任务号只给读屏（视觉上由图标表达）。
  * - 同时只展开一项；再点同一行收起，点另一行切换。Esc 收起。
+ *   J / K（或方向键）移动当前行，Enter 展开；A 批准、R 退回只在当前行有对应操作时生效。
  * - 展开区：正文（保留换行）；条目带 sessionId 时显示「会话 <id>」；有 answer 或 revise 操作时显示一行留言输入框
  *   （answer 必须写了留言才可用，revise 可空）；操作按钮，主操作只有一个（primary）。
  * - 选了操作：该项从列表移除，onResolve(itemId, actionId, note) 交给宿主（POST /inbox/:itemId/resolve）；
  *   open_session 另外先调 onOpenSession(sessionId) 打开会话。列表下方显示「已处理 N 项」。
+ * - 1.10.0：kind = approval 的条目带 approval，操作是允许一次 / 拒绝 / 打开会话；宿主说请求已不在挂起中
+ *   （approval_gone）时条目保持打开，并在列表上方给出看得见的提示。已处理条目显示 resolution（选了什么、写了什么）。
+ * - 通知标签来自 NotificationsView（GET /notifications）：只读，不提供操作。
  */
 import { useState, type KeyboardEvent, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
-import { Chip, type ChipTone } from '../shared/ui/chip.tsx'
 import { Input } from '../shared/ui/field.tsx'
-import type { InboxItem, InboxKind, MessagePriority } from '../../../src/protocol/index.ts'
+import { InboxResolveError } from '../../../src/core/index.ts'
+import type {
+  InboxItem,
+  InboxKind,
+  InboxResolution,
+  IsoTime,
+  MessagePriority,
+  NotificationEntry,
+  NotificationsView,
+} from '../../../src/protocol/index.ts'
 
-const KIND_LABEL: Readonly<Record<InboxKind, { readonly label: string; readonly tone: ChipTone; readonly glyph: string }>> = {
+const KIND_LABEL: Readonly<Record<InboxKind, { readonly label: string; readonly tone: 'neutral' | 'accent' | 'danger' | 'warn' | 'model'; readonly glyph: string }>> = {
   'plan-approval': { label: '待批准', tone: 'accent', glyph: '计' },
   question: { label: '提问', tone: 'model', glyph: '问' },
   blocker: { label: '受阻', tone: 'danger', glyph: '阻' },
-  conflict: { label: '冲突', tone: 'warn', glyph: '冲' },
+  conflict: { label: '冲突', tone: 'danger', glyph: '冲' },
   replan: { label: '重规划', tone: 'accent', glyph: '补' },
-  'merge-high-risk': { label: '高风险合并', tone: 'warn', glyph: '合' },
+  'merge-high-risk': { label: '高风险合并', tone: 'neutral', glyph: '合' },
   alert: { label: '告警', tone: 'warn', glyph: '看' },
-  approval: { label: '权限审批', tone: 'warn', glyph: '审' },
+  approval: { label: '权限审批', tone: 'warn', glyph: '权' },
 }
+
+/** 收件箱里没有操作按钮的旧 resolution（演示数据的历史条目）也能显示成人话。 */
+const ACTION_LABEL: Readonly<Record<string, string>> = {
+  open: '查看',
+  open_session: '打开会话',
+  approve: '批准',
+  reject: '拒绝',
+  allow_once: '允许一次',
+  apply_patch: '批准补丁',
+  reject_patch: '驳回补丁',
+  answer: '回复',
+  cancel: '取消任务',
+  requeue: '重新派发',
+  accept: '仍然接受',
+  revise: '退回修改',
+}
+
+/** 当前行按 A / R 时找的操作；只挑条目真的带了的那个。 */
+const APPROVE_ACTIONS = ['approve', 'allow_once', 'apply_patch'] as const
+const RETURN_ACTIONS = ['revise', 'reject', 'reject_patch'] as const
 
 function firstLine(body: string): string {
   return body.split('\n').map((s) => s.trim()).find((s) => s !== '') ?? ''
@@ -48,104 +80,230 @@ export function sortInbox(items: readonly InboxItem[]): InboxItem[] {
 
 const NOTE_ACTIONS = new Set(['answer', 'revise'])
 
-export interface InboxProps {
-  readonly items: readonly InboxItem[]
-  readonly onResolve?: (itemId: string, actionId: string, note: string) => void
-  readonly onOpenSession?: (sessionId: string) => void
-  readonly onSelectTask?: (taskId: string) => void
+/** 「刚刚 / N 分钟 / N 小时 / N 天」；设计稿不带「前」。 */
+function relativeTime(at: IsoTime, now: IsoTime): string {
+  const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 60_000))
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时`
+  return `${Math.floor(hours / 24)} 天`
 }
 
-type InboxFilter = 'pending' | 'done'
+function actionLabel(item: InboxItem, resolution: InboxResolution): string {
+  const action = item.actions.find((candidate) => candidate.actionId === resolution.actionId)
+  return action?.label ?? ACTION_LABEL[resolution.actionId] ?? resolution.actionId
+}
 
-export function Inbox({ items, onResolve, onOpenSession, onSelectTask }: InboxProps): ReactElement | null {
+function resolveErrorText(error: unknown): string {
+  if (error instanceof InboxResolveError) {
+    if (error.code === 'approval_gone') return '审批请求已不在挂起中，请打开会话重新发起。'
+    return error.message
+  }
+  return '操作没有完成，请重试。'
+}
+
+export interface InboxProps {
+  readonly items: readonly InboxItem[]
+  readonly onResolve?: (itemId: string, actionId: string, note: string) => void | Promise<void>
+  readonly onOpenSession?: (sessionId: string) => void
+  readonly onSelectTask?: (taskId: string) => void
+  /** 视图的「现在」（核心时钟），相对时间用它算；没有时不显示时间列。 */
+  readonly now?: IsoTime
+  /** 通知标签的数据源；没有时不出通知标签。 */
+  readonly notifications?: NotificationsView
+}
+
+type InboxFilter = 'pending' | 'notifications' | 'done'
+
+export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, notifications }: InboxProps): ReactElement | null {
   const [open, setOpen] = useState<string | null>(null)
+  const [cursor, setCursor] = useState<string | null>(null)
   const [note, setNote] = useState('')
-  const [resolved, setResolved] = useState<readonly string[]>([])
+  const [resolved, setResolved] = useState<Readonly<Record<string, InboxResolution>>>({})
   const [tab, setTab] = useState<InboxFilter>('pending')
-  const visible = sortInbox(items.filter((item) => item.resolvedAt === null && !resolved.includes(item.itemId)))
-  const doneItems = sortInbox(items.filter((item) => item.resolvedAt !== null || resolved.includes(item.itemId)))
-  const doneCount = Math.max(resolved.length, doneItems.length)
-  if (visible.length === 0 && doneCount === 0) return null
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const visible = sortInbox(items.filter((item) => item.resolvedAt === null && resolved[item.itemId] === undefined))
+  const doneItems = sortInbox(items.filter((item) => item.resolvedAt !== null || resolved[item.itemId] !== undefined))
+  const localDone = Object.keys(resolved).length
+  if (visible.length === 0 && doneItems.length === 0 && (notifications?.entries.length ?? 0) === 0) return null
 
-  const activeList = tab === 'done' && doneItems.length > 0 ? doneItems : visible
+  const activeList = tab === 'done' ? doneItems : visible
+  const lead = activeList.find((item) => item.itemId === (cursor ?? open)) ?? activeList[0] ?? null
 
+  const reset = (): void => {
+    setOpen(null)
+    setNote('')
+    setError(null)
+  }
   const toggle = (itemId: string | null): void => {
     setOpen(itemId)
+    setCursor(itemId)
     setNote('')
+    setError(null)
+  }
+
+  const runAction = (item: InboxItem, actionId: string): void => {
+    const action = item.actions.find((candidate) => candidate.actionId === actionId)
+    if (action === undefined || busy !== null) return
+    if (action.actionId === 'answer' && note.trim() === '') return
+    if (action.actionId === 'open_session' && item.sessionId !== null && item.sessionId !== undefined) {
+      onOpenSession?.(item.sessionId)
+    }
+    const value = note.trim()
+    const record = (): void => {
+      setResolved((current) => ({ ...current, [item.itemId]: { actionId, note: value === '' ? null : value } }))
+      toggle(null)
+    }
+    if (onResolve === undefined) {
+      record()
+      return
+    }
+    setBusy(item.itemId)
+    void Promise.resolve(onResolve(item.itemId, actionId, value)).then(
+      () => {
+        record()
+        setError(null)
+        setBusy(null)
+      },
+      (reason: unknown) => {
+        // 条目留在列表里；审批被宿主撤掉时给看得见的提示。
+        setError(resolveErrorText(reason))
+        setBusy(null)
+      },
+    )
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     const target = event.target
     const typing = target instanceof HTMLElement
       && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-    if (event.key === 'Escape' && open !== null) {
+    if (event.key === 'Escape' && (open !== null || error !== null)) {
       event.stopPropagation()
-      toggle(null)
+      reset()
       return
     }
-    if (typing || activeList.length === 0) return
+    if (typing) return
+    if (activeList.length === 0) return
     if (event.key === 'j' || event.key === 'J' || event.key === 'ArrowDown') {
       event.preventDefault()
-      const idx = open === null ? -1 : activeList.findIndex((item) => item.itemId === open)
-      const next = activeList[(idx + 1) % activeList.length]
-      if (next !== undefined) toggle(next.itemId)
-    } else if (event.key === 'k' || event.key === 'K' || event.key === 'ArrowUp') {
+      const index = lead === null ? -1 : activeList.findIndex((item) => item.itemId === lead.itemId)
+      const next = activeList[(index + 1) % activeList.length]
+      if (next !== undefined) setCursor(next.itemId)
+      return
+    }
+    if (event.key === 'k' || event.key === 'K' || event.key === 'ArrowUp') {
       event.preventDefault()
-      const idx = open === null ? 0 : activeList.findIndex((item) => item.itemId === open)
-      const prev = activeList[(idx - 1 + activeList.length) % activeList.length]
-      if (prev !== undefined) toggle(prev.itemId)
+      const index = lead === null ? 0 : activeList.findIndex((item) => item.itemId === lead.itemId)
+      const previous = activeList[(index - 1 + activeList.length) % activeList.length]
+      if (previous !== undefined) setCursor(previous.itemId)
+      return
+    }
+    const onButton = target instanceof HTMLElement && target.closest('button') !== null
+    if (event.key === 'Enter' && !onButton && lead !== null) {
+      event.preventDefault()
+      toggle(open === lead.itemId ? null : lead.itemId)
+      return
+    }
+    if (lead === null) return
+    const key = event.key.toLowerCase()
+    if (key === 'a' || key === 'r') {
+      const candidates = key === 'a' ? APPROVE_ACTIONS : RETURN_ACTIONS
+      const action = candidates.map((actionId) => lead.actions.find((candidate) => candidate.actionId === actionId)).find((candidate) => candidate !== undefined)
+      if (action === undefined) return
+      event.preventDefault()
+      runAction(lead, action.actionId)
     }
   }
 
+  const showDone = (item: InboxItem): InboxResolution | undefined => item.resolution ?? resolved[item.itemId]
+
   return (
-    <section className="cwl-inbox" aria-label="收件箱" data-testid="inbox" onKeyDown={onKeyDown}>
-      <div className="cwl-inbox-head">
-        <div className="cwl-inbox-head-left">
-          <h2 className="cwl-inbox-h">收件箱</h2>
-          <Chip className="cwl-chip cwl-inbox-pending-chip" tone={visible.length > 0 ? 'warn' : 'neutral'}>
-            待审核 <span className="cwl-inbox-count">{visible.length}</span>
-          </Chip>
-        </div>
-        {doneItems.length > 0 ? (
-          <div className="cwl-inbox-tabs" role="tablist" aria-label="收件箱分类">
-            <Button
-              role="tab"
-              variant="ghost"
-              className="cwl-btn cwl-inbox-tab"
-              testId="inbox-tab-pending"
-              ariaSelected={tab === 'pending'}
-              onClick={() => {
-                setTab('pending')
-                toggle(null)
-              }}
-            >
-              待审核 {visible.length}
-            </Button>
-            <Button
-              role="tab"
-              variant="ghost"
-              className="cwl-btn cwl-inbox-tab"
-              testId="inbox-tab-done"
-              ariaSelected={tab === 'done'}
-              onClick={() => {
-                setTab('done')
-                toggle(null)
-              }}
-            >
-              已处理 {doneItems.length}
-            </Button>
-          </div>
-        ) : null}
+    <section
+      className="cwl-inbox"
+      aria-label="收件箱列表"
+      data-testid="inbox"
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+    >
+      <div className="cwl-inbox-tabs" role="tablist" aria-label="收件箱分类">
+        <Button
+          role="tab"
+          variant="ghost"
+          className="cwl-btn cwl-inbox-tab"
+          testId="inbox-tab-pending"
+          ariaSelected={tab === 'pending'}
+          onClick={() => {
+            setTab('pending')
+            reset()
+            setCursor(null)
+          }}
+        >
+          待审核 {visible.length}
+        </Button>
+        {notifications === undefined ? null : (
+          <Button
+            role="tab"
+            variant="ghost"
+            className="cwl-btn cwl-inbox-tab"
+            testId="inbox-tab-notifications"
+            ariaSelected={tab === 'notifications'}
+            onClick={() => {
+              setTab('notifications')
+              reset()
+              setCursor(null)
+            }}
+          >
+            通知 {notifications.unread}
+          </Button>
+        )}
+        <Button
+          role="tab"
+          variant="ghost"
+          className="cwl-btn cwl-inbox-tab"
+          testId="inbox-tab-done"
+          ariaSelected={tab === 'done'}
+          onClick={() => {
+            setTab('done')
+            reset()
+            setCursor(null)
+          }}
+        >
+          已处理
+        </Button>
       </div>
-      {activeList.length === 0 ? (
-        <p className="cwl-inbox-empty" data-testid="inbox-empty">没有待审核条目。</p>
+      {error === null ? null : (
+        <p className="cwl-inbox-error" role="alert" data-testid="inbox-error">{error}</p>
+      )}
+      {tab === 'notifications' ? (
+        notifications === undefined || notifications.entries.length === 0 ? (
+          <p className="cwl-inbox-empty" data-testid="inbox-empty">没有新通知。</p>
+        ) : (
+          <ul className="cwl-inbox-list cwl-inbox-notifications">
+            {notifications.entries.map((entry: NotificationEntry) => (
+              <li className="cwl-inbox-item" data-testid={`inbox-notification-${entry.seq}`} key={entry.seq}>
+                <div className="cwl-inbox-notif-row">
+                  <span className="cwl-inbox-notif-dot" data-kind={entry.kind} data-unread={entry.unread ? 'true' : undefined} aria-hidden="true" />
+                  <span className="cwl-inbox-notif-text">{entry.text}</span>
+                  {now === undefined ? null : <span className="cwl-inbox-time">{relativeTime(entry.at, now)}</span>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : activeList.length === 0 ? (
+        <p className="cwl-inbox-empty" data-testid="inbox-empty">
+          {tab === 'done' ? '没有已处理条目。' : '没有待审核条目。'}
+        </p>
       ) : (
         <ul className="cwl-inbox-list">
           {activeList.map((item) => {
             const kind = KIND_LABEL[item.kind]
             const expanded = open === item.itemId
             const sessionId = item.sessionId ?? null
-            const isDone = item.resolvedAt !== null || resolved.includes(item.itemId)
+            const done = showDone(item)
+            const isDone = done !== undefined || item.resolvedAt !== null
             const wantsNote = !isDone && item.actions.some((action) => NOTE_ACTIONS.has(action.actionId))
             const preview = firstLine(item.body)
             return (
@@ -153,6 +311,7 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask }: InboxPr
                 key={item.itemId}
                 className="cwl-inbox-item"
                 data-open={expanded ? 'true' : undefined}
+                data-lead={lead?.itemId === item.itemId ? 'true' : undefined}
                 data-done={isDone ? 'true' : undefined}
                 data-testid={`inbox-item-${item.itemId}`}
               >
@@ -169,20 +328,39 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask }: InboxPr
                   <span className="cwl-inbox-row-main">
                     <span className="cwl-inbox-row-top">
                       <span className="cwl-inbox-title">{item.title}</span>
-                      <Chip className="cwl-chip" tone={isDone ? 'neutral' : kind.tone}>{kind.label}</Chip>
-                      {item.taskId === null ? null : <span className="cwl-inbox-task">{item.taskId}</span>}
+                      <span className="cwl-sr-only">{kind.label}</span>
+                      {item.taskId === null ? null : <span className="cwl-sr-only">{item.taskId}</span>}
+                      {now === undefined ? null : (
+                        <span className="cwl-inbox-time" data-tone={!isDone && item.kind === 'approval' ? 'warn' : undefined}>
+                          {!isDone && item.kind === 'approval' ? '挂起 ' : ''}{relativeTime(item.createdAt, now)}
+                        </span>
+                      )}
                     </span>
-                    {!expanded && preview !== '' ? (
+                    {expanded ? null : done === undefined ? (
                       <span className="cwl-inbox-preview">{preview}</span>
-                    ) : null}
+                    ) : (
+                      <span className="cwl-inbox-preview" data-testid={`inbox-row-resolution-${item.itemId}`}>
+                        已处理：{actionLabel(item, done)}{done.note === null ? '' : ` · ${done.note}`}
+                      </span>
+                    )}
                   </span>
                 </Button>
                 {expanded ? (
                   <div className="cwl-inbox-body" id={`cwl-inbox-body-${item.itemId}`} data-testid={`inbox-body-${item.itemId}`}>
                     <div className="cwl-inbox-text">{item.body}</div>
+                    {item.approval === undefined ? null : (
+                      <div className="cwl-inbox-meta cwl-inbox-approval" data-testid={`inbox-approval-${item.itemId}`}>
+                        审批：{item.approval.tool}{item.approval.command === null ? '' : ` · ${item.approval.command}`}
+                      </div>
+                    )}
                     {sessionId === null ? null : (
                       <div className="cwl-inbox-meta" data-testid={`inbox-session-${item.itemId}`}>
                         会话 {sessionId}
+                      </div>
+                    )}
+                    {done === undefined ? null : (
+                      <div className="cwl-inbox-resolution" data-testid={`inbox-resolution-${item.itemId}`}>
+                        已处理：{actionLabel(item, done)}{done.note === null ? '' : ` · ${done.note}`}
                       </div>
                     )}
                     {wantsNote ? (
@@ -202,13 +380,8 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask }: InboxPr
                           className="cwl-btn"
                           variant={action.primary ? 'primary' : 'secondary'}
                           testId={`inbox-action-${item.itemId}-${action.actionId}`}
-                          disabled={action.actionId === 'answer' && note.trim() === ''}
-                          onClick={() => {
-                            if (action.actionId === 'open_session' && sessionId !== null) onOpenSession?.(sessionId)
-                            setResolved((r) => [...r, item.itemId])
-                            toggle(null)
-                            onResolve?.(item.itemId, action.actionId, note.trim())
-                          }}
+                          disabled={busy !== null || (action.actionId === 'answer' && note.trim() === '')}
+                          onClick={() => runAction(item, action.actionId)}
                         >
                           {action.label}
                         </Button>
@@ -231,11 +404,15 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask }: InboxPr
           })}
         </ul>
       )}
-      {resolved.length === 0 ? null : (
+      {localDone === 0 ? null : (
         <p className="cwl-inbox-done" role="status" data-testid="inbox-resolved">
-          已处理 {resolved.length} 项
+          已处理 {localDone} 项
         </p>
       )}
+      <div className="cwl-inbox-foot">
+        <span>键盘：J / K 上下 · Enter 展开 · A 批准 · R 退回</span>
+        <span>排序：优先级高的在前；同一主题不合并</span>
+      </div>
     </section>
   )
 }

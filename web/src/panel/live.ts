@@ -31,6 +31,7 @@ import {
   runParamChanges,
   type RunParamChange,
   projectRunParamsDefaults,
+  notificationsView,
   createSessionInspector,
   localDate,
   InterjectionError,
@@ -73,6 +74,7 @@ import {
   type FeatureDraft,
   type InboxItemId,
   type IsoTime,
+  type NotificationsView,
   type PanelSnapshot,
   type Plan,
   type PlanDraft,
@@ -466,6 +468,8 @@ export interface LiveCore {
   snapshot(): Promise<PanelSnapshot>
   /** P8（1.7.0）：主题与会话运行态（GET /runtime 原型）。 */
   runtime(): Promise<RuntimeView>
+  /** P8（1.8.0）：收件箱「通知」标签的数据（GET /notifications 原型）。 */
+  notifications(): Promise<NotificationsView>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
   /** 提交补丁（actor planner）：直接应用或变成待批准提案。 */
   submitPatch(patch: PlanPatch): Promise<SubmitPatchResult>
@@ -1271,6 +1275,15 @@ export function createLiveCore(
         ports.events.read(),
       ])
       return runtimeView({ now: ports.clock.now(), projection, topics: topicList, sessions, events })
+    },
+
+    async notifications() {
+      const [projection, topicList, events] = await Promise.all([
+        store.snapshot(),
+        topics.list(),
+        ports.events.read(),
+      ])
+      return notificationsView({ events, projection, topics: topicList })
     },
 
     async resolveInbox(itemId, actionId, note) {
