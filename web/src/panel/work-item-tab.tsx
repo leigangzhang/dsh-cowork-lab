@@ -15,7 +15,7 @@
 import { useState, type ReactElement } from 'react'
 import type { WorkItemView } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
-import { AnnotatedDocument } from './annotation-layer.tsx'
+import { AnnotatedDocument, RAIL_BELOW } from './annotation-layer.tsx'
 import { CanvasView } from './canvas-view.tsx'
 import { DiagramView } from './diagram-view.tsx'
 import { EditableDocument } from './editable-document.tsx'
@@ -39,16 +39,23 @@ export interface WorkItemTabProps {
   /** null：只读（没有接上命令）。 */
   readonly actions?: WorkItemActions | null
   readonly task?: WorkItemTaskRef | null
+  readonly topicTitle?: string | null
   readonly utcOffsetMinutes?: number
   readonly initialMode?: WorkItemMode
+  readonly onBack?: (() => void) | null
+  /** 打开正文里指向的工作项文件（图表的链接卡）；没接上时链接走普通跳转。 */
+  readonly onOpenPath?: (path: string) => void
 }
 
 export function WorkItemTab({
   view,
   actions = null,
   task = null,
+  topicTitle = null,
   utcOffsetMinutes = 0,
   initialMode = 'read',
+  onBack = null,
+  onOpenPath,
 }: WorkItemTabProps): ReactElement {
   const [mode, setMode] = useState<WorkItemMode>(initialMode)
   const [showThreads, setShowThreads] = useState(true)
@@ -57,6 +64,8 @@ export function WorkItemTab({
   const pendingSuggestions = view.suggestions.filter((suggestion) => suggestion.status === 'open').length
     + view.elementSuggestions.filter((suggestion) => suggestion.status === 'open').length
   const openThreads = view.threads.filter((thread) => !thread.resolved).length
+  // 同一批注下有多条建议并进汇总卡时，批注按钮把它们一起计数（设计稿的「批注 3」= 1 条批注 + 2 处建议）。
+  const groupedSuggestions = view.suggestions.filter((suggestion) => suggestion.threadId !== null && suggestion.status === 'open').length
   const diagram = view.item.kind === 'diagram'
   const canvas = view.item.kind === 'canvas'
   const confirmed = view.confirmedRevision === view.item.revision
@@ -74,6 +83,33 @@ export function WorkItemTab({
     )
   }
 
+  if (canvas) {
+    return (
+      <section
+        className="cwl-work-item"
+        data-testid="work-item-tab"
+        data-mode="canvas"
+        data-threads={showThreads ? 'shown' : 'hidden'}
+        data-suggestions={pendingSuggestions}
+      >
+        <div className="cwl-work-item-body cwl-work-item-body-canvas" data-testid="work-item-body">
+          <CanvasView
+            view={view}
+            actions={actions}
+            task={task}
+            utcOffsetMinutes={utcOffsetMinutes}
+            openThreads={openThreads}
+            confirmed={confirmed}
+            confirming={confirming}
+            confirmError={error}
+            onConfirm={confirm}
+            onBack={onBack}
+          />
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section
       className="cwl-work-item"
@@ -82,56 +118,65 @@ export function WorkItemTab({
       data-threads={showThreads ? 'shown' : 'hidden'}
       data-suggestions={pendingSuggestions}
     >
-      <header className="cwl-work-item-head">
-        <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
-          <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
-          <span className="cwl-work-item-crumb-rest">
-            {'\u00a0· 工作项'}
-            {task === null ? ' · 手动打开' : ` · ${task.title} ${task.taskId}`}
-          </span>
-        </p>
-        <div className="cwl-work-item-tools">
-          {diagram || canvas ? null : (
-            <div className="cwl-work-item-modes" role="tablist" aria-label="文档视图">
-              {WORK_ITEM_MODES.map((entry) => (
-                  <Button
-                    key={entry.id}
-                    role="tab"
-                    variant="ghost"
-                    className="cwl-btn cwl-work-item-mode"
-                    testId={`work-item-mode-${entry.id}`}
-                    ariaSelected={mode === entry.id}
-                    onClick={() => setMode(entry.id)}
-                  >
-                    {entry.label}
-                  </Button>
-                ))}
-            </div>
-          )}
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-work-item-threads"
-            testId="work-item-thread-count"
-            ariaPressed={showThreads}
-            onClick={() => setShowThreads((value) => !value)}
-          >
-            批注 {openThreads}
-          </Button>
-          <Button
-            variant="primary"
-            className="cwl-btn cwl-work-item-confirm"
-            testId="work-item-confirm"
-            disabled={actions === null || confirmed || confirming}
-            onClick={confirm}
-          >
-            {confirmed ? '已确认' : '确认'}
-          </Button>
-        </div>
-      </header>
+      {diagram ? null : (
+        <header className="cwl-work-item-head">
+          <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
+            <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>{' '}
+            <span className="cwl-work-item-crumb-rest">
+              {'· 工作项'}
+              {task === null ? ' · 手动打开' : ` · ${view.item.title} ${task.taskId}`}
+            </span>
+          </p>
+          <div className="cwl-work-item-tools">
+            {canvas ? null : (
+              <div className="cwl-work-item-modes" role="tablist" aria-label="文档视图">
+                {WORK_ITEM_MODES.map((entry) => (
+                    <Button
+                      key={entry.id}
+                      role="tab"
+                      variant="ghost"
+                      className="cwl-btn cwl-work-item-mode"
+                      testId={`work-item-mode-${entry.id}`}
+                      ariaSelected={mode === entry.id}
+                      onClick={() => setMode(entry.id)}
+                    >
+                      {entry.label}
+                    </Button>
+                  ))}
+              </div>
+            )}
+            <Button
+              variant="secondary"
+              className="cwl-btn cwl-work-item-threads"
+              testId="work-item-thread-count"
+              ariaPressed={showThreads}
+              onClick={() => setShowThreads((value) => !value)}
+            >
+              批注 {openThreads + (groupedSuggestions > 1 ? groupedSuggestions : 0)}
+            </Button>
+            <Button
+              variant="primary"
+              className="cwl-btn cwl-work-item-confirm"
+              testId="work-item-confirm"
+              disabled={actions === null || confirmed || confirming}
+              onClick={confirm}
+            >
+              {confirmed ? '已确认' : '确认'}
+            </Button>
+          </div>
+        </header>
+      )}
       {error === null ? null : <p className="cwl-work-item-error" role="alert" data-testid="work-item-error">{error}</p>}
       {diagram ? (
         <div className="cwl-work-item-body cwl-work-item-body-diagram" data-testid="work-item-body">
-          <DiagramView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+          <DiagramView
+            view={view}
+            actions={actions}
+            topicTitle={topicTitle}
+            showThreads={showThreads}
+            onToggleThreads={() => setShowThreads((value) => !value)}
+            utcOffsetMinutes={utcOffsetMinutes}
+          />
         </div>
       ) : canvas ? (
         <div className="cwl-work-item-body cwl-work-item-body-canvas" data-testid="work-item-body">
@@ -140,7 +185,7 @@ export function WorkItemTab({
       ) : (
         <div className="cwl-work-item-body" data-testid="work-item-body">
           {mode === 'read' ? (
-            <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
+            <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} onOpenPath={onOpenPath} />
           ) : mode === 'source' ? (
             <SourceView text={view.item.text} />
           ) : (
@@ -148,10 +193,16 @@ export function WorkItemTab({
           )}
         </div>
       )}
-      <footer className="cwl-work-item-foot">
-        <span className="cwl-wil-live" aria-hidden="true" />
-        <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
-      </footer>
+      {diagram ? null : (
+        <footer className="cwl-work-item-foot">
+          <span className="cwl-work-item-live">
+            <span className="cwl-wil-live" aria-hidden="true" />
+            <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
+          </span>
+          {/* 阈值和批注层共用 RAIL_BELOW，文案不再描述不存在的底部抽屉。 */}
+          {mode === 'read' ? <span className="cwl-work-item-foot-hint">栏宽 &lt; {RAIL_BELOW} 时批注收成右侧标记轨</span> : null}
+        </footer>
+      )}
     </section>
   )
 }

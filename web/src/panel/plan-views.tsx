@@ -91,6 +91,7 @@ export function PlanViews({
             focusTaskId={focusTaskId}
             focusNonce={focusNonce}
             onFocusInbox={onFocusInbox}
+            headerSlot={headerSlot}
           />
         ) : null}
       </div>

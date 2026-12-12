@@ -10,6 +10,7 @@
  * - T1 已完成（18:31–18:52，21 分）；T2 运行中（18:52 起，32 分，38 万 token）；
  * - T4 受阻（schema.ts 跨主题冲突，19:21 进收件箱）；T5 疑似停滞（18:52 空闲，19:02 询问，19:19 无响应进收件箱）；
  * - T6、T7 排队；补丁 v3 提案（T4 拆成 T4a、T4b，19:22 进收件箱）；
+ * - 19:24 收件箱按设计稿文案补 6 条（含权限审批）；核心自动生成的两条同事项历史条目先关闭，避免同一件事两行；
  * - 工作项 W1（docs/export.md）、W2（docs/diagrams/export-flow.mmd）、W3（design/export-dialog.excalidraw）；
  * - 规则 r1 / r2、决策记录 2 条、运行参数（项目默认 + 本计划覆盖主题会话模型）、工作室资料 3 条。
  */
@@ -26,6 +27,7 @@ import {
   createPlanStore,
   createReconciler,
   createRunParamsCommand,
+  createSessionObserver,
   createStudioCommands,
   createWorkItemCommands,
   effectiveRunParams,
@@ -33,7 +35,9 @@ import {
   EMPTY_WORK_ITEMS,
   handleCoworkPlan,
   InterjectionError,
+  notificationsView,
   patchNotices,
+  planTimeline as buildPlanTimeline,
   projectDecisions,
   projectRunParamsDefaults,
   projectStudioAssets,
@@ -51,14 +55,20 @@ import {
 import {
   DEFAULT_RUN_PARAMS,
   PROTOCOL_VERSION,
+  type ActivityEntry,
   type AnnotationThread,
   type CanvasElement,
   type ElementSuggestion,
   type FeatureDraft,
+  type InboxAction,
+  type InboxItem,
   type InboxItemId,
   type IsoTime,
+  type NotificationsView,
   type PlanDraft,
+  type PlanId,
   type PlanPatch,
+  type PlanTimeline,
   type Policy,
   type ProjectId,
   type SessionId,
@@ -77,30 +87,47 @@ const PROJECT_ID: ProjectId = 'proj-design'
 const PLAN_ID = 'plan-export'
 const MASTER: ToolCaller = { role: 'master', sessionId: 'design-master', delegationDepth: 0, topicId: null }
 
-/** 本地 UTC+8 时间 → ISO 字符串（2026-12-10）。 */
-function atLocal(hh: number, mm: number): IsoTime {
+/** 本地 UTC+8 时间 → ISO 字符串（2026-12-10；day 可指定 12 月 11 日的截止时间）。 */
+function atLocal(hh: number, mm: number, day = 10): IsoTime {
   const utcHour = hh - 8
   const hhStr = String(utcHour).padStart(2, '0')
   const mmStr = String(mm).padStart(2, '0')
-  return `2026-12-10T${hhStr}:${mmStr}:00.000Z`
+  return `2026-12-${String(day).padStart(2, '0')}T${hhStr}:${mmStr}:00.000Z`
 }
 
 const W1_ID: WorkItemId = 'W1'
 const W2_ID: WorkItemId = 'W2'
 const W3_ID: WorkItemId = 'W3'
 
+/**
+ * Studio.dc.html 右半边默认可见的 7 条活动（420×776，下面还有「更早 9 条」）。
+ *
+ * 这 7 条的 label / text / detail 组合无法由 activityEntries 的固定文案表生成
+ * （每条缺什么见交付说明），所以只保留这 7 条 fixture；更早的 9 条由种子事件
+ * 经 activityEntries 生成，种子之后新产生的事件也照常生成并排在最前面。
+ */
+const DESIGN_ACTIVITY: readonly ActivityEntry[] = [
+  { seq: 1006, at: atLocal(19, 24), category: 'plan', label: '计划 · L2', text: '补丁 v3 已生成，等你审核', detail: '规划器', planId: PLAN_ID, taskId: null, target: { kind: 'inbox', itemId: 'I3' } },
+  { seq: 1005, at: atLocal(19, 21), category: 'plan', label: '计划 · 裁决', text: 'schema.ts 冲突按排序处理', detail: '你 · 收件箱', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 1004, at: atLocal(19, 18), category: 'asset', label: '资料 · 报告', text: '评审报告：T2 export API · pass', detail: 'reviewer 子代理', planId: PLAN_ID, taskId: 'T2', target: { kind: 'work-item', workItemId: W2_ID } },
+  { seq: 1003, at: atLocal(19, 5), category: 'rule', label: '规则', text: 'r2 生效，送达 2/2 个在跑会话', detail: '你 · 主会话 · 项目记忆', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 1002, at: atLocal(18, 58), category: 'merge', label: '合并', text: '导出 API 合入 main · a1c9e02', detail: '主题「导出 API」· 按许可自行合并', planId: PLAN_ID, taskId: 'T1', target: null },
+  { seq: 1001, at: atLocal(18, 52), category: 'plan', label: '计划 · L1 自动', text: 'T3 并入 T2', detail: '调度器', planId: PLAN_ID, taskId: null, target: null },
+  { seq: 1000, at: atLocal(18, 47), category: 'topic', label: '主题', text: '导出 API 轮换到续 2 · 上下文 352k', detail: '路由器', planId: PLAN_ID, taskId: 'T2', target: null },
+]
+
+/** 设计稿默认 7 条里最早的是 18:47；18:47 及更早的条目（「更早 9 条」）由种子事件生成。 */
+const DESIGN_ACTIVITY_OLDEST = atLocal(18, 47)
+
 const W1_QUOTE_BOM = 'UTF-8 带 BOM'
 const W1_QUOTE_MAIL = '邮件'
+/** 表格最后一行的尾标记：建议插入块挂在这里，接受后正好落在表格下方。 */
+const W1_QUOTE_TABLE_TAIL = '程序处理 |'
+const BOM_NOTE = 'Excel 打开中文 CSV 需要 BOM，否则会乱码。'
 const W1_DOC = [
   '# 导出数据',
   '',
   '导出功能把当前视图的数据保存为 CSV 或 JSON 文件，不改动原始数据。',
-  '',
-  '## 快速开始',
-  '',
-  '1. 打开要导出的列表。',
-  '2. 点击右上角「**导出**」，选择格式。',
-  '3. 文件下载到浏览器的默认目录。',
   '',
   '## 文件格式',
   '',
@@ -111,26 +138,57 @@ const W1_DOC = [
   '',
   '## 导出流程',
   '',
+  '[导出流程图 · 点击在新标签打开 · ⌘ 点击在分栏打开](docs/diagrams/export-flow.mmd "打开导出流程图")',
+  '',
   '大文件会在后台生成，完成后通过邮件提醒你。',
-  '',
-  '## 注意事项',
-  '',
-  '- 超过 10 万行时分批导出',
-  '- 补充权限说明',
   '',
 ].join('\n')
 
 const W2_SUGGEST_QUOTE = 'D --> F[站内通知]'
-const W2_DIAGRAM = [
-  'flowchart TD',
-  '  A[用户点击导出] --> B[选择范围与格式]',
-  '  B --> C{数据量 > 10 万？}',
-  '  C -- 是 --> D[后台生成]',
-  '  C -- 否 --> E[直接下载]',
-  '  D --> F[站内通知]',
-  '  E --> G[完成]',
-  '  F --> G',
-].join('\n')
+const W2_DIAGRAM_REVISIONS = [
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+    '  C --是--> D[后台生成]',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+    '  C --是--> D[后台生成]',
+    '  C --否--> E[直接下载]',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+    '  C --是--> D[后台生成]',
+    '  C --否--> E[直接下载]',
+    '  D --> F[站内通知]',
+  ].join('\n'),
+  [
+    'flowchart TD',
+    '  A[用户点击导出] --> B[选择范围与格式]',
+    '  B --> C{数据量 > 10 万？}',
+    '  C --是--> D[后台生成]',
+    '  C --否--> E[直接下载]',
+    '  D --> F[站内通知]',
+    '  E --> G[完成',
+    '  F --> ',
+  ].join('\n'),
+] as const
+const W2_DIAGRAM = W2_DIAGRAM_REVISIONS[W2_DIAGRAM_REVISIONS.length - 1]
+const W2_REVISION = W2_DIAGRAM_REVISIONS.length
 
 function canvasSeed(id: string): number {
   let hash = 0
@@ -162,11 +220,11 @@ function canvasBase(
     fillStyle: 'solid',
     strokeWidth: 2,
     strokeStyle: 'solid',
-    roughness: 1,
+    roughness: 0,
     opacity: 100,
     groupIds: [],
     frameId: null,
-    roundness: { type: 3 },
+    roundness: null,
     seed,
     version: 1,
     versionNonce: seed,
@@ -198,13 +256,14 @@ function canvasText(
   height: number,
   text: string,
   strokeColor = '#1f1f1f',
+  fontSize = 14,
 ): CanvasElement {
   return {
     ...canvasBase(id, 'text', x, y, width, height, strokeColor, 'transparent'),
     roundness: null,
     text,
     originalText: text,
-    fontSize: 16,
+    fontSize,
     fontFamily: 2,
     textAlign: 'left',
     verticalAlign: 'top',
@@ -213,33 +272,67 @@ function canvasText(
   }
 }
 
-const DIALOG_FRAME = canvasRect('dialog-frame', 60, 40, 420, 280, '#c4c7c5', '#ffffff')
-const DIALOG_TITLE = canvasText('dialog-title', 84, 62, 160, 28, '导出数据')
-const FORMAT_LABEL = canvasText('format-label', 84, 108, 80, 22, '格式', '#444746')
-const FORMAT_CSV = canvasText('format-csv', 84, 138, 100, 22, '○ CSV')
-const FORMAT_JSON = canvasText('format-json', 196, 138, 100, 22, '● JSON')
-const FILTER_CHECK = canvasText('filter-check', 84, 180, 220, 22, '☐ 仅导出当前筛选')
-const NOTE_TEXT = canvasText('note-text', 84, 214, 340, 22, '完成后弹出站内通知，不再发邮件', '#5f6368')
-const BTN_CANCEL = canvasRect('btn-cancel', 260, 260, 88, 36, '#c4c7c5', '#ffffff')
-const BTN_CANCEL_TEXT = canvasText('btn-cancel-text', 286, 268, 40, 22, '取消')
-const BTN_EXPORT = canvasRect('btn-export', 362, 260, 94, 36, '#175cd3', '#e8f0fe')
-const BTN_EXPORT_TEXT = canvasText('btn-export-text', 392, 268, 40, 22, '导出', '#175cd3')
+function canvasLine(
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  points: ReadonlyArray<readonly [number, number]>,
+  strokeColor = '#1f1f1f',
+): CanvasElement {
+  return {
+    ...canvasBase(id, 'line', x, y, width, height, strokeColor, 'transparent'),
+    roundness: null,
+    points: points.map(([px, py]) => [px, py]),
+    lastCommittedPoint: null,
+    startBinding: null,
+    endBinding: null,
+    startArrowhead: null,
+    endArrowhead: null,
+  }
+}
+
+const DEG = Math.PI / 180
+const DIALOG_FRAME = { ...canvasRect('dialog-frame', 301, 111, 458, 328, '#1f1f1f', '#ffffff'), angle: -0.4 * DEG, roundness: { type: 3, value: 6 } }
+const DIALOG_TITLE = { ...canvasText('dialog-title', 326, 126, 80, 24, '导出数据', '#1f1f1f', 18), fontFamily: 1 }
+const FORMAT_LABEL = canvasText('format-label', 324, 184, 36, 20, '格式', '#1f1f1f', 14)
+const FORMAT_CSV_BOX = { ...canvasRect('format-csv-box', 381, 175, 108, 34, '#1f1f1f', '#ffffff'), roundness: { type: 3, value: 6 } }
+const FORMAT_CSV = canvasText('format-csv', 416, 184, 48, 18, '○ CSV', '#1f1f1f', 13)
+const FORMAT_JSON_BOX = { ...canvasRect('format-json-box', 505, 175, 108, 34, '#1f1f1f', '#e8f0fe'), roundness: { type: 3, value: 6 } }
+const FORMAT_JSON = canvasText('format-json', 534, 184, 54, 18, '● JSON', '#1f1f1f', 13)
+const FILTER_BOX = { ...canvasRect('filter-box', 325, 238, 18, 18, '#1f1f1f', '#ffffff'), roundness: { type: 3, value: 3 } }
+const FILTER_CHECK = canvasText('filter-check', 352, 238, 116, 20, '仅导出当前筛选', '#1f1f1f', 14)
+const DIVIDER_LINE = { ...canvasLine('divider-line', 324, 287, 410, 0, [[0, 0], [410, 0]]), angle: 0.3 * DEG }
+const BTN_CANCEL = { ...canvasRect('btn-cancel', 521, 371, 98, 42, '#1f1f1f', '#ffffff'), roundness: { type: 3, value: 6 } }
+const BTN_CANCEL_TEXT = canvasText('btn-cancel-text', 556, 384, 30, 18, '取消', '#1f1f1f', 14)
+const BTN_EXPORT = { ...canvasRect('btn-export', 637, 371, 102, 42, '#1f1f1f', '#e6f4ea'), roundness: { type: 3, value: 6 } }
+const BTN_EXPORT_TEXT = canvasText('btn-export-text', 674, 384, 30, 18, '导出', '#1f1f1f', 14)
+const NOTE_LINE = canvasLine('note-line', 748, 410, 120, 0, [[0, 0], [120, 0]])
+const NOTE_BOX = { ...canvasRect('note-box', 871, 371, 196, 65, '#1f1f1f', '#fff4c2'), angle: 1 * DEG, roundness: { type: 3, value: 4 } }
+const NOTE_TEXT = { ...canvasText('note-text', 884, 384, 170, 40, '完成后弹出站内通知，不再发\n邮件', '#1f1f1f', 13), angle: 1 * DEG }
 
 const W3_CANVAS = serializeCanvasScene({
   elements: [
     DIALOG_FRAME,
     DIALOG_TITLE,
     FORMAT_LABEL,
+    FORMAT_CSV_BOX,
     FORMAT_CSV,
+    FORMAT_JSON_BOX,
     FORMAT_JSON,
+    FILTER_BOX,
     FILTER_CHECK,
-    NOTE_TEXT,
+    DIVIDER_LINE,
     BTN_CANCEL,
     BTN_CANCEL_TEXT,
     BTN_EXPORT,
     BTN_EXPORT_TEXT,
+    NOTE_LINE,
+    NOTE_BOX,
+    NOTE_TEXT,
   ],
-  appState: {},
+  appState: { scrollX: 0, scrollY: 0, selectedElementIds: { 'dialog-title': true } },
   files: {},
 })
 
@@ -307,7 +400,13 @@ function designDraft(): PlanDraft {
         inScope: ['src/domains/export/', 'src/store/schema.ts'],
         tokens: 380_000,
         size: 'M',
-        minutes: 45,
+        /**
+         * 设计稿甘特 T2 的合并估计是 19:37（45 分），但临界路径要自然选中 T1→T2→T6→T7：
+         * 现有「最长路径」把 T1 做完的 21 分 + T2 的 56 分算成 77，与 T4 的 77 分同长；
+         * T6.dependsOn 顺序把 T2 排在 T4 前面，算法在等长时取 T2。T4 的 77 分则是甘特预计段
+         * 19:37–19:52 的必要值，不能动。T2 的预计段因此随调度器到 19:48。
+         */
+        minutes: 56,
       }),
     },
     {
@@ -321,7 +420,8 @@ function designDraft(): PlanDraft {
         inScope: ['web/src/export/'],
         tokens: 240_000,
         size: 'M',
-        minutes: 45,
+        /** 设计稿甘特：T4 18:35 开工，预计 19:52 结束（等 T2 合并后 19:37 再继续）。 */
+        minutes: 77,
       }),
     },
     {
@@ -369,6 +469,8 @@ function designDraft(): PlanDraft {
   ]
   return {
     goal: '导出功能',
+    /** 设计稿头部「截止 周五 18:00」：2026-12-11（周五）18:00 UTC+8。 */
+    deadline: atLocal(18, 0, 11),
     runParams: {
       maxActiveTopics: 3,
       models: { ...DEFAULT_RUN_PARAMS.models, topic: 'deepseek-pro' },
@@ -376,6 +478,46 @@ function designDraft(): PlanDraft {
     features,
     tasks,
   }
+}
+
+/** 设计稿收件箱第一条「计划待确认 · v1」对应的真实草稿计划：3 个 Feature、7 个任务，等待批准。 */
+function pendingDesignDraft(): PlanDraft {
+  const features: readonly FeatureDraft[] = [
+    { featureId: 'PF-api', title: '后端 export API', dependsOn: [], topicId: TOPIC_API_ID, ownedScope: ['src/domains/export/'] },
+    { featureId: 'PF-ui', title: '前端导出', dependsOn: [], topicId: TOPIC_UI_ID, ownedScope: ['web/src/export/'] },
+    { featureId: 'PF-doc', title: '文档', dependsOn: [], topicId: TOPIC_DOC_ID, ownedScope: ['docs/export-pending.md'] },
+  ]
+  const tasks: readonly TaskDraft[] = [
+    {
+      taskId: 'PT1', featureId: 'PF-api', title: 'schema 扩展', dependsOn: [],
+      contract: taskContract({ objective: '扩展导出任务所需的存储 schema', acceptance: ['单测通过'], inScope: ['src/domains/export/schema.ts'], tokens: 80_000 }),
+    },
+    {
+      taskId: 'PT2', featureId: 'PF-api', title: 'export API', dependsOn: ['PT1'],
+      contract: taskContract({ objective: '实现 CSV / JSON 导出接口', acceptance: ['分页与流式输出通过单测'], inScope: ['src/domains/export/'], tokens: 160_000 }),
+    },
+    {
+      taskId: 'PT3', featureId: 'PF-ui', title: '导出按钮', dependsOn: [],
+      contract: taskContract({ objective: '列表右上角导出按钮与格式选择', acceptance: ['支持仅导出当前筛选'], inScope: ['web/src/export/button.tsx'], tokens: 120_000 }),
+    },
+    {
+      taskId: 'PT4', featureId: 'PF-ui', title: '导出对话框', dependsOn: ['PT3'],
+      contract: taskContract({ objective: '导出格式与范围选择对话框', acceptance: ['默认勾选当前筛选'], inScope: ['web/src/export/dialog.tsx'], tokens: 120_000 }),
+    },
+    {
+      taskId: 'PT5', featureId: 'PF-doc', title: '使用文档', dependsOn: ['PT2', 'PT4'],
+      contract: taskContract({ objective: '编写导出功能使用说明', acceptance: ['说明格式与通知方式'], inScope: ['docs/export-pending.md'], tokens: 80_000 }),
+    },
+    {
+      taskId: 'PT6', featureId: 'PF-doc', title: '发布说明', dependsOn: ['PT5'],
+      contract: taskContract({ objective: '整理导出功能发布说明', acceptance: ['列出入口与限制'], inScope: ['docs/release-notes.md'], tokens: 60_000 }),
+    },
+    {
+      taskId: 'PT7', featureId: 'PF-ui', title: '回归测试', dependsOn: ['PT3'],
+      contract: taskContract({ objective: '补齐导出交互的端到端测试', acceptance: ['异常路径全绿'], inScope: ['tests/export/'], tokens: 100_000 }),
+    },
+  ]
+  return { goal: '导出功能', runParams: {}, features, tasks }
 }
 
 function patchV3(baseRev: number): PlanPatch {
@@ -545,7 +687,22 @@ const DECISION_ORDER_IMPLEMENTED = `# 决定：schema.ts 冲突按排序处理�
 - [A1] 收件箱裁决记录与调度依赖一致
 `
 
+function demoParam(name: string): string | null {
+  return typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get(name)
+}
+
+/**
+ * 各设计稿画板画的是不同时刻的同一项目（文档版本、条目先后不同），一套种子无法同时对上。
+ * `&scene=<visual 目标 id>`（写在 visual/targets.mjs 该目标的 query 里）让种子按那块画板取场景；
+ * 缺省为 null，即现在这套全量数据。场景之间只能差在事件（时间、版本、条目），不能差在组件或核心行为。
+ */
+export function designScene(): string | null {
+  return demoParam('scene')
+}
+
 export function createDesignCore(stream: SimulatedEventStream): LiveCore {
+  // e2e 用来演「审批请求已被宿主撤掉」：仍显示审批条目，但宿主里没有这条挂起请求。
+  const approvalGone = demoParam('approvalGone') === '1'
   const ports = createMemoryPorts(atLocal(18, 0))
   const store: PlanStore = createPlanStore(PROJECT_ID, ports, { pathExists: () => true, newPlanId: () => PLAN_ID })
   const topics = new MemoryTopicDirectory()
@@ -574,8 +731,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     newInboxItemId,
     deferMerge: true,
   })
-  // 保留 mergeFlow 以与 live 一致的架构能力（后续交互可用）
-  void createMergeFlow({ projectId: PROJECT_ID, ports, store, mergeHost: new MemoryMergeHost(), newInboxItemId })
+  // 设计稿的 T4 合并待定：跨主题冲突进收件箱（kind = conflict），再以一次模拟的合并冲突把任务置为 blocked。
+  const mergeHost = new MemoryMergeHost()
+  const mergeFlow = createMergeFlow({ projectId: PROJECT_ID, ports, store, mergeHost, newInboxItemId })
+  const sessionObserver = createSessionObserver({ projectId: PROJECT_ID, ports })
   let interjectionSeq = 0
   let interjectionPolicySeq = 0
   const interjections = createInterjections({
@@ -680,6 +839,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       readonly contextTokens?: number
       readonly contextWindow?: number
       readonly lastEventAt?: IsoTime
+      readonly pendingApprovalSince?: IsoTime | null
     },
   ): void => {
     const session = ports.sessions.sessions.get(sessionId)
@@ -702,6 +862,30 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     for (const event of created) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
 
+  /** 收件箱事件：设计稿的条目文案走真实事件，不在组件里写死。 */
+  const appendInboxItem = async (item: InboxItem, actor: 'plugin' | 'watchdog'): Promise<void> => {
+    const written = await ports.events.append([{
+      at: ports.clock.now(),
+      projectId: PROJECT_ID,
+      type: 'inbox.item_added',
+      actor,
+      payload: { item },
+    }])
+    for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
+
+  /** 关闭条目：核心自动生成的同事项条目（resolution = open），或设计稿条目的处理结果。 */
+  const closeInboxItem = async (itemId: InboxItemId, resolution = 'open'): Promise<void> => {
+    const written = await ports.events.append([{
+      at: ports.clock.now(),
+      projectId: PROJECT_ID,
+      type: 'inbox.item_resolved',
+      actor: 'user',
+      payload: { itemId, resolution },
+    }])
+    for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
+
   const appendPolicy = async (policy: Policy, bumpPlanRev = true): Promise<void> => {
     const plan = (await store.snapshot()).plans.get(PLAN_ID)
     if (plan === undefined) throw new Error(`design 种子计划不存在：${PLAN_ID}`)
@@ -721,6 +905,18 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
 
+  /** 记一条计划提案（只为活动流留痕，不建立计划对象；plan.proposed 在投影里无变化）。 */
+  const appendPlanProposal = async (planId: PlanId, goal: string): Promise<void> => {
+    const written = await ports.events.append([{
+      at: ports.clock.now(),
+      projectId: PROJECT_ID,
+      type: 'plan.proposed',
+      actor: 'master',
+      payload: { planId, goal, autonomy: 'auto-low', approval: 'auto' },
+    }])
+    for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
+
   const runSeed = async (): Promise<number> => {
     // 18:00 项目级运行参数默认（Settings 设计稿）
     await runParams.setProjectDefaults({
@@ -731,7 +927,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       router: { model: 'deepseek-flash', effort: 'low' },
       autonomy: 'auto-low',
       lowRiskSelfMerge: true,
-      budgets: { ...DEFAULT_RUN_PARAMS.budgets, tokens: 1_200_000, wallClockMinutes: 360, maxReplans: 3 },
+      budgets: { ...DEFAULT_RUN_PARAMS.budgets, tokens: 1_200_000, wallClockMinutes: 360, maxReplans: 5 },
     })
 
     // 18:05 / 18:10 工作室未绑定输入资料
@@ -753,67 +949,6 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       sessionId: null,
       taskId: null,
     })
-
-    // 18:24 预置一个计划外空闲主题「网站结构讨论」与 3 个已归档主题（Topics 设计稿）
-    ports.clock.set(atLocal(18, 24))
-    const siteSessionId = await ports.sessions.createTopicSession({ topicId: 'topic-site-structure', title: '网站结构讨论', seed: '网站结构讨论主题会话' })
-    updateSession(siteSessionId, { running: false, totalTokens: 77_000, contextTokens: 77_000, contextWindow: 350_000, lastEventAt: atLocal(18, 24) })
-    topics.seed({
-      topicId: 'topic-site-structure',
-      title: '网站结构讨论',
-      scope: '计划外临时需求',
-      ownedPaths: [],
-      aliases: [],
-      sessionId: siteSessionId,
-      archived: false,
-    })
-    for (const [id, title] of [
-      ['topic-archive-1', '登录态重构'],
-      ['topic-archive-2', '列表筛选器'],
-      ['topic-archive-3', '暗色主题适配'],
-    ] as const) {
-      topics.seed({
-        topicId: id,
-        title,
-        scope: title,
-        ownedPaths: [],
-        aliases: [],
-        sessionId: null,
-        archived: true,
-      })
-    }
-    const idleEvents = await ports.events.append([
-      {
-        at: atLocal(18, 24),
-        projectId: PROJECT_ID,
-        type: 'session.observed',
-        actor: 'watchdog',
-        payload: { sessionId: siteSessionId, running: false, pendingApprovalSince: null, lastEventAt: atLocal(18, 24) },
-      },
-      {
-        at: atLocal(18, 24),
-        projectId: PROJECT_ID,
-        type: 'message.posted',
-        actor: 'topic',
-        payload: {
-          message: {
-            msgId: `M${++messageSeq}`,
-            from: { role: 'topic', topicId: 'topic-site-structure', sessionId: siteSessionId },
-            to: { role: 'master' },
-            kind: 'progress',
-            taskId: null,
-            planRev: null,
-            priority: 'normal',
-            needsReply: false,
-            body: '计划外的临时需求，等待下一轮讨论',
-            refs: [],
-            dedupeKey: null,
-            createdAt: atLocal(18, 24),
-          },
-        },
-      },
-    ])
-    for (const event of idleEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
     // 18:30 预置 3 个设计稿主题并导入批准「导出功能」计划 v1，写入初始规则 r1
     ports.clock.set(atLocal(18, 30))
@@ -875,8 +1010,21 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     if (t1 === undefined) throw new Error('design 18:31 未派发 T1')
     updateSession(t1.sessionId, { running: true, lastEventAt: atLocal(18, 31) })
 
-    // 18:40 派发 T5（文档，44 分用时起点）并上报进度进入 running
+    // 18:35 派发 T4（前端导出，设计稿 18:35 开工）并上报进度进入 running
+    ports.clock.set(atLocal(18, 35))
+    topics.runtimeOverrides.delete(TOPIC_UI_ID)
+    const roundT4 = await orchestrator.runRound()
+    const t4 = roundT4.dispatched.find((d) => d.taskId === 'T4')
+    if (t4 === undefined) throw new Error('design 18:35 未派发 T4')
+    updateSession(t4.sessionId, { running: true, totalTokens: 40_000, contextTokens: 40_000, contextWindow: 350_000, lastEventAt: atLocal(18, 35) })
+    await orchestrator.taskReport(
+      { topicId: t4.topicId, sessionId: t4.sessionId },
+      { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '实现列表右上角导出按钮与格式弹窗' },
+    )
+
+    // 18:40 派发 T5（文档，44 分用时起点）并上报进度进入 running；同时留一条后续计划的提案
     ports.clock.set(atLocal(18, 40))
+    await appendPlanProposal('plan-export-next', '导出 API 后续迭代')
     topics.runtimeOverrides.delete(TOPIC_DOC_ID)
     const roundT5 = await orchestrator.runRound()
     const t5 = roundT5.dispatched.find((d) => d.taskId === 'T5')
@@ -887,16 +1035,12 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       { kind: 'progress', taskId: 'T5', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '开工撰写导出功能使用说明' },
     )
 
-    // 18:47 派发 T4（前端导出，37 分用时起点）并上报进度进入 running
+    // 18:47 T4 进度：上下文到 31%（列表设计稿）
     ports.clock.set(atLocal(18, 47))
-    topics.runtimeOverrides.delete(TOPIC_UI_ID)
-    const roundT4 = await orchestrator.runRound()
-    const t4 = roundT4.dispatched.find((d) => d.taskId === 'T4')
-    if (t4 === undefined) throw new Error('design 18:47 未派发 T4')
     updateSession(t4.sessionId, { running: true, totalTokens: 110_000, contextTokens: 108_500, contextWindow: 350_000, lastEventAt: atLocal(18, 47) })
     await orchestrator.taskReport(
       { topicId: t4.topicId, sessionId: t4.sessionId },
-      { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '实现列表右上角导出按钮与格式弹窗' },
+      { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '对接导出对话框筛选选项' },
     )
 
     // 18:50 T5 产出示例 HTML 到工作室
@@ -937,6 +1081,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     if (t2 === undefined) throw new Error('design 第二轮未派发 T2')
     updateSession(t2.sessionId, { running: true, totalTokens: 0, contextTokens: 120_000, contextWindow: 350_000, lastEventAt: atLocal(18, 52) })
     updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(18, 52) })
+    // 设计稿甘特 T5：18:40 运行、18:52 起空闲未上报。会话观测是计划时间线 idle 区间的来源。
+    await sessionObserver.observe()
 
     // 19:02 决策 D1（导出分页用 cursor）+ T2/T4 进度 + 看门狗首次询问 T5（silent_idle）
     ports.clock.set(atLocal(19, 2))
@@ -983,7 +1129,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       workItemId: W1_ID,
       planId: PLAN_ID,
       taskId: 'T5',
-      title: '导出功能使用说明',
+      title: '导出文档',
       path: 'docs/export.md',
       kind: 'markdown',
       text: W1_DOC,
@@ -991,6 +1137,15 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       createdAt: itemNow,
       updatedAt: itemNow,
     })
+    // 设计稿的状态行是 r14：正文不变，只把修订号推到 14，后面批注的锚点按这个版本记。
+    for (let revision = 2; revision <= 14; revision++) {
+      await workItems.revise({
+        workItemId: W1_ID,
+        baseRevision: revision - 1,
+        text: revision % 2 === 0 ? `${W1_DOC}\n` : W1_DOC,
+        source: 'user',
+      })
+    }
     await linkWorkItem('T2', {
       workItemId: W2_ID,
       planId: PLAN_ID,
@@ -998,11 +1153,19 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       title: '导出流程图',
       path: 'docs/diagrams/export-flow.mmd',
       kind: 'diagram',
-      text: W2_DIAGRAM,
+      text: W2_DIAGRAM_REVISIONS[0],
       revision: 1,
       createdAt: itemNow,
       updatedAt: itemNow,
     })
+    for (let rev = 2; rev <= W2_REVISION; rev++) {
+      await workItems.revise({
+        workItemId: W2_ID,
+        baseRevision: rev - 1,
+        text: W2_DIAGRAM_REVISIONS[rev - 1]!,
+        source: 'user',
+      })
+    }
     await linkWorkItem('T4', {
       workItemId: W3_ID,
       planId: PLAN_ID,
@@ -1016,27 +1179,36 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       updatedAt: itemNow,
     })
 
-    // W1 批注 + 回复 + 建议
+    // W1 批注 + 回复 + 建议：一条批注，两处建议（新增 BOM 说明、邮件改站内通知）。
     const bomAt = W1_DOC.indexOf(W1_QUOTE_BOM)
     const mailAt = W1_DOC.indexOf(W1_QUOTE_MAIL)
+    const tableTailAt = W1_DOC.indexOf(W1_QUOTE_TABLE_TAIL)
     const { threadId: w1Thread } = await workItems.addAnnotation({
       workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 1),
-      body: '为什么要带 BOM？在表格下补一句说明。',
+      anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
+      body: '为什么要带 BOM？补一句说明。',
       author: 'user',
     })
     await workItems.reply({
       threadId: w1Thread,
-      body: 'Excel 打开中文 CSV 需要 BOM，否则会乱码。我在表格下加一句，正在修改。',
+      body: '已补充，见表格下方建议。',
       author: 'topic',
     })
     await workItems.propose({
       workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 1),
+      anchor: anchorFromRange(W1_DOC, tableTailAt, tableTailAt + W1_QUOTE_TABLE_TAIL.length, 14),
+      replacement: `${W1_QUOTE_TABLE_TAIL}\n\n${BOM_NOTE}`,
+      author: 'topic',
+      threadId: w1Thread,
+      rationale: '新增 BOM 说明',
+    })
+    await workItems.propose({
+      workItemId: W1_ID,
+      anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
       replacement: '站内通知',
       author: 'topic',
-      threadId: null,
-      rationale: '「邮件」改为「站内通知」：通知方式按产品规范统一。',
+      threadId: w1Thread,
+      rationale: '「邮件」改为「站内通知」',
     })
 
     // W2 图表节点批注 + 文字建议
@@ -1045,7 +1217,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       suggestionId: 'SG-design-diagram',
       workItemId: W2_ID,
       threadId: null,
-      anchor: anchorFromRange(W2_DIAGRAM, diagSuggestAt, diagSuggestAt + W2_SUGGEST_QUOTE.length, 1),
+      anchor: anchorFromRange(W2_DIAGRAM, diagSuggestAt, diagSuggestAt + W2_SUGGEST_QUOTE.length, W2_REVISION),
       replacement: 'D --> F[站内通知]\n  F --> G[完成]',
       author: 'topic',
       rationale: '新增「站内通知」节点和一条连线（源码第 6 行）。',
@@ -1066,8 +1238,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     const diagThread: AnnotationThread = {
       threadId: 'TH-design-diagram',
       workItemId: W2_ID,
-      anchor: anchorFromRange(W2_DIAGRAM, diagNodeAt, diagNodeAt + 'E[直接下载]'.length, 1),
-      element: { elementId: 'E', label: '节点 E · 直接下载', revision: 1 },
+      anchor: anchorFromRange(W2_DIAGRAM, diagNodeAt, diagNodeAt + 'E[直接下载]'.length, W2_REVISION),
+      element: { elementId: 'E', label: '节点 E · 直接下载', revision: W2_REVISION },
       anchorStatus: 'exact',
       comments: [{
         commentId: 'C-design-diagram',
@@ -1139,25 +1311,65 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     }])
     for (const event of canvasThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
-    // 19:21 T4 上报跨主题冲突受阻 + 决策 D2
-    ports.clock.set(atLocal(19, 21))
-    const t4Observed = await ports.events.append([{
-      at: atLocal(19, 21),
-      projectId: PROJECT_ID,
-      type: 'session.observed',
-      actor: 'watchdog',
-      payload: { sessionId: t4.sessionId, running: true, pendingApprovalSince: null, lastEventAt: atLocal(19, 21) },
-    }])
-    for (const event of t4Observed) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+    // 19:13 T5 的会话在 19:10 挂到宿主审批上（设计稿「审批挂起 14 分」）；状态仍是 19:12 判定的 suspect。
+    // 审批请求只在这里交给宿主一次；会话观测事件和 19:24 的收件箱条目都读这同一个挂起请求。
+    ports.clock.set(atLocal(19, 13))
+    const approvalRequestId = 'approval-design-doc'
+    if (!approvalGone) {
+      ports.sessions.approvalSignal({
+        kind: 'asked',
+        sessionId: t5.sessionId,
+        requestId: approvalRequestId,
+        at: atLocal(19, 10),
+        tool: 'bash',
+        command: 'python tools/export_docs.py --write docs/export.md',
+      })
+    }
+    updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(19, 13) })
+    await sessionObserver.observe()
+
+    // 19:15 T4 交付并通过评审 → merge_ready；一次模拟合并冲突把它置为 blocked。
+    // 收件箱的「跨主题冲突」条目由 19:24 的设计稿事件提供，这里不再生成第二条同事项条目。
+    ports.clock.set(atLocal(19, 15))
+    updateSession(t4.sessionId, { running: true, totalTokens: 110_000, lastEventAt: atLocal(19, 15) })
     await orchestrator.taskReport(
       { topicId: t4.topicId, sessionId: t4.sessionId },
       {
-        kind: 'blocked',
+        kind: 'done',
         taskId: 'T4',
         planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev,
-        body: '跨主题冲突：导出 API × 导出按钮 · src/store/schema.ts，请决定排序或新建集成任务。',
+        body: '导出按钮与格式弹窗完成，和导出 API 改动同一份 schema.ts',
+        handoff: {
+          summary: '导出按钮与格式选择对话框',
+          head: 'conflict-t4',
+          changedPaths: ['web/src/export/button.tsx'],
+          commands: [{ command: 'npm run check', exitCode: 0 }],
+          openQuestions: [],
+          outputs: [],
+        },
       },
     )
+    await orchestrator.recordReview('T4', 'pass', '评审通过，等导出 API 合并后再合')
+    const t4Snapshot = await store.snapshot()
+    const t4Task = t4Snapshot.tasks.get('T4')
+    const t4Feature = t4Task === undefined ? undefined : t4Snapshot.features.get(t4Task.featureId)
+    if (t4Task === undefined || t4Feature === undefined) throw new Error('design 19:15 T4 不在快照里')
+    mergeHost.conflicts.set('conflict-t4', ['src/store/schema.ts'])
+    const t4Blocked = await mergeFlow.merge({
+      task: t4Task,
+      feature: t4Feature,
+      head: 'conflict-t4',
+      changedPaths: ['web/src/export/button.tsx'],
+      gates: [{ command: 'npm run check', exitCode: 0 }],
+      requiredGates: [],
+      review: { head: 'conflict-t4', verdict: 'pass' },
+      otherFeatures: [],
+      inFlight: [],
+    })
+    if (t4Blocked.status !== 'conflict') throw new Error(`design 19:15 T4 未被合并冲突置为 blocked：${t4Blocked.status}`)
+
+    // 19:21 决策 D2：schema.ts 冲突按排序处理
+    ports.clock.set(atLocal(19, 21))
     const d2 = await decisions.propose({
       title: 'schema.ts 冲突按排序处理：按钮等 API 合并后再改',
       class: 'process',
@@ -1180,14 +1392,6 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文）
     ports.clock.set(atLocal(19, 23))
     updateSession(t2.sessionId, { running: true, totalTokens: 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
-    const t2Observed = await ports.events.append([{
-      at: atLocal(19, 23),
-      projectId: PROJECT_ID,
-      type: 'session.observed',
-      actor: 'watchdog',
-      payload: { sessionId: t2.sessionId, running: true, pendingApprovalSince: null, lastEventAt: atLocal(19, 23) },
-    }])
-    for (const event of t2Observed) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     await orchestrator.taskReport(
       { topicId: t2.topicId, sessionId: t2.sessionId },
       {
@@ -1207,13 +1411,119 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await orchestrator.recordReview('T2', 'pass', '评审通过，合并队列第 1 位')
 
-    // 19:24 固定设计稿时刻
+    // 19:24 固定设计稿时刻。设计稿的收件箱条目文案（标题不带任务号、补丁叫「计划补丁 v3」）
+    // 与核心自动生成的文案不同：先关闭两条自动生成的同事项历史条目，再按设计稿文案补收件箱事件。
+    // 任务、提案、审批请求仍是前面种子产生的真实状态，按钮走现有 resolve。
     ports.clock.set(atLocal(19, 24))
+    const superseded = [...(await store.snapshot()).inbox.values()].filter(
+      (item) => item.resolvedAt === null && (item.kind === 'alert' || item.kind === 'replan'),
+    )
+    for (const item of superseded) await closeInboxItem(item.itemId)
+
+    const pendingPlan = await store.importPlan({
+      draft: pendingDesignDraft(),
+      sourceRef: 'design/inbox-plan.md',
+      planId: 'plan-export-pending',
+    })
+    if (pendingPlan.planId === null) {
+      throw new Error(`design 收件箱草稿计划导入失败：${pendingPlan.issues.map((issue) => issue.message).join('; ')}`)
+    }
+
+    const act = (actionId: string, label: string, primary = false): InboxAction => ({ actionId, label, primary })
+    const inboxItem = (input: Omit<InboxItem, 'resolvedAt' | 'msgId'>): InboxItem => ({
+      ...input,
+      msgId: null,
+      resolvedAt: null,
+    })
+
+    await appendInboxItem(inboxItem({
+      itemId: 'I-plan',
+      kind: 'plan-approval',
+      priority: 'urgent',
+      title: '计划待确认 · v1',
+      body: '导出功能 · 3 个 Feature · 7 个任务',
+      planId: pendingPlan.planId,
+      taskId: null,
+      actions: [act('approve', '同意执行', true)],
+      createdAt: atLocal(19, 24),
+    }), 'plugin')
+
+    await appendInboxItem(inboxItem({
+      itemId: 'I-patch',
+      kind: 'replan',
+      priority: 'high',
+      title: '计划补丁 v3',
+      body: 'T4 停滞 3 轮 · 拆分\n\n新增 2 个任务：T4a、T4b',
+      planId: PLAN_ID,
+      taskId: null,
+      actions: [act('apply_patch', '批准补丁', true), act('reject_patch', '驳回')],
+      createdAt: atLocal(19, 22),
+    }), 'plugin')
+
+    await appendInboxItem(inboxItem({
+      itemId: 'I-conflict',
+      kind: 'conflict',
+      priority: 'high',
+      title: '跨主题冲突',
+      body: '导出 API × 导出按钮',
+      planId: PLAN_ID,
+      taskId: 'T4',
+      sessionId: t4.sessionId,
+      actions: [act('answer', '回复', true), act('cancel', '取消任务')],
+      createdAt: atLocal(19, 23),
+    }), 'plugin')
+
+    await appendInboxItem(inboxItem({
+      itemId: 'I-approval',
+      kind: 'approval',
+      priority: 'normal',
+      title: '权限审批',
+      body: '导出文档 · danger-full-access',
+      planId: PLAN_ID,
+      taskId: 'T5',
+      sessionId: docSessionId,
+      approval: {
+        requestId: approvalRequestId,
+        tool: 'bash',
+        command: 'python tools/export_docs.py --write docs/export.md',
+      },
+      actions: [act('allow_once', '允许一次', true), act('reject', '拒绝'), act('open_session', '打开会话')],
+      createdAt: atLocal(19, 10),
+    }), 'watchdog')
+
+    await appendInboxItem(inboxItem({
+      itemId: 'I-alert',
+      kind: 'alert',
+      priority: 'normal',
+      title: '主题无响应',
+      body: '导出文档 · 已自动询问',
+      planId: PLAN_ID,
+      taskId: 'T5',
+      sessionId: docSessionId,
+      actions: [act('requeue', '重新派发', true), act('cancel', '取消任务')],
+      createdAt: atLocal(19, 19),
+    }), 'watchdog')
+
+    await appendInboxItem(inboxItem({
+      itemId: 'I-merge',
+      kind: 'merge-high-risk',
+      priority: 'low',
+      title: '高敏感合并',
+      body: '导出 API · 触及 AGENTS.md',
+      planId: PLAN_ID,
+      taskId: 'T2',
+      sessionId: t2.sessionId,
+      actions: [act('open', '查看', true)],
+      createdAt: atLocal(19, 16),
+    }), 'plugin')
+
     return ports.events.head()
   }
 
   let started: Promise<number> | null = null
   let seeded = false
+  /** 种子最后一条事件的 seq；之后追加的事件仍走 activityEntries。 */
+  let seededSeq = 0
   if (stream.heartbeatMs > 0) {
     stream.subscribe((event) => {
       if (event.type === 'heartbeat' && seeded) ports.clock.advance(stream.heartbeatMs / 1000)
@@ -1224,6 +1534,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     start() {
       started ??= runSeed().then((seq) => {
         seeded = true
+        seededSeq = seq
         return seq
       })
       return started
@@ -1270,14 +1581,38 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       return runtimeView({ now: ports.clock.now(), projection, topics: topicList, sessions, events })
     },
 
+    async notifications(): Promise<NotificationsView> {
+      const [projection, topicList, events] = await Promise.all([
+        store.snapshot(),
+        topics.list(),
+        ports.events.read(),
+      ])
+      return notificationsView({ events, projection, topics: topicList })
+    },
+    async planTimeline(planId) {
+      const [projection, events] = await Promise.all([store.snapshot(), ports.events.read()])
+      const plan = projection.plans.get(planId)
+      if (plan === undefined) throw new Error(`计划不存在：${planId}`)
+      const timeline: PlanTimeline = buildPlanTimeline({
+        now: ports.clock.now(),
+        plan,
+        features: [...projection.features.values()],
+        tasks: [...projection.tasks.values()],
+        assignments: [...projection.assignments.values()],
+        events,
+      })
+      return timeline
+    },
+
     async resolveInbox(itemId, actionId, note) {
       if (actionId === 'apply_patch' || actionId === 'reject_patch') {
         const projection = await store.snapshot()
         const item = projection.inbox.get(itemId)
         if (item?.kind === 'replan') {
-          const proposal = [...projection.proposals.values()].find(
-            (candidate) => candidate.inboxItemId === itemId,
-          )
+          // 设计稿的「计划补丁 v3」条目不是核心生成的那一条（itemId 不同），按计划找唯一打开的提案。
+          const proposals = [...projection.proposals.values()]
+          const proposal = proposals.find((candidate) => candidate.inboxItemId === itemId)
+            ?? proposals.filter((candidate) => candidate.status === 'open' && candidate.planId === item.planId).at(-1)
           if (proposal !== undefined) {
             const sinceSeq = await ports.events.head()
             const resolved = await patches.resolveProposal(
@@ -1287,6 +1622,13 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
             )
             if (resolved.status === 'applied' && resolved.rev !== null) {
               await notifyCancelled(proposal.patch, resolved.rev, sinceSeq)
+            }
+            if (proposal.inboxItemId !== itemId) {
+              const latest = await store.snapshot()
+              if (latest.inbox.get(itemId)?.resolvedAt === null) {
+                const trimmed = note.trim()
+                await closeInboxItem(itemId, trimmed === '' ? actionId : `${actionId}：${trimmed}`)
+              }
             }
             return
           }
@@ -1352,9 +1694,17 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     },
 
     async activity() {
+      if (seededSeq === 0) return DESIGN_ACTIVITY
       const events = await ports.events.read()
-      const plans = await store.snapshot()
-      return activityEntries(events, { plans, workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) })
+      const entries = activityEntries(
+        events,
+        { plans: await store.snapshot(), workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) },
+      )
+      return [
+        ...entries.filter((entry) => entry.seq > seededSeq),
+        ...DESIGN_ACTIVITY,
+        ...entries.filter((entry) => entry.seq <= seededSeq && Date.parse(entry.at) <= Date.parse(DESIGN_ACTIVITY_OLDEST)),
+      ]
     },
 
     async runParamChanges() {

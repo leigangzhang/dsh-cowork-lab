@@ -31,6 +31,7 @@ import {
   runParamChanges,
   type RunParamChange,
   projectRunParamsDefaults,
+  notificationsView,
   createSessionInspector,
   localDate,
   InterjectionError,
@@ -47,6 +48,7 @@ import {
   EMPTY_WORK_ITEMS,
   handleCoworkPlan,
   patchNotices,
+  planTimeline,
   projectEvents,
   projectStudioAssets,
   projectWorkItems,
@@ -73,10 +75,12 @@ import {
   type FeatureDraft,
   type InboxItemId,
   type IsoTime,
+  type NotificationsView,
   type PanelSnapshot,
   type Plan,
   type PlanDraft,
   type PlanPatch,
+  type PlanTimeline,
   type Policy,
   type ProjectId,
   type RunParams,
@@ -466,6 +470,10 @@ export interface LiveCore {
   snapshot(): Promise<PanelSnapshot>
   /** P8（1.7.0）：主题与会话运行态（GET /runtime 原型）。 */
   runtime(): Promise<RuntimeView>
+  /** P8（1.8.0）：收件箱「通知」标签的数据（GET /notifications 原型）。 */
+  notifications(): Promise<NotificationsView>
+  /** P8：计划时间线（GET /plans/:planId/timeline 原型），甘特用它叠加阻塞 / 等审批 / 空闲区间。 */
+  planTimeline(planId: string): Promise<PlanTimeline>
   resolveInbox(itemId: string, actionId: string, note: string): Promise<void>
   /** 提交补丁（actor planner）：直接应用或变成待批准提案。 */
   submitPatch(patch: PlanPatch): Promise<SubmitPatchResult>
@@ -1273,6 +1281,28 @@ export function createLiveCore(
       return runtimeView({ now: ports.clock.now(), projection, topics: topicList, sessions, events })
     },
 
+    async notifications() {
+      const [projection, topicList, events] = await Promise.all([
+        store.snapshot(),
+        topics.list(),
+        ports.events.read(),
+      ])
+      return notificationsView({ events, projection, topics: topicList })
+    },
+    async planTimeline(planId) {
+      const [projection, events] = await Promise.all([store.snapshot(), ports.events.read()])
+      const plan = projection.plans.get(planId)
+      if (plan === undefined) throw new Error(`计划不存在：${planId}`)
+      return planTimeline({
+        now: ports.clock.now(),
+        plan,
+        features: [...projection.features.values()],
+        tasks: [...projection.tasks.values()],
+        assignments: [...projection.assignments.values()],
+        events,
+      })
+    },
+
     async resolveInbox(itemId, actionId, note) {
       // 补丁提案的批准 / 驳回走 plan-submit，不走通用收件箱处置器。
       if (actionId === 'apply_patch' || actionId === 'reject_patch') {
@@ -1388,10 +1418,17 @@ export function createLiveCore(
 export interface LiveProjectionState {
   readonly projection: Projection
   readonly runtime: RuntimeView | null
+  /** 当前计划的甘特叠加区间；首屏与 snapshot 一起取，loaded 之前就绪。 */
+  readonly timeline: PlanTimeline | null
   readonly loaded: boolean
 }
 
-const INITIAL_LIVE_STATE: LiveProjectionState = { projection: EMPTY_PROJECTION, runtime: null, loaded: false }
+const INITIAL_LIVE_STATE: LiveProjectionState = {
+  projection: EMPTY_PROJECTION,
+  runtime: null,
+  timeline: null,
+  loaded: false,
+}
 
 /**
  * 面板的本地投影：收到 hello 后拉一次快照，之后用 projectEvents 折叠推送来的领域事件。
@@ -1407,10 +1444,11 @@ export function useLivePanel(stream: SimulatedEventStream, live: LiveCore | null
     let loaded = false
     let projection = EMPTY_PROJECTION
     let runtime: RuntimeView | null = null
+    let timeline: PlanTimeline | null = null
     let pending: DomainEvent[] = []
 
     const publish = (): void => {
-      setState({ projection, runtime, loaded })
+      setState({ projection, runtime, timeline, loaded })
     }
 
     const refreshRuntime = (): void => {
@@ -1423,6 +1461,27 @@ export function useLivePanel(stream: SimulatedEventStream, live: LiveCore | null
         },
         (error: unknown) => {
           console.error('live 运行态加载失败', error)
+        },
+      )
+    }
+
+    const refreshTimeline = (): void => {
+      const plan = pickPlan(projection)
+      const targetSeq = projection.seq
+      if (plan === null) {
+        timeline = null
+        publish()
+        return
+      }
+      void core.planTimeline(plan.planId).then(
+        (nextTimeline) => {
+          // 投影又前进了就等下一轮刷新，避免把旧时间线盖到新画面上。
+          if (disposed || targetSeq !== projection.seq) return
+          timeline = nextTimeline
+          publish()
+        },
+        (error: unknown) => {
+          console.error('live 计划时间线加载失败', error)
         },
       )
     }
@@ -1448,16 +1507,29 @@ export function useLivePanel(stream: SimulatedEventStream, live: LiveCore | null
       projection = next
       publish()
       refreshRuntime()
+      refreshTimeline()
     }
 
     function load(): void {
       loaded = false
       pending = []
       void Promise.all([core.snapshot(), core.runtime()]).then(
-        ([snapshot, nextRuntime]) => {
+        async ([snapshot, nextRuntime]) => {
           if (disposed) return
-          projection = projectionFromSnapshot(snapshot)
+          const nextProjection = projectionFromSnapshot(snapshot)
+          const plan = pickPlan(nextProjection)
+          let nextTimeline: PlanTimeline | null = null
+          if (plan !== null) {
+            try {
+              nextTimeline = await core.planTimeline(plan.planId)
+            } catch (error) {
+              console.error('live 计划时间线加载失败', error)
+            }
+          }
+          if (disposed) return
+          projection = nextProjection
           runtime = nextRuntime
+          timeline = nextTimeline
           loaded = true
           publish()
           const buffered = pending
