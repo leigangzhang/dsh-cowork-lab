@@ -1,19 +1,18 @@
 /**
- * DAG 视图（P3，Claude 写）：React Flow 只当引擎（画布、平移缩放、边、键盘选中），节点外观和颜色由我们的类与
- * --cwk-* token 画；布局来自核心 dagLayout（层 = 最长前驱链，层内按 Feature、任务顺序），不用 React Flow 的布局。
+ * DAG 视图（P3，按 PlanDag.dc.html 对齐）：React Flow 只当引擎（画布、平移缩放、边、键盘选中），
+ * 泳道、节点、边与右侧详情栏的外观由我们的类与 --cwk-* / --cwl-* token 画；布局来自核心 dagLayout。
  *
- * - 节点：任务号 + 状态 Chip，一行标题，一行观测（活跃耗时 · token）。边：任务依赖实线，Feature 依赖虚线。
- * - 选中节点：底部详情条显示单个任务的运行观测（会话、开工、完成、耗时、token 已用 / 预计、派发次数、前驱）；
- *   与选中节点相连的边高亮。点空白处或「关闭」取消选中。没有选中时详情条显示整个计划的一句提示。
- * - 不可拖动、不可连线；视口由我们按画布宽度自己算（缩放 ≤ 1、整图居中），不用 React Flow 的 fitView
- *   （它在首帧量尺寸前后不稳定，截图会漂）；用户平移缩放后保留，画布尺寸变了再重算。
- * - 补丁预览（P5）：计划有待批准的补丁提案时，画布上方一条补丁条（原因、增删改计数、预览开关、批准 / 驳回）。
- *   预览打开时按 patchOverlay 叠加：新增节点虚线绿框、改动节点黄框、取消节点变淡加删除线；新增的边绿色、删掉的边红色虚线。
- *   批准 / 驳回走收件箱同一个条目的 apply_patch / reject_patch。新增任务还没有观测，节点和详情条显示「补丁新增」。
+ * - 泳道：每条 Feature 一行（含主题名），节点按 dagLayout 层级横向排布。
+ * - 节点：148×64 卡片，左侧 16×16 状态图标，右侧两行（任务号 + 标题 / 状态与进度或耗时）。
+ * - 选中节点：右侧详情栏展示开工、心跳、上下文、本任务 token、合并队列、依赖、写集合与底部入口。
+ *   按 Escape 或点空白处取消选中。
+ * - 补丁预览（P5）：头部「补丁 vN 预览」按钮切换；打开时显示补丁条并叠加增删改节点与边。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Handle,
+  MarkerType,
   Position,
   ReactFlow,
   type Edge,
@@ -21,7 +20,7 @@ import {
   type NodeProps,
   type Viewport,
 } from '@xyflow/react'
-import { DEFAULT_RUN_PARAMS } from '../../../src/protocol/index.ts'
+import { DEFAULT_RUN_PARAMS, type FeatureId, type IsoTime, type TaskStatus } from '../../../src/protocol/index.ts'
 import { dagLayout, effectiveRunParams, taskEstimateMinutes, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
 import { openWorkItem } from '../host/host-sim.ts'
 import { patchOverlay, type NodeDiff } from './patch-preview.ts'
@@ -30,10 +29,10 @@ import { Chip } from '../shared/ui/chip.tsx'
 import {
   formatClock,
   formatMinutes,
-  formatTokens,
+  taskListDisplay,
   TASK_STATUS_LABEL,
-  TASK_STATUS_TONE,
   type PlanViewData,
+  type TaskListDisplay,
 } from './plan-view-data.ts'
 
 export interface PlanDagProps {
@@ -42,15 +41,8 @@ export interface PlanDagProps {
   readonly focusTaskId?: string | null
   readonly focusNonce?: number
   readonly onFocusInbox?: (itemId: string) => void
+  readonly headerSlot?: HTMLDivElement | null
 }
-
-const DAG_LEGEND = [
-  { tone: 'ok', label: '已完成' },
-  { tone: 'accent', label: '运行中' },
-  { tone: 'model', label: '待你审核' },
-  { tone: 'danger', label: '异常' },
-  { tone: 'neutral', label: '排队' },
-] as const
 
 const DIFF_LABEL: Readonly<Record<NodeDiff, string>> = { added: '补丁新增', changed: '补丁修改', removed: '补丁取消' }
 
@@ -59,52 +51,153 @@ function patchTitle(reason: string): string {
   return line === '' ? '未说明原因' : line
 }
 
-const NODE_W = 184
-const NODE_H = 76
-const GAP_X = 56
-const GAP_Y = 16
-const PAD = 24
+function relativeUpdate(at: IsoTime | null, now: IsoTime): string {
+  if (at === null) return '—'
+  const minutes = (Date.parse(now) - Date.parse(at)) / 60_000
+  if (!Number.isFinite(minutes)) return '—'
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${Math.round(minutes)} 分钟前`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`
+  return `${Math.floor(minutes / (24 * 60))} 天前`
+}
+
+function formatChineseTokens(tokens: number | null): string {
+  if (tokens === null) return '—'
+  if (tokens >= 10_000) {
+    const wan = tokens / 10_000
+    return Number.isInteger(wan) ? `${wan} 万` : `${wan.toFixed(1)} 万`
+  }
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`
+  return String(tokens)
+}
+
+function progressPercent(obs: TaskObservation): number | null {
+  if (obs.status === 'done') return 100
+  if (obs.activeMinutes === null || obs.estimateMinutes <= 0) return null
+  return Math.max(0, Math.min(100, Math.round((obs.activeMinutes / obs.estimateMinutes) * 100)))
+}
+
+const NODE_W = 148
+const NODE_H = 64
+const COL_STRIDE = 200
+const NODE_X_OFFSET = 4
+const LANE_TOP_PAD = 32
+const LANE_BOTTOM_PAD = 16
+const SUBROW_GAP = 12
+const LANE_GAP = 8
+const MIN_LANE_W = 756
 
 type TaskNodeData = {
   readonly obs: TaskObservation
+  readonly display: TaskListDisplay
+  readonly metaText: string
+  readonly progressPct: number | null
   readonly dim: boolean
   readonly diff: NodeDiff | null
   readonly critical: boolean
 }
+type LaneNodeData = {
+  readonly label: string
+}
 type TaskNode = Node<TaskNodeData, 'task'>
+type LaneNode = Node<LaneNodeData, 'lane'>
+type DagFlowNode = TaskNode | LaneNode
+
+function StatusIcon({ status, tone }: { readonly status: TaskStatus; readonly tone: TaskListDisplay['tone'] }): ReactElement {
+  if (status === 'done') {
+    return (
+      <svg className="cwl-dag-node-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" fill="var(--cwl-dot-ok)" />
+        <path d="M7 12.5l3 3 7-7" stroke="var(--cwk-surface)" strokeWidth="2.4" fill="none" strokeLinecap="round" />
+      </svg>
+    )
+  }
+  if (tone === 'accent') {
+    return (
+      <svg className="cwl-dag-node-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" stroke="var(--cwl-selected)" strokeWidth="3" fill="none" />
+        <path d="M12 3a9 9 0 0 1 9 9" stroke="var(--cwk-accent)" strokeWidth="3" fill="none" strokeLinecap="round" />
+      </svg>
+    )
+  }
+  if (tone === 'danger' || tone === 'model') {
+    return (
+      <svg className="cwl-dag-node-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" fill="var(--cwl-dot-danger)" />
+        <path d="M12 7v6M12 16.5v.5" stroke="var(--cwk-surface)" strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+    )
+  }
+  if (tone === 'warn') {
+    return (
+      <svg className="cwl-dag-node-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" fill="var(--cwl-dot-warn)" />
+        <path d="M12 7v5l3 2" stroke="var(--cwk-surface)" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+      </svg>
+    )
+  }
+  return (
+    <svg className="cwl-dag-node-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" stroke="var(--cwl-dot-idle)" strokeWidth="2" strokeDasharray="3 3" fill="none" />
+    </svg>
+  )
+}
+
+function LaneNodeView({ data }: NodeProps<LaneNode>): ReactElement {
+  return (
+    <div className="cwl-dag-lane" aria-hidden="true">
+      <div className="cwl-dag-lane-label">{data.label}</div>
+    </div>
+  )
+}
 
 function TaskNodeView({ data, selected }: NodeProps<TaskNode>): ReactElement {
-  const { obs } = data
+  const { obs, display, metaText, progressPct } = data
+  const isQueued = obs.status === 'pending' || obs.status === 'ready'
+  const metaTone = data.diff !== null
+    ? 'neutral'
+    : display.running
+      ? 'accent'
+      : display.tone === 'danger'
+        ? 'danger'
+        : display.tone === 'warn'
+          ? 'warn'
+          : 'neutral'
+  const barStyle: CSSProperties | undefined = display.running && progressPct !== null && data.diff === null
+    ? {
+        background: `linear-gradient(var(--cwk-accent), var(--cwk-accent)) left bottom / ${progressPct}% 3px no-repeat, var(--cwk-surface)`,
+      }
+    : undefined
+
   return (
     <div
       className="cwl-dag-node"
+      style={barStyle}
       data-testid={`dag-node-${obs.taskId}`}
       data-status={obs.status}
-      data-tone={TASK_STATUS_TONE[obs.status]}
+      data-tone={display.tone}
+      data-queued={isQueued ? 'true' : undefined}
       data-selected={selected ? 'true' : undefined}
       data-dim={data.dim ? 'true' : undefined}
       data-diff={data.diff ?? undefined}
       data-critical={data.critical ? 'true' : undefined}
     >
       <Handle type="target" position={Position.Left} isConnectable={false} className="cwl-dag-handle" />
-      <div className="cwl-dag-node-h">
-        <span className="cwl-dag-node-id">{obs.taskId}</span>
-        <Chip className="cwl-chip" tone={TASK_STATUS_TONE[obs.status]}>
-          {TASK_STATUS_LABEL[obs.status]}
-        </Chip>
-      </div>
-      <div className="cwl-dag-node-title" title={obs.title}>
-        {obs.title}
-      </div>
-      <div className="cwl-dag-node-meta">
-        {data.diff === null ? `${formatMinutes(obs.activeMinutes)} · ${formatTokens(obs.tokens)}` : DIFF_LABEL[data.diff]}
-      </div>
+      <StatusIcon status={obs.status} tone={display.tone} />
+      <span className="cwl-dag-node-text">
+        <span className="cwl-dag-node-title" title={`${obs.taskId} ${obs.title}`}>
+          {obs.taskId} {obs.title}
+        </span>
+        <span className="cwl-dag-node-meta" data-tone={metaTone}>
+          {metaText}
+        </span>
+      </span>
       <Handle type="source" position={Position.Right} isConnectable={false} className="cwl-dag-handle" />
     </div>
   )
 }
 
-const NODE_TYPES = { task: TaskNodeView }
+const NODE_TYPES = { task: TaskNodeView, lane: LaneNodeView }
 
 const NODE_HANDLES = [
   { type: 'target' as const, position: Position.Left, x: 0, y: NODE_H / 2, width: 1, height: 1 },
@@ -117,16 +210,19 @@ export function PlanDag({
   focusTaskId = null,
   focusNonce = 0,
   onFocusInbox,
+  headerSlot = null,
 }: PlanDagProps): ReactElement {
   const [selected, setSelected] = useState<string | null>(null)
-  const [previewOn, setPreviewOn] = useState(true)
-  const [highlightCritical, setHighlightCritical] = useState(false)
+  const [previewOn, setPreviewOn] = useState(false)
+  const [highlightCritical, setHighlightCritical] = useState(true)
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
   const { proposal } = data
+
   useEffect(() => {
     if (focusNonce > 0 && focusTaskId !== null) setSelected(focusTaskId)
   }, [focusTaskId, focusNonce])
+
   const overlay = useMemo(
     () => (proposal === null ? null : patchOverlay(data.features, data.tasks, proposal)),
     [data.features, data.tasks, proposal],
@@ -147,6 +243,7 @@ export function PlanDag({
     }
     return map
   }, [preds, tasks])
+
   const criticalSet = useMemo(() => new Set(data.criticalPath), [data.criticalPath])
   const criticalEdges = useMemo(() => {
     const set = new Set<string>()
@@ -155,9 +252,9 @@ export function PlanDag({
     }
     return set
   }, [data.criticalPath])
+
   const observations = useMemo(() => {
     const map = new Map(data.observation.tasks.map((obs) => [obs.taskId, obs]))
-    // 补丁新增的任务还没有观测：按任务本身补一条空观测。
     for (const task of tasks) {
       if (map.has(task.taskId)) continue
       map.set(task.taskId, {
@@ -179,11 +276,11 @@ export function PlanDag({
     }
     return map
   }, [data.observation, tasks])
-  const utcOffset = effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params.utcOffsetMinutes
+
+  const runParams = useMemo(() => effectiveRunParams(DEFAULT_RUN_PARAMS, data.plan).params, [data.plan])
+  const utcOffset = runParams.utcOffsetMinutes
   const current = selected === null ? null : (observations.get(selected) ?? null)
 
-  // 与选中节点相连的任务（含自己）；其余节点变淡。
-  // 预览时边取叠加结果（含删掉的边），否则取布局的边。
   const drawnEdges = useMemo(
     () => shown?.edges ?? layout.edges.map((edge) => ({ ...edge, diff: 'kept' as const })),
     [shown, layout.edges],
@@ -198,21 +295,118 @@ export function PlanDag({
     return set
   }, [drawnEdges, selected])
 
-  const nodes: TaskNode[] = layout.nodes.flatMap((node) => {
+  // 按 Feature 建泳道，每条泳道内按层级排布；同泳道同层级有多个任务时纵向展开。
+  const { laneNodes, taskPositions, graphW, graphH } = useMemo(() => {
+    const orderedFeatureIds: FeatureId[] = features.map((f) => f.featureId)
+    const featureTitleById = new Map(features.map((f) => [f.featureId, f.title]))
+    for (const node of layout.nodes) {
+      if (!featureTitleById.has(node.featureId)) {
+        orderedFeatureIds.push(node.featureId)
+        featureTitleById.set(node.featureId, node.featureId)
+      }
+    }
+
+    // 无前驱且所有后继都在第 2 层的根节点右移一列，贴近其后继并与同汇合点的兄弟前驱对齐。
+    const layerByTask = new Map(layout.nodes.map((node) => [node.taskId, node.layer]))
+    const colOf = (node: (typeof layout.nodes)[number]): number => {
+      if (node.layer !== 0) return node.layer
+      const next = succs.get(node.taskId) ?? []
+      if (next.length === 0) return 0
+      let minSuccLayer = Infinity
+      for (const id of next) {
+        const l = layerByTask.get(id)
+        if (l !== undefined && l < minSuccLayer) minSuccLayer = l
+      }
+      return minSuccLayer === 2 ? 1 : 0
+    }
+
+    const cellsByFeature = new Map<FeatureId, Map<number, string[]>>()
+    for (const fid of orderedFeatureIds) cellsByFeature.set(fid, new Map())
+    for (const node of layout.nodes) {
+      const byCol = cellsByFeature.get(node.featureId)!
+      const col = colOf(node)
+      const list = byCol.get(col) ?? []
+      list.push(node.taskId)
+      byCol.set(col, list)
+    }
+
+    const width = Math.max(MIN_LANE_W, layout.layers * COL_STRIDE - (COL_STRIDE - NODE_W - NODE_X_OFFSET * 2))
+    const lanes: LaneNode[] = []
+    const positions = new Map<string, { x: number; y: number }>()
+    let cursorY = 0
+
+    for (const fid of orderedFeatureIds) {
+      const byCol = cellsByFeature.get(fid)!
+      let maxRows = 1
+      for (const list of byCol.values()) {
+        if (list.length > maxRows) maxRows = list.length
+      }
+      const laneH = LANE_TOP_PAD + maxRows * NODE_H + (maxRows - 1) * SUBROW_GAP + LANE_BOTTOM_PAD
+      const title = featureTitleById.get(fid) ?? fid
+      const topic = data.topicByFeature.get(fid)
+      const label = topic === undefined ? title : `${title} · 主题「${topic.title}」`
+      lanes.push({
+        id: `lane-${fid}`,
+        type: 'lane',
+        position: { x: 0, y: cursorY },
+        data: { label },
+        width,
+        height: laneH,
+        draggable: false,
+        selectable: false,
+        focusable: false,
+        connectable: false,
+      })
+      for (const [col, taskIds] of byCol.entries()) {
+        taskIds.forEach((taskId, rowIndex) => {
+          positions.set(taskId, {
+            x: NODE_X_OFFSET + col * COL_STRIDE,
+            y: cursorY + LANE_TOP_PAD + rowIndex * (NODE_H + SUBROW_GAP),
+          })
+        })
+      }
+      cursorY += laneH + LANE_GAP
+    }
+
+    const totalH = Math.max(160, cursorY > 0 ? cursorY - LANE_GAP : 0)
+    return { laneNodes: lanes, taskPositions: positions, graphW: width, graphH: totalH }
+  }, [features, layout.nodes, layout.layers, succs, data.topicByFeature])
+
+  const taskNodes: TaskNode[] = layout.nodes.flatMap((node) => {
     const obs = observations.get(node.taskId)
-    if (obs === undefined) return []
+    const pos = taskPositions.get(node.taskId)
+    if (obs === undefined || pos === undefined) return []
+    const pendingInbox = data.pendingInboxByTask.get(node.taskId) ?? null
+    const display = taskListDisplay(obs.status, pendingInbox)
+    const diff = shown?.nodes.get(node.taskId) ?? null
+    const pct = progressPercent(obs)
+    let metaText: string
+    if (diff !== null) {
+      metaText = DIFF_LABEL[diff]
+    } else if (obs.status === 'done') {
+      metaText = `${display.label} · ${formatMinutes(obs.activeMinutes)}`
+    } else if (display.running) {
+      metaText = pct === null ? display.label : `${display.label} · ${pct}%`
+    } else if (obs.status === 'suspect') {
+      const idleMin = pendingInbox !== null
+        ? Math.max(0, Math.round((Date.parse(data.now) - Date.parse(pendingInbox.createdAt)) / 60_000))
+        : obs.activeMinutes
+      metaText = idleMin === null ? display.label : `${display.label} · ${formatMinutes(idleMin)}`
+    } else if (obs.status === 'pending' || obs.status === 'ready') {
+      metaText = `${display.label} · 约 ${formatMinutes(obs.estimateMinutes)}`
+    } else {
+      metaText = display.label
+    }
+
     const onCritical = highlightCritical && criticalSet.has(node.taskId)
-    const dim = linked !== null
-      ? !linked.has(node.taskId)
-      : (highlightCritical && criticalSet.size > 0 && !criticalSet.has(node.taskId))
+    const dim = linked !== null && !linked.has(node.taskId)
     return [{
       id: node.taskId,
       type: 'task' as const,
-      position: { x: PAD + node.layer * (NODE_W + GAP_X), y: PAD + node.order * (NODE_H + GAP_Y) },
-      data: { obs, dim, diff: shown?.nodes.get(node.taskId) ?? null, critical: onCritical },
+      position: pos,
+      data: { obs, display, metaText, progressPct: pct, dim, diff, critical: onCritical },
       width: NODE_W,
       height: NODE_H,
-      // 手柄位置直接给出（左中、右中），边不再依赖节点被测量；测量与投影更新赛跑时边会偶尔画不出来（P7 修偶发失败）。
       handles: NODE_HANDLES,
       selected: node.taskId === selected,
       draggable: false,
@@ -220,25 +414,33 @@ export function PlanDag({
       ariaLabel: `${node.taskId} ${obs.title} ${TASK_STATUS_LABEL[obs.status]}`,
     }]
   })
+
+  const nodes: DagFlowNode[] = [...laneNodes, ...taskNodes]
+
   const edges: Edge[] = drawnEdges.map((edge) => {
     const edgeKey = `${edge.from}->${edge.to}`
-    const hot = selected !== null && (edge.from === selected || edge.to === selected)
-    const crit = highlightCritical && criticalEdges.has(edgeKey)
+    const crit = highlightCritical && criticalEdges.has(edgeKey) && edge.diff === 'kept'
     const diff = edge.diff === 'kept' ? '' : ` cwl-dag-edge-${edge.diff}`
+    const markerColor = edge.diff === 'added'
+      ? 'var(--cwk-success)'
+      : edge.diff === 'removed'
+        ? 'var(--cwk-danger)'
+        : crit
+          ? 'var(--cwk-accent)'
+          : 'var(--cwl-edge)'
     return {
       id: edgeKey,
       source: edge.from,
       target: edge.to,
-      className: `cwl-dag-edge cwl-dag-edge-${edge.via}${diff}${hot ? ' cwl-dag-edge-hot' : ''}${crit ? ' cwl-dag-edge-critical' : ''}`,
+      type: 'step',
+      markerEnd: { type: MarkerType.ArrowClosed, width: 10, height: 10, color: markerColor },
+      className: `cwl-dag-edge cwl-dag-edge-${edge.via}${diff}${crit ? ' cwl-dag-edge-critical' : ''}`,
       selectable: false,
       focusable: false,
     }
   })
 
-  const rows = layout.nodes.reduce((max, node) => Math.max(max, node.order + 1), 0)
-  const graphW = PAD * 2 + layout.layers * (NODE_W + GAP_X) - GAP_X
-  const graphH = PAD * 2 + rows * (NODE_H + GAP_Y) - GAP_Y
-  const height = Math.min(420, Math.max(160, graphH))
+  const height = Math.min(440, Math.max(160, graphH))
 
   const fitGraph = useCallback((): void => {
     const element = canvasRef.current
@@ -249,7 +451,6 @@ export function PlanDag({
     setViewport({ x: (width - graphW * zoom) / 2, y: (height - graphH * zoom) / 2, zoom })
   }, [graphW, graphH, height])
 
-  // 整图放进画布：缩放 ≤ 1，居中。画布尺寸或图变化时重算。
   useEffect(() => {
     const element = canvasRef.current
     if (element === null) return
@@ -278,11 +479,77 @@ export function PlanDag({
   const currentTask = current === null ? null : (tasks.find((task) => task.taskId === current.taskId) ?? null)
   const currentWorkItem = currentTask?.workItemId ?? null
   const currentInbox = current === null ? null : (data.pendingInboxByTask.get(current.taskId) ?? null)
+  const currentDisplay = current === null ? null : taskListDisplay(current.status, currentInbox)
+  const currentTopic = current === null ? null : (data.topicByFeature.get(current.featureId) ?? null)
   const currentDiff = current === null ? null : (shown?.nodes.get(current.taskId) ?? null)
   const currentPreds = current === null ? [] : (preds.get(current.taskId) ?? []).map((p) => p.taskId)
   const currentSuccs = current === null ? [] : (succs.get(current.taskId) ?? [])
+  const currentPct = current === null ? null : progressPercent(current)
+  const mergeQueueIndex = current !== null && current.status === 'merge_ready'
+    ? tasks.filter((t) => t.status === 'merge_ready').findIndex((t) => t.taskId === current.taskId)
+    : -1
 
-  const patchBar = proposal === null || overlay === null ? null : (
+  const headerControls = (
+    <div className="cwl-dag-controls" data-testid="dag-toolbar">
+      <button
+        type="button"
+        className="cwl-dag-chip cwl-dag-chip-critical"
+        data-testid="dag-critical-toggle"
+        aria-pressed={highlightCritical}
+        disabled={data.criticalPath.length === 0}
+        onClick={() => setHighlightCritical((on) => !on)}
+      >
+        <span className="cwl-dag-crit-bar" aria-hidden="true" />
+        <span data-testid="plan-critical-path">关键路径</span>
+      </button>
+      {proposal === null ? null : (
+        <button
+          type="button"
+          className="cwl-dag-chip cwl-dag-chip-patch"
+          data-testid="dag-patch-preview-toggle"
+          aria-pressed={previewOn}
+          onClick={() => setPreviewOn((on) => !on)}
+        >
+          补丁 v{proposal.patch.baseRev + 1} 预览
+        </button>
+      )}
+      <div className="cwl-dag-zoom" role="group" aria-label="画布缩放">
+        <button
+          type="button"
+          className="cwl-dag-zoom-btn"
+          data-testid="dag-zoom-out"
+          aria-label="缩小"
+          disabled={viewport.zoom <= 0.4}
+          onClick={() => zoomBy(-0.15)}
+        >
+          −
+        </button>
+        <span className="cwl-dag-zoom-pct" data-testid="dag-zoom-pct">
+          {Math.round(viewport.zoom * 100)}%
+        </span>
+        <button
+          type="button"
+          className="cwl-dag-zoom-btn"
+          data-testid="dag-zoom-in"
+          aria-label="放大"
+          disabled={viewport.zoom >= 1.5}
+          onClick={() => zoomBy(0.15)}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="cwl-dag-zoom-btn"
+          data-testid="dag-zoom-fit"
+          onClick={fitGraph}
+        >
+          适应
+        </button>
+      </div>
+    </div>
+  )
+
+  const patchBar = !previewOn || proposal === null || overlay === null ? null : (
     <div className="cwl-dag-patch" data-testid="dag-patch" role="group" aria-label="待批准的补丁">
       <Chip className="cwl-chip" tone="warn">待批准</Chip>
       <span className="cwl-dag-patch-title" title={proposal.patch.reason}>补丁：{patchTitle(proposal.patch.reason)}</span>
@@ -296,7 +563,7 @@ export function PlanDag({
         ariaPressed={previewOn}
         onClick={() => setPreviewOn((on) => !on)}
       >
-        {previewOn ? '隐藏预览' : '预览补丁'}
+        隐藏预览
       </Button>
       {onResolveInbox === undefined ? null : (
         <>
@@ -336,180 +603,214 @@ export function PlanDag({
     }
   }
 
+  const subtitle = current === null
+    ? ''
+    : currentTopic === null
+      ? (criticalSet.has(current.taskId) ? '关键路径' : '')
+      : [
+          `主题「${currentTopic.title}」`,
+          ...(currentTopic.resumeCount > 0 ? [`续 ${currentTopic.resumeCount}`] : []),
+          ...(criticalSet.has(current.taskId) ? ['关键路径'] : []),
+        ].reduce((acc, part, idx) => (idx === 0 ? part : idx === 1 ? `${acc}· ${part}` : `${acc} · ${part}`), '')
+
+  const contextText = currentTopic !== null && currentTopic.contextTokens !== null && currentTopic.contextWindow !== null && currentTopic.contextWindow > 0
+    ? `${Math.round((currentTopic.contextTokens / currentTopic.contextWindow) * 100)}% · 轮换线 ${Math.round(runParams.rotation.softTokens / 1000)}k`
+    : '—'
+
   return (
     <div className="cwl-dag" data-testid="plan-dag" onKeyDown={onKeyDown}>
-      <div className="cwl-dag-toolbar" data-testid="dag-toolbar">
-        <Button
-          variant="secondary"
-          className="cwl-btn cwl-dag-tool-btn"
-          testId="dag-critical-toggle"
-          ariaPressed={highlightCritical}
-          disabled={data.criticalPath.length === 0}
-          onClick={() => setHighlightCritical((on) => !on)}
-        >
-          <span data-testid="plan-critical-path">关键路径</span>
-        </Button>
-        <div className="cwl-dag-zoom" role="group" aria-label="画布缩放">
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-dag-tool-btn"
-            testId="dag-zoom-out"
-            ariaLabel="缩小"
-            disabled={viewport.zoom <= 0.4}
-            onClick={() => zoomBy(-0.15)}
-          >
-            −
-          </Button>
-          <span className="cwl-dag-zoom-pct" data-testid="dag-zoom-pct">
-            {Math.round(viewport.zoom * 100)}%
-          </span>
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-dag-tool-btn"
-            testId="dag-zoom-in"
-            ariaLabel="放大"
-            disabled={viewport.zoom >= 1.5}
-            onClick={() => zoomBy(0.15)}
-          >
-            +
-          </Button>
-          <Button
-            variant="secondary"
-            className="cwl-btn cwl-dag-tool-btn"
-            testId="dag-zoom-fit"
-            onClick={fitGraph}
-          >
-            适应
-          </Button>
-        </div>
-      </div>
+      {headerSlot !== null ? createPortal(headerControls, headerSlot) : headerControls}
       {patchBar}
-      <div className="cwl-dag-canvas" style={{ height }} data-testid="dag-canvas" ref={canvasRef}>
-        <ReactFlow<TaskNode, Edge>
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={NODE_TYPES}
-          nodesDraggable={false}
-          nodesConnectable={false}
-          elementsSelectable
-          edgesFocusable={false}
-          viewport={viewport}
-          onViewportChange={setViewport}
-          minZoom={0.4}
-          maxZoom={1.5}
-          zoomOnScroll={false}
-          panOnScroll
-          preventScrolling={false}
-          proOptions={{ hideAttribution: true }}
-          onNodeClick={(_event, node) => setSelected(node.id)}
-          onPaneClick={() => setSelected(null)}
-          onSelectionChange={({ nodes: picked }) => {
-            if (picked.length > 0) setSelected(picked[0]!.id)
-          }}
-        />
-      </div>
-      <div className="cwl-dag-legend" data-testid="dag-legend">
-        {DAG_LEGEND.map((item) => (
-          <span className="cwl-dag-legend-item" key={item.tone}>
-            <span className="cwl-dag-legend-dot" data-tone={item.tone} aria-hidden="true" />
-            {item.label}
-          </span>
-        ))}
-        <span className="cwl-dag-legend-note">行 = Feature，列 = 依赖层级</span>
-      </div>
-      {current === null ? (
-        <p className="cwl-dag-hint" data-testid="dag-detail-empty">
-          {shown === null
-            ? '选中一个任务查看运行观测。实线是任务依赖，虚线是 Feature 依赖。'
-            : '补丁预览：绿色是新增，黄色是修改，红色是取消的任务和删掉的依赖。批准前计划不变。'}
-        </p>
-      ) : (
-        <section className="cwl-dag-detail" data-testid="dag-detail" aria-label={`${current.taskId} 运行观测`}>
-          <div className="cwl-dag-detail-h">
-            <span className="cwl-dag-node-id">{current.taskId}</span>
-            <span className="cwl-dag-detail-title">{current.title}</span>
-            <Chip className="cwl-chip" tone={TASK_STATUS_TONE[current.status]}>
-              {TASK_STATUS_LABEL[current.status]}
-            </Chip>
-            {criticalSet.has(current.taskId) ? (
-              <Chip className="cwl-chip" tone="warn">关键路径</Chip>
-            ) : null}
-            {currentDiff === null ? null : (
-              <Chip className="cwl-chip" tone={currentDiff === 'removed' ? 'danger' : currentDiff === 'added' ? 'ok' : 'warn'}>
-                {DIFF_LABEL[currentDiff]}
-              </Chip>
-            )}
-            {currentInbox !== null && onFocusInbox !== undefined ? (
-              <Button
-                className="cwl-btn"
-                variant="secondary"
-                testId="dag-open-inbox"
-                onClick={() => onFocusInbox(currentInbox.itemId)}
-              >
-                去收件箱
-              </Button>
-            ) : null}
-            {currentWorkItem === null ? null : (
-              <Button
-                className="cwl-btn"
-                variant="secondary"
-                testId="dag-open-work-item"
-                onClick={() => openWorkItem(currentWorkItem, current.title)}
-              >
-                打开文档
-              </Button>
-            )}
-            <Button className="cwl-btn" variant="ghost" testId="dag-detail-close" onClick={() => setSelected(null)}>
-              关闭
-            </Button>
+      <div className="cwl-dag-body">
+        <div className="cwl-dag-main">
+          <div className="cwl-dag-canvas" style={{ height }} data-testid="dag-canvas" ref={canvasRef}>
+            <ReactFlow<DagFlowNode, Edge>
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={NODE_TYPES}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              elementsSelectable
+              edgesFocusable={false}
+              viewport={viewport}
+              onViewportChange={setViewport}
+              minZoom={0.4}
+              maxZoom={1.5}
+              zoomOnScroll={false}
+              panOnScroll
+              preventScrolling={false}
+              proOptions={{ hideAttribution: true }}
+              onNodeClick={(_event, node) => {
+                if (node.type === 'task') setSelected(node.id)
+              }}
+              onPaneClick={() => setSelected(null)}
+              onSelectionChange={({ nodes: picked }) => {
+                const task = picked.find((n) => n.type === 'task')
+                if (task !== undefined) setSelected(task.id)
+              }}
+            />
           </div>
-          <dl className="cwl-dag-facts">
-            <Fact label="会话" value={current.sessionId ?? '—'} />
-            <Fact label="开工" value={formatClock(current.dispatchedAt, utcOffset)} />
-            <Fact label="完成" value={formatClock(current.finishedAt, utcOffset)} />
-            <Fact label="活跃耗时" value={formatMinutes(current.activeMinutes)} />
-            <Fact label="token" value={`${formatTokens(current.tokens)} / ${formatTokens(current.estimateTokens)}`} />
-            <Fact label="派发" value={`${current.attempts} 次`} />
-            <div className="cwl-dag-fact">
-              <dt>前驱</dt>
-              <dd className="cwl-dag-links">
-                {currentPreds.length === 0 ? '无' : currentPreds.map((id) => (
-                  <button key={id} type="button" className="cwl-dag-link" onClick={() => setSelected(id)}>
-                    ← {id}
-                  </button>
-                ))}
-              </dd>
+          <div className="cwl-dag-legend" data-testid="dag-legend">
+            <span className="cwl-dag-legend-item">
+              <svg className="cwl-dag-legend-svg" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" fill="var(--cwl-dot-ok)" />
+              </svg>
+              已完成
+            </span>
+            <span className="cwl-dag-legend-item">
+              <svg className="cwl-dag-legend-svg" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" stroke="var(--cwk-accent)" strokeWidth="3" fill="none" />
+              </svg>
+              运行中
+            </span>
+            <span className="cwl-dag-legend-item">
+              <svg className="cwl-dag-legend-svg" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" fill="var(--cwl-dot-danger)" />
+              </svg>
+              待你审核
+            </span>
+            <span className="cwl-dag-legend-item">
+              <svg className="cwl-dag-legend-svg" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" fill="var(--cwl-dot-warn)" />
+              </svg>
+              异常
+            </span>
+            <span className="cwl-dag-legend-item">
+              <svg className="cwl-dag-legend-svg" width="12" height="12" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" stroke="var(--cwl-dot-idle)" strokeWidth="2" strokeDasharray="3 3" fill="none" />
+              </svg>
+              排队
+            </span>
+            <span className="cwl-dag-legend-note">行 = Feature（一个主题），列 = 依赖层级</span>
+          </div>
+        </div>
+        {current === null || currentDisplay === null ? (
+          <aside className="cwl-dag-detail-pane" aria-label="选中任务">
+            <p className="cwl-dag-hint" data-testid="dag-detail-empty">
+              {shown === null
+                ? '选中一个任务查看运行观测。实线是任务依赖，虚线是 Feature 依赖。'
+                : '补丁预览：绿色是新增，黄色是修改，红色是取消的任务和删掉的依赖。批准前计划不变。'}
+            </p>
+          </aside>
+        ) : (
+          <aside className="cwl-dag-detail-pane" data-testid="dag-detail" aria-label="选中任务">
+            <div className="cwl-dag-detail-h">
+              <span className="cwl-dag-detail-title">{current.taskId} {current.title}</span>
+              <span className="cwl-dag-status-chip" data-tone={currentDisplay.tone}>
+                {currentDisplay.label}
+              </span>
+              {currentDiff === null ? null : (
+                <span
+                  className="cwl-dag-status-chip"
+                  data-tone={currentDiff === 'removed' ? 'danger' : currentDiff === 'added' ? 'ok' : 'warn'}
+                >
+                  {DIFF_LABEL[currentDiff]}
+                </span>
+              )}
             </div>
-            <div className="cwl-dag-fact">
-              <dt>后继</dt>
-              <dd className="cwl-dag-links">
-                {currentSuccs.length === 0 ? '无' : currentSuccs.map((id) => (
-                  <button key={id} type="button" className="cwl-dag-link" onClick={() => setSelected(id)}>
-                    → {id}
-                  </button>
-                ))}
-              </dd>
-            </div>
-            {currentTask !== null && currentTask.contract.inScope.length > 0 ? (
-              <div className="cwl-dag-fact cwl-dag-fact-wide">
-                <dt>写集合</dt>
-                <dd title={currentTask.contract.inScope.join(', ')}>
-                  {currentTask.contract.inScope.join('、')}
-                </dd>
+            {subtitle !== '' ? (
+              <div className="cwl-dag-detail-sub">{subtitle}</div>
+            ) : null}
+            {currentPct !== null ? (
+              <div className="cwl-dag-progress-track">
+                <div className="cwl-dag-progress-fill" style={{ width: `${currentPct}%` }} />
               </div>
             ) : null}
-          </dl>
-        </section>
-      )}
-    </div>
-  )
-}
-
-function Fact({ label, value }: { readonly label: string; readonly value: string }): ReactElement {
-  return (
-    <div className="cwl-dag-fact">
-      <dt>{label}</dt>
-      <dd>{value}</dd>
+            <div className="cwl-dag-kvs">
+              <div className="cwl-dag-kv">
+                <span className="cwl-dag-kv-label">开工</span>
+                <span className="cwl-dag-kv-val">
+                  {current.dispatchedAt === null
+                    ? '—'
+                    : `${formatClock(current.dispatchedAt, utcOffset)} · 已用 ${formatMinutes(current.activeMinutes)} / 估 ${formatMinutes(current.estimateMinutes)}`}
+                </span>
+              </div>
+              <div className="cwl-dag-kv">
+                <span className="cwl-dag-kv-label">心跳</span>
+                <span className="cwl-dag-kv-val">{relativeUpdate(current.lastProgressAt, data.now)}</span>
+              </div>
+              <div className="cwl-dag-kv">
+                <span className="cwl-dag-kv-label">上下文</span>
+                <span className="cwl-dag-kv-val">{contextText}</span>
+              </div>
+              <div className="cwl-dag-kv">
+                <span className="cwl-dag-kv-label">本任务 token</span>
+                <span className="cwl-dag-kv-val">{formatChineseTokens(current.tokens)}</span>
+              </div>
+              {mergeQueueIndex >= 0 ? (
+                <div className="cwl-dag-kv">
+                  <span className="cwl-dag-kv-label">合并队列</span>
+                  <span className="cwl-dag-kv-val">
+                    第 {mergeQueueIndex + 1} 位{currentTask?.contract.reviewPolicy === 'none' ? '' : ' · 评审已通过'}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+            <div className="cwl-dag-section-label">依赖</div>
+            <div className="cwl-dag-deps">
+              {currentPreds.length === 0 && currentSuccs.length === 0 ? (
+                <span className="cwl-dag-hint">无</span>
+              ) : (
+                <>
+                  {currentPreds.map((id) => (
+                    <button key={`p-${id}`} type="button" className="cwl-dag-dep-chip" onClick={() => setSelected(id)}>
+                      ← {id}
+                    </button>
+                  ))}
+                  {currentSuccs.map((id) => (
+                    <button key={`s-${id}`} type="button" className="cwl-dag-dep-chip" onClick={() => setSelected(id)}>
+                      → {id}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+            {currentTask !== null && currentTask.contract.inScope.length > 0 ? (
+              <>
+                <div className="cwl-dag-section-label">写集合</div>
+                <code className="cwl-dag-scope">
+                  {currentTask.contract.inScope.map((scope, index) => (
+                    <Fragment key={scope}>
+                      {index > 0 ? <br /> : null}
+                      {scope}
+                    </Fragment>
+                  ))}
+                </code>
+              </>
+            ) : null}
+            <div className="cwl-dag-footer-links">
+              <button type="button" className="cwl-dag-footer-link" disabled={current.sessionId === null}>
+                打开会话
+              </button>
+              {currentWorkItem === null ? null : (
+                <button
+                  type="button"
+                  className="cwl-dag-footer-link"
+                  data-testid="dag-open-work-item"
+                  onClick={() => openWorkItem(currentWorkItem, current.title)}
+                >
+                  契约（工作项）
+                </button>
+              )}
+              {current.status === 'done' || current.status === 'merge_ready' ? (
+                <button type="button" className="cwl-dag-footer-link">
+                  交接
+                </button>
+              ) : null}
+              {currentInbox !== null && onFocusInbox !== undefined ? (
+                <button
+                  type="button"
+                  className="cwl-dag-footer-link"
+                  data-testid="dag-open-inbox"
+                  onClick={() => onFocusInbox(currentInbox.itemId)}
+                >
+                  去收件箱
+                </button>
+              ) : null}
+            </div>
+          </aside>
+        )}
+      </div>
     </div>
   )
 }
