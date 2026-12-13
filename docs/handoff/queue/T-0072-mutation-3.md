@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: delivered
 writeSet: [src/core/plan-timeline.ts, src/core/generated-docs.ts, src/core/run-params.ts, src/core/activity.ts, src/core/document-tool.ts, src/core/orchestrator.ts, src/core/policy-check.ts, src/core/reconcile.ts, src/core/plan-projection.ts, tests/core/plan-timeline-mutation.test.ts, tests/core/generated-docs-mutation.test.ts, tests/core/run-params-mutation.test.ts, tests/core/activity-mutation.test.ts, tests/core/document-tool-mutation.test.ts, tests/core/orchestrator-mutation.test.ts, tests/core/policy-check-mutation.test.ts, tests/core/reconcile-mutation.test.ts, tests/core/plan-projection-mutation.test.ts, docs/handoff/mutation/T-0072.md]
 accept: [npm run check]
 dependsOn: []
@@ -49,5 +49,25 @@ DSH_MUTATION_CACHE="$PWD/.dsh-cowork/cache" node /Users/ray/Workspace/dsh-cowork
 - `npm run check` 全绿。
 
 ## 交付
+
+### 2026-12-13 第 1 轮
+
+**结果**：195 个存活变异全部落位——补行为测试杀死 127 个，登记等价 68 个，删除 0 个，测试债务 0 个。另复跑出 5 个 timeout 变异（循环条件被改成恒真，进程不终止），不属于原 195 个存活项，已在报告里单列。没有发现实现与规则不符，也没有改导出类型/签名。
+
+**改动**
+- 新增 9 个用例文件：`tests/core/plan-timeline-mutation.test.ts`、`generated-docs-mutation.test.ts`、`run-params-mutation.test.ts`、`activity-mutation.test.ts`、`document-tool-mutation.test.ts`、`orchestrator-mutation.test.ts`、`policy-check-mutation.test.ts`、`reconcile-mutation.test.ts`、`plan-projection-mutation.test.ts`。
+- 新增逐文件计数、等价逐条表与 timeout 说明：`docs/handoff/mutation/T-0072.md`。
+- 未删除源码，未改已有用例，未改 `tests/rules/`，未提交 git。
+
+**验收证据**
+- `npm run check`：typecheck 通过；tests 864 / pass 864 / fail 0 / todo 0（exit 0）。
+- 全量复跑（9 文件、`--no-cache-read`、concurrency 2）：
+  `PASS test:mutation: 1576 mutants, 1503 killed, 68 survived, 0 equivalent, 5 timeout (9 rechecked), 0 invalid`
+  账本：`.dsh-cowork/mutation/2026-12-13T09-41-26Z.json`（镜像 `.dsh-cowork/t72-final.json`）。
+- 逐文件 survived 与登记等价条数一致（合计 68 = 68）；`npm run handoff -- check`：73 张工单检查通过。
+
+**回滚**：删除上述 9 个新测试文件与 `docs/handoff/mutation/T-0072.md` 即可；源码零改动。
+
+**遗留**：`git status` 只有上述新增文件和本工单；按要求未提交。
 
 ## 评审
