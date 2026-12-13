@@ -146,8 +146,8 @@ export interface WakeBatch {
   readonly nextDueAt: IsoTime | null
 }
 
-export function takeWakeBatch(pending: readonly PendingWake[], now: IsoTime): WakeBatch {
-  // 1. 去重：同一 dedupeKey 只留 createdAt 最晚的一条，相同时留输入里靠后的。
+function dedupePending(pending: readonly PendingWake[]): { survivors: PendingWake[]; superseded: MessageId[] } {
+  // 同一 dedupeKey 只留 createdAt 最晚的一条，相同时留输入里靠后的。
   const latestByKey = new Map<string, PendingWake>()
   for (const item of pending) {
     if (item.dedupeKey === null) continue
@@ -161,9 +161,12 @@ export function takeWakeBatch(pending: readonly PendingWake[], now: IsoTime): Wa
   )
   const survivorSet = new Set(survivors)
   const superseded = pending.filter((item) => !survivorSet.has(item)).map((item) => item.msgId)
+  return { survivors, superseded }
+}
 
-  // 2. 排序：优先级高的在前，再按 createdAt，再按输入顺序。
-  const ordered = survivors
+function orderSurvivors(survivors: readonly PendingWake[]): PendingWake[] {
+  // 优先级高的在前，再按 createdAt，再按输入顺序。
+  return survivors
     .map((item, index) => ({ item, index }))
     .sort(
       (a, b) =>
@@ -172,8 +175,21 @@ export function takeWakeBatch(pending: readonly PendingWake[], now: IsoTime): Wa
         a.index - b.index,
     )
     .map(({ item }) => item)
+}
 
-  // 3. 到期：有要立即唤醒的，或最早一条已在窗口外。
+function nextDueAtFor(remaining: readonly PendingWake[], sent: readonly PendingWake[], now: IsoTime): IsoTime | null {
+  if (remaining.length === 0) return null
+  if (sent.length > 0) return new Date(now).toISOString()
+  const earliestRemaining = mostRecentCreatedAt(remaining, 'earliest')
+  if (earliestRemaining === null) return null
+  return new Date(Date.parse(earliestRemaining) + WAKE_BATCH_WINDOW_SECONDS * 1000).toISOString()
+}
+
+export function takeWakeBatch(pending: readonly PendingWake[], now: IsoTime): WakeBatch {
+  const { survivors, superseded } = dedupePending(pending)
+  const ordered = orderSurvivors(survivors)
+
+  // 有要立即唤醒的，或最早一条已在窗口外。
   const earliestAt = mostRecentCreatedAt(ordered, 'earliest')
   const due =
     ordered.some((item) => item.wake === 'now') ||
@@ -181,21 +197,7 @@ export function takeWakeBatch(pending: readonly PendingWake[], now: IsoTime): Wa
   const sent = due ? ordered.slice(0, WAKE_BATCH_MAX) : []
   const remaining = due ? ordered.slice(WAKE_BATCH_MAX) : ordered
 
-  // 4. nextDueAt：队列空 → null；本次发了还有剩 → now；没发 → 余下最早 + 窗口。
-  let nextDueAt: IsoTime | null = null
-  if (remaining.length > 0) {
-    if (sent.length > 0) {
-      nextDueAt = new Date(now).toISOString()
-    } else {
-      const earliestRemaining = mostRecentCreatedAt(remaining, 'earliest')
-      nextDueAt =
-        earliestRemaining === null
-          ? null
-          : new Date(Date.parse(earliestRemaining) + WAKE_BATCH_WINDOW_SECONDS * 1000).toISOString()
-    }
-  }
-
-  return { send: sent.map((item) => item.msgId), superseded, nextDueAt }
+  return { send: sent.map((item) => item.msgId), superseded, nextDueAt: nextDueAtFor(remaining, sent, now) }
 }
 
 /** 取最早或最晚的 createdAt。 */

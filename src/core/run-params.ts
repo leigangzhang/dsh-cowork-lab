@@ -122,92 +122,131 @@ function isNonNegativeInteger(value: unknown): boolean {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
+type RunParamValidator = (patch: Partial<RunParams>) => readonly RunParamIssue[]
+
+function rangeIssues(field: string, value: unknown, min: number, max: number): readonly RunParamIssue[] {
+  return isIntegerInRange(value, min, max) ? [] : [{ field, code: 'out_of_range' }]
+}
+
+function booleanIssues(field: 'featureBindsTopic' | 'lowRiskSelfMerge', value: unknown): readonly RunParamIssue[] {
+  return typeof value === 'boolean' ? [] : [{ field, code: 'invalid' }]
+}
+
+function blackoutWindowIssues(patch: Partial<RunParams>): readonly RunParamIssue[] {
+  const issues: RunParamIssue[] = []
+  const windows = patch.blackoutWindows ?? []
+  windows.forEach((window, index) => {
+    const valid = typeof window.from === 'string'
+      && typeof window.to === 'string'
+      && HHMM.test(window.from)
+      && HHMM.test(window.to)
+      && window.from !== window.to
+    if (!valid) issues.push({ field: `blackoutWindows[${index}]`, code: 'invalid' })
+  })
+  return issues
+}
+
+function invalidModelIdIssues(field: string, value: unknown): RunParamIssue[] {
+  if (typeof value === 'string' && value.trim() !== '') return []
+  return [{ field, code: 'invalid' }]
+}
+
+function modelIssues(patch: Partial<RunParams>): readonly RunParamIssue[] {
+  const issues: RunParamIssue[] = []
+  for (const role of ROLES) {
+    issues.push(...invalidModelIdIssues(`models.${role}`, patch.models?.[role]))
+  }
+  return issues
+}
+
+function routerIssues(patch: Partial<RunParams>): readonly RunParamIssue[] {
+  const router = patch.router
+  if (router === undefined) return []
+  const issues = invalidModelIdIssues('router.model', router.model)
+  if (!(ROUTER_EFFORTS as readonly string[]).includes(router.effort)) {
+    issues.push({ field: 'router.effort', code: 'invalid' })
+  }
+  return issues
+}
+
+function autonomyIssues(patch: Partial<RunParams>): readonly RunParamIssue[] {
+  if ((AUTONOMY_LEVELS as readonly string[]).includes(patch.autonomy ?? '')) return []
+  return [{ field: 'autonomy', code: 'invalid' }]
+}
+
+function budgetIssues(patch: Partial<RunParams>): readonly RunParamIssue[] {
+  const budgets = patch.budgets
+  if (budgets === undefined) return []
+  const issues: RunParamIssue[] = []
+  if (!isNonNegativeInteger(budgets.maxReplans)) issues.push({ field: 'budgets.maxReplans', code: 'out_of_range' })
+  if (!isNonNegativeInteger(budgets.maxStallsPerTask)) {
+    issues.push({ field: 'budgets.maxStallsPerTask', code: 'out_of_range' })
+  }
+  if (!isNonNegativeInteger(budgets.maxResetsPerTask)) {
+    issues.push({ field: 'budgets.maxResetsPerTask', code: 'out_of_range' })
+  }
+  if (budgets.tokens !== null && !isPositiveInteger(budgets.tokens)) {
+    issues.push({ field: 'budgets.tokens', code: 'out_of_range' })
+  }
+  if (budgets.wallClockMinutes !== null && !isPositiveInteger(budgets.wallClockMinutes)) {
+    issues.push({ field: 'budgets.wallClockMinutes', code: 'out_of_range' })
+  }
+  return issues
+}
+
+function deadlineIssues(patch: Partial<RunParams>): readonly RunParamIssue[] {
+  const deadlines = patch.deadlines
+  if (deadlines === undefined) return []
+  const issues: RunParamIssue[] = []
+  if (!isIntegerInRange(deadlines.dispatchToStartMinutes, 1, 1440)) {
+    issues.push({ field: 'deadlines.dispatchToStartMinutes', code: 'out_of_range' })
+  }
+  if (!isIntegerInRange(deadlines.heartbeatMinutes, 1, 1440)) {
+    issues.push({ field: 'deadlines.heartbeatMinutes', code: 'out_of_range' })
+  }
+  if (!isIntegerInRange(deadlines.reportGraceMinutes, 1, 1440)) {
+    issues.push({ field: 'deadlines.reportGraceMinutes', code: 'out_of_range' })
+  }
+  return issues
+}
+
+function rotationIssues(patch: Partial<RunParams>): readonly RunParamIssue[] {
+  const rotation = patch.rotation
+  if (rotation === undefined) return []
+  const softOk = isPositiveInteger(rotation.softTokens)
+  const hardOk = isPositiveInteger(rotation.hardTokens)
+  const issues: RunParamIssue[] = []
+  if (!softOk) issues.push({ field: 'rotation.softTokens', code: 'out_of_range' })
+  if (!hardOk) issues.push({ field: 'rotation.hardTokens', code: 'out_of_range' })
+  if (softOk && hardOk && rotation.softTokens >= rotation.hardTokens) {
+    issues.push({ field: 'rotation', code: 'invalid' })
+  }
+  return issues
+}
+
+/** 每个键的校验；执行顺序由 validateRunParams 按 RUN_PARAM_KEYS 决定。 */
+const RUN_PARAM_VALIDATORS: Readonly<Record<RunParamKey, RunParamValidator>> = {
+  maxActiveTopics: (patch) => rangeIssues('maxActiveTopics', patch.maxActiveTopics, 1, 10),
+  featureBindsTopic: (patch) => booleanIssues('featureBindsTopic', patch.featureBindsTopic),
+  blackoutWindows: blackoutWindowIssues,
+  utcOffsetMinutes: (patch) => rangeIssues('utcOffsetMinutes', patch.utcOffsetMinutes, -720, 840),
+  models: modelIssues,
+  subagentModel: (patch) => invalidModelIdIssues('subagentModel', patch.subagentModel),
+  router: routerIssues,
+  autonomy: autonomyIssues,
+  lowRiskSelfMerge: (patch) => booleanIssues('lowRiskSelfMerge', patch.lowRiskSelfMerge),
+  budgets: budgetIssues,
+  watchdogTickSeconds: (patch) => rangeIssues('watchdogTickSeconds', patch.watchdogTickSeconds, 10, 600),
+  deadlines: deadlineIssues,
+  rotation: rotationIssues,
+}
+
 export function validateRunParams(patch: Partial<RunParams>): readonly RunParamIssue[] {
   const issues: RunParamIssue[] = []
-  const issue = (field: string, code: RunParamIssue['code']): void => {
-    issues.push({ field, code })
-  }
-
   for (const key of RUN_PARAM_KEYS) {
     if (patch[key] === undefined) continue
-    switch (key) {
-      case 'maxActiveTopics':
-        if (!isIntegerInRange(patch.maxActiveTopics, 1, 10)) issue('maxActiveTopics', 'out_of_range')
-        break
-      case 'blackoutWindows':
-        (patch.blackoutWindows ?? []).forEach((window, index) => {
-          const valid = typeof window.from === 'string'
-            && typeof window.to === 'string'
-            && HHMM.test(window.from)
-            && HHMM.test(window.to)
-            && window.from !== window.to
-          if (!valid) issue(`blackoutWindows[${index}]`, 'invalid')
-        })
-        break
-      case 'utcOffsetMinutes':
-        if (!isIntegerInRange(patch.utcOffsetMinutes, -720, 840)) issue('utcOffsetMinutes', 'out_of_range')
-        break
-      case 'models':
-        for (const role of ROLES) {
-          const value = patch.models?.[role]
-          if (typeof value !== 'string' || value.trim() === '') issue(`models.${role}`, 'invalid')
-        }
-        break
-      case 'featureBindsTopic':
-      case 'lowRiskSelfMerge':
-        if (typeof patch[key] !== 'boolean') issue(key, 'invalid')
-        break
-      case 'subagentModel':
-        if (typeof patch.subagentModel !== 'string' || patch.subagentModel.trim() === '') issue('subagentModel', 'invalid')
-        break
-      case 'router': {
-        const router = patch.router
-        if (router === undefined) break
-        if (typeof router.model !== 'string' || router.model.trim() === '') issue('router.model', 'invalid')
-        if (!(ROUTER_EFFORTS as readonly string[]).includes(router.effort)) issue('router.effort', 'invalid')
-        break
-      }
-      case 'autonomy':
-        if (!(AUTONOMY_LEVELS as readonly string[]).includes(patch.autonomy ?? '')) issue('autonomy', 'invalid')
-        break
-      case 'budgets': {
-        const budgets = patch.budgets
-        if (budgets === undefined) break
-        if (!isNonNegativeInteger(budgets.maxReplans)) issue('budgets.maxReplans', 'out_of_range')
-        if (!isNonNegativeInteger(budgets.maxStallsPerTask)) issue('budgets.maxStallsPerTask', 'out_of_range')
-        if (!isNonNegativeInteger(budgets.maxResetsPerTask)) issue('budgets.maxResetsPerTask', 'out_of_range')
-        if (budgets.tokens !== null && !isPositiveInteger(budgets.tokens)) issue('budgets.tokens', 'out_of_range')
-        if (budgets.wallClockMinutes !== null && !isPositiveInteger(budgets.wallClockMinutes)) {
-          issue('budgets.wallClockMinutes', 'out_of_range')
-        }
-        break
-      }
-      case 'watchdogTickSeconds':
-        if (!isIntegerInRange(patch.watchdogTickSeconds, 10, 600)) issue('watchdogTickSeconds', 'out_of_range')
-        break
-      case 'deadlines': {
-        const deadlines = patch.deadlines
-        if (deadlines === undefined) break
-        if (!isIntegerInRange(deadlines.dispatchToStartMinutes, 1, 1440)) {
-          issue('deadlines.dispatchToStartMinutes', 'out_of_range')
-        }
-        if (!isIntegerInRange(deadlines.heartbeatMinutes, 1, 1440)) issue('deadlines.heartbeatMinutes', 'out_of_range')
-        if (!isIntegerInRange(deadlines.reportGraceMinutes, 1, 1440)) issue('deadlines.reportGraceMinutes', 'out_of_range')
-        break
-      }
-      case 'rotation': {
-        const rotation = patch.rotation
-        if (rotation === undefined) break
-        const softOk = isPositiveInteger(rotation.softTokens)
-        const hardOk = isPositiveInteger(rotation.hardTokens)
-        if (!softOk) issue('rotation.softTokens', 'out_of_range')
-        if (!hardOk) issue('rotation.hardTokens', 'out_of_range')
-        if (softOk && hardOk && rotation.softTokens >= rotation.hardTokens) issue('rotation', 'invalid')
-        break
-      }
-    }
+    issues.push(...RUN_PARAM_VALIDATORS[key](patch))
   }
-
   return issues
 }
 

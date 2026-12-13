@@ -167,7 +167,24 @@ function criticalPathLengths(
   return lengths
 }
 
-export function scheduleRound(input: SchedulerInput): SchedulerDecision {
+interface SchedulerIndex {
+  readonly planById: ReadonlyMap<Plan['planId'], Plan>
+  readonly featureById: ReadonlyMap<FeatureId, Feature>
+  readonly taskById: ReadonlyMap<TaskId, Task>
+  readonly tasksByFeature: ReadonlyMap<FeatureId, readonly Task[]>
+}
+
+interface ReadyTask {
+  readonly task: Task
+  readonly readyAt: IsoTime
+}
+
+interface SkippedTask {
+  readonly taskId: TaskId
+  readonly reason: SkipReason
+}
+
+function indexSchedulerInput(input: SchedulerInput): SchedulerIndex {
   const planById = new Map(input.plans.map((plan) => [plan.planId, plan]))
   const featureById = new Map(input.features.map((feature) => [feature.featureId, feature]))
   const taskById = new Map(input.tasks.map((task) => [task.taskId, task]))
@@ -177,31 +194,40 @@ export function scheduleRound(input: SchedulerInput): SchedulerDecision {
     if (list === undefined) tasksByFeature.set(task.featureId, [task])
     else list.push(task)
   }
+  return { planById, featureById, taskById, tasksByFeature }
+}
 
-  const isFeatureSatisfied = (featureId: FeatureId): boolean => {
-    const feature = featureById.get(featureId)
-    if (feature === undefined) return false
-    if (feature.status === 'done') return true
-    const liveTasks = (tasksByFeature.get(featureId) ?? []).filter((task) => task.status !== 'cancelled')
-    return liveTasks.length > 0 && liveTasks.every((task) => task.status === 'done')
-  }
-  const dependenciesMet = (task: Task): boolean => {
-    if (!task.dependsOn.every((dependencyId) => taskById.get(dependencyId)?.status === 'done')) return false
-    const feature = featureById.get(task.featureId)
-    return feature === undefined || feature.dependsOn.every(isFeatureSatisfied)
-  }
+function isFeatureSatisfied(featureId: FeatureId, index: SchedulerIndex): boolean {
+  const feature = index.featureById.get(featureId)
+  if (feature === undefined) return false
+  if (feature.status === 'done') return true
+  const liveTasks = (index.tasksByFeature.get(featureId) ?? []).filter((task) => task.status !== 'cancelled')
+  return liveTasks.length > 0 && liveTasks.every((task) => task.status === 'done')
+}
 
+function dependenciesMet(task: Task, index: SchedulerIndex): boolean {
+  if (!task.dependsOn.every((dependencyId) => index.taskById.get(dependencyId)?.status === 'done')) return false
+  const feature = index.featureById.get(task.featureId)
+  return feature === undefined || feature.dependsOn.every((featureId) => isFeatureSatisfied(featureId, index))
+}
+
+/** 收集本轮可参与调度的任务；依赖不满足的记 deps_unmet，pending 且满足的记晋升。 */
+function collectReadyTasks(input: SchedulerInput, index: SchedulerIndex): {
+  readonly promotions: TaskId[]
+  readonly ready: ReadyTask[]
+  readonly skipped: SkippedTask[]
+} {
   const promotions: TaskId[] = []
-  const skipped: { readonly taskId: TaskId; readonly reason: SkipReason }[] = []
-  const ready: { readonly task: Task; readonly readyAt: IsoTime }[] = []
+  const skipped: SkippedTask[] = []
+  const ready: ReadyTask[] = []
 
   for (const task of input.tasks) {
     if (task.status !== 'pending' && task.status !== 'ready') continue
-    if (planById.get(task.planId)?.status !== 'active') {
+    if (index.planById.get(task.planId)?.status !== 'active') {
       skipped.push({ taskId: task.taskId, reason: 'plan_inactive' })
       continue
     }
-    if (!dependenciesMet(task)) {
+    if (!dependenciesMet(task, index)) {
       skipped.push({ taskId: task.taskId, reason: 'deps_unmet' })
       continue
     }
@@ -214,38 +240,76 @@ export function scheduleRound(input: SchedulerInput): SchedulerDecision {
     }
   }
 
-  const blackout = isBlackout(input.now, input.params.blackoutWindows, input.params.utcOffsetMinutes)
-  const candidates: { readonly task: Task; readonly readyAt: IsoTime }[] = []
+  return { promotions, ready, skipped }
+}
+
+function isGatePending(task: Task): boolean {
+  return task.gate === 'pending' || (task.contract.risk === 'high' && task.gate !== 'passed')
+}
+
+/** 人工门与禁开时段都只在预留前过滤，不影响上面的晋升。 */
+function filterCandidates(
+  ready: readonly ReadyTask[],
+  blackout: boolean,
+  skipped: SkippedTask[],
+): ReadyTask[] {
+  const candidates: ReadyTask[] = []
   for (const entry of ready) {
-    const { task } = entry
-    const gatePending = task.gate === 'pending' || (task.contract.risk === 'high' && task.gate !== 'passed')
-    if (gatePending) {
-      skipped.push({ taskId: task.taskId, reason: 'gate_pending' })
+    if (isGatePending(entry.task)) {
+      skipped.push({ taskId: entry.task.taskId, reason: 'gate_pending' })
       continue
     }
     if (blackout) {
-      skipped.push({ taskId: task.taskId, reason: 'blackout' })
+      skipped.push({ taskId: entry.task.taskId, reason: 'blackout' })
       continue
     }
     candidates.push(entry)
   }
+  return candidates
+}
 
-  const criticalPaths = criticalPathLengths(input.tasks, featureById, tasksByFeature)
-  const planPriority = (task: Task): number => planById.get(task.planId)?.priority ?? 0
-  candidates.sort(
-    (left, right) =>
-      (criticalPaths.get(right.task.taskId) ?? 1) - (criticalPaths.get(left.task.taskId) ?? 1) ||
-      planPriority(right.task) - planPriority(left.task) ||
-      Date.parse(left.readyAt) - Date.parse(right.readyAt) ||
-      compareText(left.task.taskId, right.task.taskId),
-  )
+function planPriority(task: Task, planById: ReadonlyMap<Plan['planId'], Plan>): number {
+  return planById.get(task.planId)?.priority ?? 0
+}
 
+function compareCandidates(
+  left: ReadyTask,
+  right: ReadyTask,
+  criticalPaths: ReadonlyMap<TaskId, number>,
+  planById: ReadonlyMap<Plan['planId'], Plan>,
+): number {
+  return (criticalPaths.get(right.task.taskId) ?? 1) - (criticalPaths.get(left.task.taskId) ?? 1) ||
+    planPriority(right.task, planById) - planPriority(left.task, planById) ||
+    Date.parse(left.readyAt) - Date.parse(right.readyAt) ||
+    compareText(left.task.taskId, right.task.taskId)
+}
+
+function sortCandidates(
+  candidates: ReadyTask[],
+  criticalPaths: ReadonlyMap<TaskId, number>,
+  planById: ReadonlyMap<Plan['planId'], Plan>,
+): void {
+  candidates.sort((left, right) => compareCandidates(left, right, criticalPaths, planById))
+}
+
+function busyFeatureIds(tasks: readonly Task[]): Set<FeatureId> {
+  const busy = new Set<FeatureId>()
+  for (const task of tasks) {
+    if (ACTIVE_TASK_STATUSES.has(task.status)) busy.add(task.featureId)
+  }
+  return busy
+}
+
+/** 按排序逐个预留；feature_serial → path_locked → no_slot，命中即跳过。 */
+function reserveCandidates(
+  candidates: readonly ReadyTask[],
+  input: SchedulerInput,
+  index: SchedulerIndex,
+  skipped: SkippedTask[],
+): Reservation[] {
   const activeAssignments = input.assignments.filter((assignment) => assignment.state !== 'released')
   const lockedPaths: RepoPath[] = activeAssignments.flatMap((assignment) => [...assignment.lockedPaths])
-  const busyFeatures = new Set<FeatureId>()
-  for (const task of input.tasks) {
-    if (ACTIVE_TASK_STATUSES.has(task.status)) busyFeatures.add(task.featureId)
-  }
+  const busyFeatures = busyFeatureIds(input.tasks)
 
   const reservations: Reservation[] = []
   const reservedFeatures = new Set<FeatureId>()
@@ -268,12 +332,26 @@ export function scheduleRound(input: SchedulerInput): SchedulerDecision {
     reservations.push({
       taskId: task.taskId,
       featureId: task.featureId,
-      topicId: featureById.get(task.featureId)?.topicId ?? null,
+      topicId: index.featureById.get(task.featureId)?.topicId ?? null,
       lockedPaths: [...scope],
     })
     reservedFeatures.add(task.featureId)
     reservedPaths.push(...scope)
   }
+
+  return reservations
+}
+
+export function scheduleRound(input: SchedulerInput): SchedulerDecision {
+  const index = indexSchedulerInput(input)
+  const { promotions, ready, skipped } = collectReadyTasks(input, index)
+
+  const blackout = isBlackout(input.now, input.params.blackoutWindows, input.params.utcOffsetMinutes)
+  const candidates = filterCandidates(ready, blackout, skipped)
+
+  const criticalPaths = criticalPathLengths(input.tasks, index.featureById, index.tasksByFeature)
+  sortCandidates(candidates, criticalPaths, index.planById)
+  const reservations = reserveCandidates(candidates, input, index, skipped)
 
   return {
     promotions: [...promotions].sort(compareText),

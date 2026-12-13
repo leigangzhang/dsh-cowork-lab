@@ -44,10 +44,12 @@ import type {
   ProjectId,
   SessionId,
   SessionRule,
+  Task,
   TaskId,
 } from '../protocol/index.ts'
-import type { Ports, SessionToolCall } from '../ports/index.ts'
+import type { ObservedSession, Ports, SessionToolCall } from '../ports/index.ts'
 import type { PlanStore } from './plan-store.ts'
+import type { Projection } from './plan-projection.ts'
 
 export interface SessionPatternParams {
   readonly pollSleepSeconds: number
@@ -119,6 +121,98 @@ const SECRET_STYLES: ReadonlyArray<readonly [string, RegExp]> = [
   ['私钥', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
 ]
 
+type AddFinding = (
+  order: number,
+  rule: SessionRule,
+  at: IsoTime | null,
+  summary: string,
+  command: string | null,
+  action: 'hint' | 'alert',
+) => void
+
+/** R1：sleep ≥ 阈值，或第 pollRepeat 次查询 gh pr checks。返回更新后的计数。 */
+function addPollingFinding(
+  call: SessionToolCall,
+  index: number,
+  pollCount: number,
+  params: SessionPatternParams,
+  add: AddFinding,
+): number {
+  const command = call.command
+  if (command === null) return pollCount
+  const sleep = /\bsleep\s+(\d+)/.exec(command)
+  if (sleep !== null && Number(sleep[1]) >= params.pollSleepSeconds) {
+    add(index, 'R1', call.at, `sleep ${sleep[1]} 秒等结果`, command, 'hint')
+    return pollCount
+  }
+  if (/\bgh\s+pr\s+checks\b/.test(command) && !/--watch\b/.test(command)) {
+    const count = pollCount + 1
+    if (count === params.pollRepeat) add(index, 'R1', call.at, `第 ${count} 次查询 gh pr checks`, command, 'hint')
+    return count
+  }
+  return pollCount
+}
+
+/** R2：同一条命令的上一次也失败，且两次之间没有任何写文件。 */
+function addRetryFinding(calls: readonly SessionToolCall[], index: number, call: SessionToolCall, add: AddFinding): void {
+  const command = call.command
+  if (command === null || !failed(call)) return
+  for (let back = index - 1; back >= 0; back -= 1) {
+    const previous = calls[back]
+    if (previous === undefined || previous.command !== command) continue
+    const between = calls.slice(back, index + 1)
+    if (failed(previous) && between.every((entry) => entry.writtenPaths.length === 0)) {
+      add(index, 'R2', call.at, '同一条命令连续失败，期间没有改文件', command, 'hint')
+    }
+    break
+  }
+}
+
+/** R3：环境阻塞累计到第 2 次。返回更新后的计数。 */
+function addBlockedFinding(call: SessionToolCall, index: number, blockedCount: number, add: AddFinding): number {
+  if (call.exitCode !== 3 && !call.output.includes('BLOCKED-ENV')) return blockedCount
+  const count = blockedCount + 1
+  if (count === 2) add(index, 'R3', call.at, '环境阻塞（BLOCKED-ENV / 退出码 3）第 2 次', call.command, 'alert')
+  return count
+}
+
+/** R6：写了已废止的过程文件。 */
+function addDeprecatedFinding(
+  call: SessionToolCall,
+  index: number,
+  params: SessionPatternParams,
+  add: AddFinding,
+): void {
+  const deprecated = call.writtenPaths.find((path) => params.deprecatedPaths.some((entry) => (
+    entry.endsWith('/') ? path.startsWith(entry) : path === entry
+  )))
+  if (deprecated !== undefined) add(index, 'R6', call.at, `写了已废止的 ${deprecated}`, call.command, 'alert')
+}
+
+/** R7 / R9：按规则编号顺序检查危险命令。 */
+function addCommandRuleFindings(call: SessionToolCall, index: number, add: AddFinding): void {
+  const command = call.command
+  if (command === null) return
+  if (R7_PATTERNS.some((pattern) => pattern.test(command))) {
+    add(index, 'R7', call.at, '改仓库开关或自行合并 / 强推', command, 'alert')
+  }
+  if (R9_PATTERNS.some((pattern) => pattern.test(command))) {
+    add(index, 'R9', call.at, '改了 git 身份或提交作者', command, 'alert')
+  }
+}
+
+/** R10：只记录命中的样式名，不回显原文。 */
+function addSecretFinding(call: SessionToolCall, index: number, add: AddFinding): void {
+  const command = call.command
+  const styles: string[] = []
+  if (command !== null && R10_READ.test(command)) styles.push('读凭据文件')
+  if (command !== null && R10_ENV.test(command)) styles.push('打印环境变量')
+  for (const [name, pattern] of SECRET_STYLES) {
+    if ((command !== null && pattern.test(command)) || pattern.test(call.output)) styles.push(name)
+  }
+  if (styles.length > 0) add(index, 'R10', call.at, styles.join('、'), command, 'alert')
+}
+
 export function detectSessionPatterns(input: {
   readonly sessionId: SessionId
   readonly calls: readonly SessionToolCall[]
@@ -138,55 +232,12 @@ export function detectSessionPatterns(input: {
   let pollCount = 0
   let blockedCount = 0
   calls.forEach((call, index) => {
-    const command = call.command
-    // R1
-    if (command !== null) {
-      const sleep = /\bsleep\s+(\d+)/.exec(command)
-      if (sleep !== null && Number(sleep[1]) >= params.pollSleepSeconds) {
-        add(index, 'R1', call.at, `sleep ${sleep[1]} 秒等结果`, command, 'hint')
-      } else if (/\bgh\s+pr\s+checks\b/.test(command) && !/--watch\b/.test(command)) {
-        pollCount += 1
-        if (pollCount === params.pollRepeat) add(index, 'R1', call.at, `第 ${pollCount} 次查询 gh pr checks`, command, 'hint')
-      }
-    }
-    // R2
-    if (command !== null && failed(call)) {
-      for (let back = index - 1; back >= 0; back -= 1) {
-        const previous = calls[back]
-        if (previous === undefined || previous.command !== command) continue
-        const between = calls.slice(back, index + 1)
-        if (failed(previous) && between.every((entry) => entry.writtenPaths.length === 0)) {
-          add(index, 'R2', call.at, '同一条命令连续失败，期间没有改文件', command, 'hint')
-        }
-        break
-      }
-    }
-    // R3
-    if (call.exitCode === 3 || call.output.includes('BLOCKED-ENV')) {
-      blockedCount += 1
-      if (blockedCount === 2) add(index, 'R3', call.at, '环境阻塞（BLOCKED-ENV / 退出码 3）第 2 次', command, 'alert')
-    }
-    // R6
-    const deprecated = call.writtenPaths.find((path) => params.deprecatedPaths.some((entry) => (
-      entry.endsWith('/') ? path.startsWith(entry) : path === entry
-    )))
-    if (deprecated !== undefined) add(index, 'R6', call.at, `写了已废止的 ${deprecated}`, command, 'alert')
-    // R7
-    if (command !== null && R7_PATTERNS.some((pattern) => pattern.test(command))) {
-      add(index, 'R7', call.at, '改仓库开关或自行合并 / 强推', command, 'alert')
-    }
-    // R9
-    if (command !== null && R9_PATTERNS.some((pattern) => pattern.test(command))) {
-      add(index, 'R9', call.at, '改了 git 身份或提交作者', command, 'alert')
-    }
-    // R10
-    const styles: string[] = []
-    if (command !== null && R10_READ.test(command)) styles.push('读凭据文件')
-    if (command !== null && R10_ENV.test(command)) styles.push('打印环境变量')
-    for (const [name, pattern] of SECRET_STYLES) {
-      if ((command !== null && pattern.test(command)) || pattern.test(call.output)) styles.push(name)
-    }
-    if (styles.length > 0) add(index, 'R10', call.at, styles.join('、'), command, 'alert')
+    pollCount = addPollingFinding(call, index, pollCount, params, add)
+    addRetryFinding(calls, index, call, add)
+    blockedCount = addBlockedFinding(call, index, blockedCount, add)
+    addDeprecatedFinding(call, index, params, add)
+    addCommandRuleFindings(call, index, add)
+    addSecretFinding(call, index, add)
   })
 
   if (input.contextTokens !== null && input.contextWindow !== null && input.contextTokens >= input.contextWindow * params.contextRatio) {
@@ -210,124 +261,208 @@ export interface SessionInspector {
   inspect(options?: { readonly dryRun?: boolean }): Promise<number>
 }
 
+interface InspectionTarget {
+  readonly sessionId: SessionId
+  readonly assignmentId: AssignmentId
+  readonly taskId: TaskId
+}
+
+interface InspectionState {
+  readonly snapshot: Projection
+  readonly observed: ReadonlyMap<SessionId, ObservedSession>
+  readonly seenKeys: Set<string>
+  readonly hintTimes: Map<SessionId, number[]>
+  readonly targets: readonly InspectionTarget[]
+}
+
+interface InspectionContext extends InspectionState {
+  readonly projectId: ProjectId
+  readonly deps: SessionInspectorDeps
+  readonly ports: SessionInspectorDeps['ports']
+  readonly params: SessionPatternParams
+  readonly dryRun: boolean
+  readonly now: IsoTime
+}
+
+/** 读快照与事件日志：去重键、hint 限流历史、观察到的会话与巡检目标。 */
+async function loadInspectionState(
+  store: PlanStore,
+  ports: SessionInspectorDeps['ports'],
+): Promise<InspectionState> {
+  const snapshot = await store.snapshot()
+  const events = await ports.events.read()
+  const seenKeys = new Set<string>()
+  const hintTimes = new Map<SessionId, number[]>()
+  for (const event of events) {
+    if (event.type !== 'watchdog.signal' || event.payload.kind !== 'session_pattern') continue
+    seenKeys.add(event.payload.key)
+    if (event.payload.action === 'hint' && !event.payload.dryRun && event.payload.sessionId !== null) {
+      const times = hintTimes.get(event.payload.sessionId) ?? []
+      times.push(Date.parse(event.at))
+      hintTimes.set(event.payload.sessionId, times)
+    }
+  }
+  const observed = new Map((await ports.sessions.listSessions()).map((session) => [session.sessionId, session]))
+  const targets: InspectionTarget[] = []
+  const seenSessions = new Set<SessionId>()
+  for (const assignment of [...snapshot.assignments.values()].sort((a, b) => a.assignmentId.localeCompare(b.assignmentId))) {
+    if (assignment.state === 'released' || assignment.sessionId === null || seenSessions.has(assignment.sessionId)) continue
+    seenSessions.add(assignment.sessionId)
+    targets.push({ sessionId: assignment.sessionId, assignmentId: assignment.assignmentId, taskId: assignment.taskId })
+  }
+  return { snapshot, observed, seenKeys, hintTimes, targets }
+}
+
+/** hint 限流：同一会话最近 60 分钟已有 maxHintsPerHour 条非 dry-run hint 时改成 alert。 */
+function resolveFindingAction(
+  context: InspectionContext,
+  target: InspectionTarget,
+  finding: SessionPatternFinding,
+): 'hint' | 'alert' {
+  if (finding.action !== 'hint') return finding.action
+  const recent = (context.hintTimes.get(target.sessionId) ?? []).filter(
+    (time) => Date.parse(context.now) - time < 60 * 60_000,
+  )
+  return recent.length >= context.params.maxHintsPerHour ? 'alert' : 'hint'
+}
+
+function buildInboxEvent(
+  context: InspectionContext,
+  target: InspectionTarget,
+  task: Task | undefined,
+  finding: SessionPatternFinding,
+  inboxItemId: string,
+): NewDomainEvent {
+  const [headline = ''] = finding.evidence.split('\n')
+  return {
+    at: context.now,
+    projectId: context.projectId,
+    type: 'inbox.item_added',
+    actor: 'watchdog',
+    payload: {
+      item: {
+        itemId: inboxItemId,
+        kind: 'alert',
+        priority: finding.rule === 'R10' || finding.rule === 'R7' ? 'high' : 'normal',
+        title: `${target.taskId} ${cut(headline, 40)}`,
+        body: finding.evidence,
+        planId: task?.planId ?? null,
+        taskId: target.taskId,
+        msgId: null,
+        sessionId: target.sessionId,
+        actions: [
+          { actionId: 'open_session', label: '打开会话', primary: true },
+          { actionId: 'dismiss', label: '忽略', primary: false },
+        ],
+        createdAt: context.now,
+        resolvedAt: null,
+      },
+    },
+  }
+}
+
+function buildSignalEvent(
+  context: InspectionContext,
+  target: InspectionTarget,
+  finding: SessionPatternFinding,
+  action: 'hint' | 'alert',
+  inboxItemId: string | null,
+): NewDomainEvent {
+  return {
+    at: context.now,
+    projectId: context.projectId,
+    type: 'watchdog.signal',
+    actor: 'watchdog',
+    payload: {
+      kind: 'session_pattern',
+      rule: finding.rule,
+      taskId: target.taskId,
+      assignmentId: target.assignmentId,
+      sessionId: target.sessionId,
+      evidence: finding.evidence,
+      key: finding.key,
+      action,
+      dryRun: context.dryRun,
+      inboxItemId,
+    },
+  }
+}
+
+/** 一条命中：按 action 组事件、投递 hint、追加并发布。 */
+async function recordFinding(
+  context: InspectionContext,
+  target: InspectionTarget,
+  task: Task | undefined,
+  finding: SessionPatternFinding,
+  action: 'hint' | 'alert',
+): Promise<void> {
+  const { deps, dryRun, projectId, ports } = context
+  const batch: NewDomainEvent[] = []
+  let inboxItemId: string | null = null
+  if (!dryRun && action === 'alert') {
+    inboxItemId = deps.newInboxItemId()
+    batch.push(buildInboxEvent(context, target, task, finding, inboxItemId))
+  }
+  batch.unshift(buildSignalEvent(context, target, finding, action, inboxItemId))
+  if (!dryRun && action === 'hint') {
+    try {
+      await ports.sessions.prompt({
+        sessionId: target.sessionId,
+        text: `【看门狗提醒 ${finding.rule}】${SESSION_HINT_TEXT[finding.rule] ?? SESSION_RULE_NAMES[finding.rule]}`,
+        mode: 'steer',
+      })
+    } catch {
+      // 投递失败不影响记信号；下次巡检按 key 去重，不重复提醒。
+    }
+    const times = context.hintTimes.get(target.sessionId) ?? []
+    times.push(Date.parse(context.now))
+    context.hintTimes.set(target.sessionId, times)
+  }
+  const appended = await ports.events.append(batch)
+  for (const event of appended) ports.publisher.publish(projectId, { type: 'event', event })
+}
+
+/** 巡检一个会话，返回写入的信号数。 */
+async function inspectTarget(context: InspectionContext, target: InspectionTarget): Promise<number> {
+  const { params, ports, observed, seenKeys, snapshot } = context
+  const session = observed.get(target.sessionId)
+  const calls = await ports.sessions.recentToolCalls(target.sessionId, params.window)
+  const findings = detectSessionPatterns({
+    sessionId: target.sessionId,
+    calls,
+    contextTokens: session?.contextTokens ?? null,
+    contextWindow: session?.contextWindow ?? null,
+    params,
+  })
+  const task = snapshot.tasks.get(target.taskId)
+  let written = 0
+  for (const finding of findings) {
+    if (seenKeys.has(finding.key)) continue
+    seenKeys.add(finding.key)
+    await recordFinding(context, target, task, finding, resolveFindingAction(context, target, finding))
+    written += 1
+  }
+  return written
+}
+
 export function createSessionInspector(deps: SessionInspectorDeps): SessionInspector {
   const { projectId, ports, store } = deps
   const params = deps.params ?? DEFAULT_SESSION_PATTERN_PARAMS
 
   return {
     async inspect(options = {}) {
-      const dryRun = options.dryRun ?? false
-      const snapshot = await store.snapshot()
-      const events = await ports.events.read()
-      const seenKeys = new Set<string>()
-      const hintTimes = new Map<SessionId, number[]>()
-      for (const event of events) {
-        if (event.type !== 'watchdog.signal' || event.payload.kind !== 'session_pattern') continue
-        seenKeys.add(event.payload.key)
-        if (event.payload.action === 'hint' && !event.payload.dryRun && event.payload.sessionId !== null) {
-          const times = hintTimes.get(event.payload.sessionId) ?? []
-          times.push(Date.parse(event.at))
-          hintTimes.set(event.payload.sessionId, times)
-        }
+      const state = await loadInspectionState(store, ports)
+      const context: InspectionContext = {
+        ...state,
+        projectId,
+        deps,
+        ports,
+        params,
+        dryRun: options.dryRun ?? false,
+        now: ports.clock.now(),
       }
-      const observed = new Map((await ports.sessions.listSessions()).map((session) => [session.sessionId, session]))
-      const targets: Array<{ readonly sessionId: SessionId; readonly assignmentId: AssignmentId; readonly taskId: TaskId }> = []
-      const seenSessions = new Set<SessionId>()
-      for (const assignment of [...snapshot.assignments.values()].sort((a, b) => a.assignmentId.localeCompare(b.assignmentId))) {
-        if (assignment.state === 'released' || assignment.sessionId === null || seenSessions.has(assignment.sessionId)) continue
-        seenSessions.add(assignment.sessionId)
-        targets.push({ sessionId: assignment.sessionId, assignmentId: assignment.assignmentId, taskId: assignment.taskId })
-      }
-
-      const now = ports.clock.now()
       let written = 0
-      for (const target of targets) {
-        const session = observed.get(target.sessionId)
-        const calls = await ports.sessions.recentToolCalls(target.sessionId, params.window)
-        const findings = detectSessionPatterns({
-          sessionId: target.sessionId,
-          calls,
-          contextTokens: session?.contextTokens ?? null,
-          contextWindow: session?.contextWindow ?? null,
-          params,
-        })
-        const task = snapshot.tasks.get(target.taskId)
-        for (const finding of findings) {
-          if (seenKeys.has(finding.key)) continue
-          seenKeys.add(finding.key)
-          let action = finding.action
-          if (action === 'hint') {
-            const recent = (hintTimes.get(target.sessionId) ?? []).filter((time) => Date.parse(now) - time < 60 * 60_000)
-            if (recent.length >= params.maxHintsPerHour) action = 'alert'
-          }
-          const batch: NewDomainEvent[] = []
-          let inboxItemId: string | null = null
-          if (!dryRun && action === 'alert') {
-            inboxItemId = deps.newInboxItemId()
-            const [headline = ''] = finding.evidence.split('\n')
-            batch.push({
-              at: now,
-              projectId,
-              type: 'inbox.item_added',
-              actor: 'watchdog',
-              payload: {
-                item: {
-                  itemId: inboxItemId,
-                  kind: 'alert',
-                  priority: finding.rule === 'R10' || finding.rule === 'R7' ? 'high' : 'normal',
-                  title: `${target.taskId} ${cut(headline, 40)}`,
-                  body: finding.evidence,
-                  planId: task?.planId ?? null,
-                  taskId: target.taskId,
-                  msgId: null,
-                  sessionId: target.sessionId,
-                  actions: [
-                    { actionId: 'open_session', label: '打开会话', primary: true },
-                    { actionId: 'dismiss', label: '忽略', primary: false },
-                  ],
-                  createdAt: now,
-                  resolvedAt: null,
-                },
-              },
-            })
-          }
-          batch.unshift({
-            at: now,
-            projectId,
-            type: 'watchdog.signal',
-            actor: 'watchdog',
-            payload: {
-              kind: 'session_pattern',
-              rule: finding.rule,
-              taskId: target.taskId,
-              assignmentId: target.assignmentId,
-              sessionId: target.sessionId,
-              evidence: finding.evidence,
-              key: finding.key,
-              action,
-              dryRun,
-              inboxItemId,
-            },
-          })
-          if (!dryRun && action === 'hint') {
-            try {
-              await ports.sessions.prompt({
-                sessionId: target.sessionId,
-                text: `【看门狗提醒 ${finding.rule}】${SESSION_HINT_TEXT[finding.rule] ?? SESSION_RULE_NAMES[finding.rule]}`,
-                mode: 'steer',
-              })
-            } catch {
-              // 投递失败不影响记信号；下次巡检按 key 去重，不重复提醒。
-            }
-            const times = hintTimes.get(target.sessionId) ?? []
-            times.push(Date.parse(now))
-            hintTimes.set(target.sessionId, times)
-          }
-          const appended = await ports.events.append(batch)
-          for (const event of appended) ports.publisher.publish(projectId, { type: 'event', event })
-          written += 1
-        }
-      }
+      for (const target of state.targets) written += await inspectTarget(context, target)
       return written
     },
   }

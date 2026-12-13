@@ -188,220 +188,15 @@ function compareLaneSegments(left: LaneSegment, right: LaneSegment): number {
 }
 
 export function planTimeline(input: PlanTimelineInput): PlanTimeline {
-  const { now, plan, events } = input
+  const { now, plan } = input
   const planId = plan.planId
-  const features = input.features.filter((feature) => feature.planId === planId)
-  const tasks = input.tasks.filter((task) => task.planId === planId)
-  const taskIds = new Set<TaskId>(tasks.map((task) => task.taskId))
-  const assignments = input.assignments.filter((assignment) => taskIds.has(assignment.taskId))
-  const assignmentIds = new Set<AssignmentId>(assignments.map((assignment) => assignment.assignmentId))
-  const assignmentById = new Map<AssignmentId, Assignment>(
-    assignments.map((assignment) => [assignment.assignmentId, assignment]),
-  )
-  const orderedEvents = [...events].sort((left, right) => left.seq - right.seq)
-  const lastAssignmentByTask = new Map<TaskId, Assignment>()
-  for (const assignment of assignments) lastAssignmentByTask.set(assignment.taskId, assignment)
-
-  const spans: TimelineSpan[] = []
-
-  // blocked：任务状态进入 blocked 到下一次离开 blocked。
-  for (const task of tasks) {
-    const topicId = lastAssignmentByTask.get(task.taskId)?.topicId ?? null
-    let openFrom: IsoTime | null = null
-    for (const event of orderedEvents) {
-      if (event.type !== 'task.status_changed' || event.payload.taskId !== task.taskId) continue
-      if (event.payload.to === 'blocked') {
-        if (openFrom === null) openFrom = event.at
-      } else if (event.payload.from === 'blocked' && openFrom !== null) {
-        spans.push({ kind: 'blocked', taskId: task.taskId, topicId, from: openFrom, to: event.at })
-        openFrom = null
-      }
-    }
-    if (openFrom !== null) {
-      spans.push({ kind: 'blocked', taskId: task.taskId, topicId, from: openFrom, to: null })
-    }
-  }
-
-  // 等审批与空闲未上报：都按 assignment 的派发窗口扫会话观测。
-  for (const assignment of assignments) {
-    if (assignment.sessionId === null || assignment.dispatchedAt === null) continue
-    const start = timeOf(assignment.dispatchedAt)
-    const end = assignment.releasedAt === null ? Number.POSITIVE_INFINITY : timeOf(assignment.releasedAt)
-
-    let previousApproval: IsoTime | null = null
-    let approvalFrom: IsoTime | null = null
-    let idleFrom: IsoTime | null = null
-    for (const event of orderedEvents) {
-      const inWindow = timeOf(event.at) >= start && timeOf(event.at) < end
-      if (event.type === 'session.observed' && event.payload.sessionId === assignment.sessionId) {
-        if (!inWindow) continue
-        const approval = event.payload.pendingApprovalSince
-        if (previousApproval === null && approval !== null) {
-          approvalFrom = isoAt(Math.max(timeOf(approval), start))
-        } else if (previousApproval !== null && approval === null && approvalFrom !== null) {
-          spans.push({
-            kind: 'awaiting_approval',
-            taskId: assignment.taskId,
-            topicId: assignment.topicId,
-            from: approvalFrom,
-            to: event.at,
-          })
-          approvalFrom = null
-        }
-        previousApproval = approval
-
-        if (!event.payload.running) {
-          if (idleFrom === null) idleFrom = event.at
-        } else if (idleFrom !== null) {
-          spans.push({
-            kind: 'idle_unreported',
-            taskId: assignment.taskId,
-            topicId: assignment.topicId,
-            from: idleFrom,
-            to: event.at,
-          })
-          idleFrom = null
-        }
-        continue
-      }
-      if (event.type === 'assignment.progress' && event.payload.assignmentId === assignment.assignmentId) {
-        if (!inWindow) continue
-        if (idleFrom !== null) {
-          spans.push({
-            kind: 'idle_unreported',
-            taskId: assignment.taskId,
-            topicId: assignment.topicId,
-            from: idleFrom,
-            to: event.at,
-          })
-          idleFrom = null
-        }
-      }
-    }
-    if (approvalFrom !== null) {
-      spans.push({
-        kind: 'awaiting_approval',
-        taskId: assignment.taskId,
-        topicId: assignment.topicId,
-        from: approvalFrom,
-        to: assignment.releasedAt,
-      })
-    }
-    if (idleFrom !== null) {
-      spans.push({
-        kind: 'idle_unreported',
-        taskId: assignment.taskId,
-        topicId: assignment.topicId,
-        from: idleFrom,
-        to: assignment.releasedAt,
-      })
-    }
-  }
-
+  const context = selectPlanTimelineData(input)
+  const spans = collectTimelineSpans(context)
   spans.sort(compareSpans)
-
-  const rotations: RotationMark[] = []
-  for (const event of orderedEvents) {
-    if (event.type !== 'assignment.dispatched' || event.payload.route !== 'rotate') continue
-    const assignment = assignmentById.get(event.payload.assignmentId)
-    if (assignment === undefined) continue
-    rotations.push({
-      at: event.at,
-      taskId: assignment.taskId,
-      topicId: event.payload.topicId,
-      sessionId: event.payload.sessionId,
-    })
-  }
-
-  const bucketMinutes = input.window?.bucketMinutes ?? DEFAULT_TOKEN_BUCKET_MINUTES
-  const bucketMilliseconds = bucketMinutes * MILLISECONDS_PER_MINUTE
-  const to = input.window?.to ?? now
-  const dispatchedTimes = assignments
-    .map((assignment) => assignment.dispatchedAt)
-    .filter((value): value is IsoTime => value !== null)
-    .map(timeOf)
-  const from = input.window?.from
-    ?? (dispatchedTimes.length > 0
-      ? isoAt(Math.min(...dispatchedTimes))
-      : isoAt(timeOf(now) - DEFAULT_TIMELINE_MINUTES * MILLISECONDS_PER_MINUTE))
-  const fromTime = timeOf(from)
-  const toTime = timeOf(to)
-
-  const tokenBuckets: { from: IsoTime; tokens: number }[] = []
-  for (let index = 0; fromTime + index * bucketMilliseconds < toTime; index++) {
-    tokenBuckets.push({ from: isoAt(fromTime + index * bucketMilliseconds), tokens: 0 })
-  }
-
-  const readings = new Map<AssignmentId, number>()
-  for (const event of orderedEvents) {
-    let assignmentId: AssignmentId
-    let tokens: number | null
-    if (event.type === 'assignment.dispatched') {
-      assignmentId = event.payload.assignmentId
-      tokens = event.payload.sessionTokens
-    } else if (event.type === 'assignment.progress') {
-      assignmentId = event.payload.assignmentId
-      tokens = event.payload.sessionTokens
-    } else {
-      continue
-    }
-    if (!assignmentIds.has(assignmentId) || tokens === null) continue
-    const previous = readings.get(assignmentId)
-    readings.set(assignmentId, tokens)
-    if (previous === undefined) continue
-    const delta = Math.max(0, tokens - previous)
-    if (delta === 0) continue
-    const at = timeOf(event.at)
-    if (at < fromTime || at >= toTime) continue
-    const bucket = tokenBuckets[Math.floor((at - fromTime) / bucketMilliseconds)]
-    if (bucket !== undefined) bucket.tokens += delta
-  }
-
-  const topicIds: string[] = []
-  const seenTopics = new Set<string>()
-  for (const feature of features) {
-    if (feature.topicId === null || seenTopics.has(feature.topicId)) continue
-    seenTopics.add(feature.topicId)
-    topicIds.push(feature.topicId)
-  }
-
-  const lanes: TopicLane[] = topicIds.map((topicId) => {
-    const segments: LaneSegment[] = []
-    const topicAssignments = assignments
-      .filter((assignment) => assignment.topicId === topicId && assignment.dispatchedAt !== null)
-      .sort((left, right) => timeOf(left.reservedAt) - timeOf(right.reservedAt))
-
-    for (const assignment of topicAssignments) {
-      const dispatchedAt = assignment.dispatchedAt
-      if (dispatchedAt === null) continue
-      const start = timeOf(dispatchedAt)
-      const end = assignment.releasedAt === null ? Number.POSITIVE_INFINITY : timeOf(assignment.releasedAt)
-      let kind: LaneSegment['kind'] = 'running'
-      let segmentFrom = dispatchedAt
-      if (assignment.sessionId !== null) {
-        for (const event of orderedEvents) {
-          if (event.type !== 'session.observed' || event.payload.sessionId !== assignment.sessionId) continue
-          const at = timeOf(event.at)
-          if (at < start || at >= end) continue
-          const next: LaneSegment['kind'] = event.payload.running ? 'running' : 'idle'
-          if (next === kind) continue
-          segments.push({ kind, from: segmentFrom, to: event.at })
-          kind = next
-          segmentFrom = event.at
-        }
-      }
-      segments.push({ kind, from: segmentFrom, to: assignment.releasedAt })
-    }
-
-    for (const span of spans) {
-      if (span.topicId !== topicId) continue
-      if (span.kind !== 'blocked' && span.kind !== 'awaiting_approval') continue
-      segments.push({ kind: span.kind, from: span.from, to: span.to })
-    }
-
-    segments.sort(compareLaneSegments)
-    return { topicId, segments }
-  })
+  const rotations = collectRotations(context)
+  const { bucketMinutes, tokenBuckets } = buildTokenTimeline(context, input.window, now)
+  const topicIds = timelineTopicIds(context.features)
+  const lanes = buildLanes(topicIds, context.assignments, spans, context.orderedEvents)
 
   return {
     planId,
@@ -413,7 +208,357 @@ export function planTimeline(input: PlanTimelineInput): PlanTimeline {
     tokenBuckets,
     tokenBudget: plan.budgets.tokens,
     lanes,
-    mergeQueue: mergeQueue(tasks, orderedEvents),
+    mergeQueue: mergeQueue(context.tasks, context.orderedEvents),
+  }
+}
+
+interface PlanTimelineContext {
+  readonly features: readonly Feature[]
+  readonly tasks: readonly Task[]
+  readonly assignments: readonly Assignment[]
+  readonly assignmentIds: ReadonlySet<AssignmentId>
+  readonly assignmentById: ReadonlyMap<AssignmentId, Assignment>
+  readonly orderedEvents: readonly DomainEvent[]
+  readonly lastAssignmentByTask: ReadonlyMap<TaskId, Assignment>
+}
+
+/** 本计划的 feature / task / assignment 与按 seq 排序的事件，后续各阶段共用。 */
+function selectPlanTimelineData(input: PlanTimelineInput): PlanTimelineContext {
+  const planId = input.plan.planId
+  const features = input.features.filter((feature) => feature.planId === planId)
+  const tasks = input.tasks.filter((task) => task.planId === planId)
+  const taskIds = new Set<TaskId>(tasks.map((task) => task.taskId))
+  const assignments = input.assignments.filter((assignment) => taskIds.has(assignment.taskId))
+  const assignmentIds = new Set<AssignmentId>(assignments.map((assignment) => assignment.assignmentId))
+  const assignmentById = new Map<AssignmentId, Assignment>(
+    assignments.map((assignment) => [assignment.assignmentId, assignment]),
+  )
+  const orderedEvents = [...input.events].sort((left, right) => left.seq - right.seq)
+  const lastAssignmentByTask = new Map<TaskId, Assignment>()
+  for (const assignment of assignments) lastAssignmentByTask.set(assignment.taskId, assignment)
+  return { features, tasks, assignments, assignmentIds, assignmentById, orderedEvents, lastAssignmentByTask }
+}
+
+function collectTimelineSpans(context: PlanTimelineContext): TimelineSpan[] {
+  const spans: TimelineSpan[] = []
+  appendBlockedSpans(spans, context.tasks, context.orderedEvents, context.lastAssignmentByTask)
+  appendAssignmentActivitySpans(spans, context.assignments, context.orderedEvents)
+  return spans
+}
+
+function appendBlockedSpans(
+  spans: TimelineSpan[],
+  tasks: readonly Task[],
+  orderedEvents: readonly DomainEvent[],
+  lastAssignmentByTask: ReadonlyMap<TaskId, Assignment>,
+): void {
+  for (const task of tasks) {
+    const topicId = lastAssignmentByTask.get(task.taskId)?.topicId ?? null
+    appendBlockedSpansForTask(spans, task.taskId, topicId, orderedEvents)
+  }
+}
+
+/** blocked：任务状态进入 blocked 到下一次离开 blocked。 */
+function appendBlockedSpansForTask(
+  spans: TimelineSpan[],
+  taskId: TaskId,
+  topicId: TimelineSpan['topicId'],
+  orderedEvents: readonly DomainEvent[],
+): void {
+  let openFrom: IsoTime | null = null
+  for (const event of orderedEvents) {
+    if (event.type !== 'task.status_changed' || event.payload.taskId !== taskId) continue
+    if (event.payload.to === 'blocked') {
+      if (openFrom === null) openFrom = event.at
+    } else if (event.payload.from === 'blocked' && openFrom !== null) {
+      spans.push({ kind: 'blocked', taskId, topicId, from: openFrom, to: event.at })
+      openFrom = null
+    }
+  }
+  if (openFrom !== null) {
+    spans.push({ kind: 'blocked', taskId, topicId, from: openFrom, to: null })
+  }
+}
+
+/** 等审批与空闲未上报：都按 assignment 的派发窗口扫会话观测。 */
+function appendAssignmentActivitySpans(
+  spans: TimelineSpan[],
+  assignments: readonly Assignment[],
+  orderedEvents: readonly DomainEvent[],
+): void {
+  for (const assignment of assignments) {
+    if (assignment.sessionId === null || assignment.dispatchedAt === null) continue
+    const start = timeOf(assignment.dispatchedAt)
+    const end = assignment.releasedAt === null ? Number.POSITIVE_INFINITY : timeOf(assignment.releasedAt)
+    appendApprovalSpans(spans, assignment, orderedEvents, start, end)
+    appendIdleSpans(spans, assignment, orderedEvents, start, end)
+  }
+}
+
+function appendApprovalSpans(
+  spans: TimelineSpan[],
+  assignment: Assignment,
+  orderedEvents: readonly DomainEvent[],
+  start: number,
+  end: number,
+): void {
+  let previousApproval: IsoTime | null = null
+  let approvalFrom: IsoTime | null = null
+  for (const event of orderedEvents) {
+    if (event.type !== 'session.observed' || event.payload.sessionId !== assignment.sessionId) continue
+    if (!isWithinWindow(event.at, start, end)) continue
+    const approval = event.payload.pendingApprovalSince
+    const wasApproving = previousApproval !== null
+    if (!wasApproving && approval !== null) {
+      approvalFrom = isoAt(Math.max(timeOf(approval), start))
+    } else if (wasApproving && approval === null && approvalFrom !== null) {
+      spans.push({
+        kind: 'awaiting_approval',
+        taskId: assignment.taskId,
+        topicId: assignment.topicId,
+        from: approvalFrom,
+        to: event.at,
+      })
+      approvalFrom = null
+    }
+    previousApproval = approval
+  }
+  if (approvalFrom !== null) {
+    spans.push({
+      kind: 'awaiting_approval',
+      taskId: assignment.taskId,
+      topicId: assignment.topicId,
+      from: approvalFrom,
+      to: assignment.releasedAt,
+    })
+  }
+}
+
+function appendIdleSpans(
+  spans: TimelineSpan[],
+  assignment: Assignment,
+  orderedEvents: readonly DomainEvent[],
+  start: number,
+  end: number,
+): void {
+  let idleFrom: IsoTime | null = null
+  for (const event of orderedEvents) {
+    if (!isIdleEventForAssignment(event, assignment) || !isWithinWindow(event.at, start, end)) continue
+    if (idleFrom === null) {
+      if (isIdleStart(event)) idleFrom = event.at
+      continue
+    }
+    if (!isIdleEnd(event)) continue
+    spans.push({
+      kind: 'idle_unreported',
+      taskId: assignment.taskId,
+      topicId: assignment.topicId,
+      from: idleFrom,
+      to: event.at,
+    })
+    idleFrom = null
+  }
+  if (idleFrom !== null) {
+    spans.push({
+      kind: 'idle_unreported',
+      taskId: assignment.taskId,
+      topicId: assignment.topicId,
+      from: idleFrom,
+      to: assignment.releasedAt,
+    })
+  }
+}
+
+function isIdleEventForAssignment(event: DomainEvent, assignment: Assignment): boolean {
+  if (event.type === 'session.observed') return event.payload.sessionId === assignment.sessionId
+  return event.type === 'assignment.progress' && event.payload.assignmentId === assignment.assignmentId
+}
+
+function isIdleStart(event: DomainEvent): boolean {
+  return event.type === 'session.observed' && !event.payload.running
+}
+
+function isIdleEnd(event: DomainEvent): boolean {
+  if (event.type === 'assignment.progress') return true
+  return event.type === 'session.observed' && event.payload.running
+}
+
+function isWithinWindow(at: IsoTime, start: number, end: number): boolean {
+  const time = timeOf(at)
+  return time >= start && time < end
+}
+
+function collectRotations(context: PlanTimelineContext): RotationMark[] {
+  const rotations: RotationMark[] = []
+  for (const event of context.orderedEvents) {
+    if (event.type !== 'assignment.dispatched' || event.payload.route !== 'rotate') continue
+    const assignment = context.assignmentById.get(event.payload.assignmentId)
+    if (assignment === undefined) continue
+    rotations.push({
+      at: event.at,
+      taskId: assignment.taskId,
+      topicId: event.payload.topicId,
+      sessionId: event.payload.sessionId,
+    })
+  }
+  return rotations
+}
+
+interface MutableTokenBucket {
+  readonly from: IsoTime
+  tokens: number
+}
+
+interface TokenTimeline {
+  readonly bucketMinutes: number
+  readonly tokenBuckets: MutableTokenBucket[]
+}
+
+function buildTokenTimeline(
+  context: PlanTimelineContext,
+  window: TimelineWindow | undefined,
+  now: IsoTime,
+): TokenTimeline {
+  const bucketMinutes = window?.bucketMinutes ?? DEFAULT_TOKEN_BUCKET_MINUTES
+  const bucketMilliseconds = bucketMinutes * MILLISECONDS_PER_MINUTE
+  const to = window?.to ?? now
+  const from = window?.from ?? firstDispatchedAt(context.assignments) ?? defaultTimelineStart(now)
+  const fromTime = timeOf(from)
+  const toTime = timeOf(to)
+
+  const tokenBuckets: MutableTokenBucket[] = []
+  for (let index = 0; fromTime + index * bucketMilliseconds < toTime; index++) {
+    tokenBuckets.push({ from: isoAt(fromTime + index * bucketMilliseconds), tokens: 0 })
+  }
+  appendTokenDeltas(tokenBuckets, context, fromTime, toTime, bucketMilliseconds)
+  return { bucketMinutes, tokenBuckets }
+}
+
+function firstDispatchedAt(assignments: readonly Assignment[]): IsoTime | null {
+  const dispatchedTimes = assignments
+    .map((assignment) => assignment.dispatchedAt)
+    .filter((value): value is IsoTime => value !== null)
+    .map(timeOf)
+  if (dispatchedTimes.length === 0) return null
+  return isoAt(Math.min(...dispatchedTimes))
+}
+
+function defaultTimelineStart(now: IsoTime): IsoTime {
+  return isoAt(timeOf(now) - DEFAULT_TIMELINE_MINUTES * MILLISECONDS_PER_MINUTE)
+}
+
+function appendTokenDeltas(
+  tokenBuckets: MutableTokenBucket[],
+  context: PlanTimelineContext,
+  fromTime: number,
+  toTime: number,
+  bucketMilliseconds: number,
+): void {
+  const readings = new Map<AssignmentId, number>()
+  for (const event of context.orderedEvents) {
+    const reading = tokenReadingOf(event)
+    if (reading === null) continue
+    if (!context.assignmentIds.has(reading.assignmentId) || reading.tokens === null) continue
+    const previous = readings.get(reading.assignmentId)
+    readings.set(reading.assignmentId, reading.tokens)
+    if (previous === undefined) continue
+    const delta = Math.max(0, reading.tokens - previous)
+    if (delta === 0) continue
+    const at = timeOf(event.at)
+    if (at < fromTime || at >= toTime) continue
+    const bucket = tokenBuckets[Math.floor((at - fromTime) / bucketMilliseconds)]
+    if (bucket !== undefined) bucket.tokens += delta
+  }
+}
+
+function tokenReadingOf(event: DomainEvent): { readonly assignmentId: AssignmentId; readonly tokens: number | null } | null {
+  if (event.type === 'assignment.dispatched' || event.type === 'assignment.progress') {
+    return { assignmentId: event.payload.assignmentId, tokens: event.payload.sessionTokens }
+  }
+  return null
+}
+
+function timelineTopicIds(features: readonly Feature[]): string[] {
+  const topicIds: string[] = []
+  const seenTopics = new Set<string>()
+  for (const feature of features) {
+    if (feature.topicId === null || seenTopics.has(feature.topicId)) continue
+    seenTopics.add(feature.topicId)
+    topicIds.push(feature.topicId)
+  }
+  return topicIds
+}
+
+function buildLanes(
+  topicIds: readonly string[],
+  assignments: readonly Assignment[],
+  spans: readonly TimelineSpan[],
+  orderedEvents: readonly DomainEvent[],
+): TopicLane[] {
+  return topicIds.map((topicId) => buildTopicLane(topicId, assignments, spans, orderedEvents))
+}
+
+function buildTopicLane(
+  topicId: string,
+  assignments: readonly Assignment[],
+  spans: readonly TimelineSpan[],
+  orderedEvents: readonly DomainEvent[],
+): TopicLane {
+  const segments: LaneSegment[] = []
+  const topicAssignments = assignments
+    .filter((assignment) => assignment.topicId === topicId && assignment.dispatchedAt !== null)
+    .sort((left, right) => timeOf(left.reservedAt) - timeOf(right.reservedAt))
+
+  for (const assignment of topicAssignments) {
+    if (assignment.dispatchedAt === null) continue
+    appendAssignmentLaneSegments(segments, assignment, assignment.dispatchedAt, orderedEvents)
+  }
+
+  appendSpanLaneSegments(segments, spans, topicId)
+  segments.sort(compareLaneSegments)
+  return { topicId, segments }
+}
+
+function appendAssignmentLaneSegments(
+  segments: LaneSegment[],
+  assignment: Assignment,
+  dispatchedAt: IsoTime,
+  orderedEvents: readonly DomainEvent[],
+): void {
+  const start = timeOf(dispatchedAt)
+  const end = assignment.releasedAt === null ? Number.POSITIVE_INFINITY : timeOf(assignment.releasedAt)
+  let kind: LaneSegment['kind'] = 'running'
+  let segmentFrom = dispatchedAt
+  const sessionId = assignment.sessionId
+  if (sessionId !== null) {
+    for (const event of orderedEvents) {
+      const next = laneStateOf(event, sessionId, start, end)
+      if (next === null || next === kind) continue
+      segments.push({ kind, from: segmentFrom, to: event.at })
+      kind = next
+      segmentFrom = event.at
+    }
+  }
+  segments.push({ kind, from: segmentFrom, to: assignment.releasedAt })
+}
+
+function laneStateOf(
+  event: DomainEvent,
+  sessionId: SessionId,
+  start: number,
+  end: number,
+): LaneSegment['kind'] | null {
+  if (event.type !== 'session.observed' || event.payload.sessionId !== sessionId) return null
+  const at = timeOf(event.at)
+  if (at < start || at >= end) return null
+  return event.payload.running ? 'running' : 'idle'
+}
+
+function appendSpanLaneSegments(segments: LaneSegment[], spans: readonly TimelineSpan[], topicId: string): void {
+  for (const span of spans) {
+    if (span.topicId !== topicId) continue
+    if (span.kind !== 'blocked' && span.kind !== 'awaiting_approval') continue
+    segments.push({ kind: span.kind, from: span.from, to: span.to })
   }
 }
 

@@ -45,19 +45,29 @@ import type {
   AssignmentId,
   CoworkTaskReportParams,
   CoworkTaskReportResult,
+  Feature,
   InboxItemId,
+  IsoTime,
   MessageId,
   NewDomainEvent,
   ProjectId,
   SessionId,
+  Task,
   TaskId,
   TaskStatus,
   TopicId,
+  TopicProfile,
 } from '../protocol/index.ts'
 import type { Ports, TopicDirectory } from '../ports/index.ts'
 import { renderDispatchText } from './contract-text.ts'
-import { planDispatchRound, type DispatchRound, type DispatchRoundInput } from './dispatch-round.ts'
+import {
+  planDispatchRound,
+  type DispatchRound,
+  type DispatchRoundInput,
+  type PlannedDispatch,
+} from './dispatch-round.ts'
 import { IllegalTransitionError } from './errors.ts'
+import type { Projection } from './plan-projection.ts'
 import type { PlanStore } from './plan-store.ts'
 import type { RouteCandidateScore } from './router.ts'
 import { handleTaskReport } from './task-report.ts'
@@ -89,6 +99,36 @@ export interface RoundReport {
   readonly waiting: DispatchRound['waiting']
   readonly skipped: DispatchRound['skipped']
 }
+
+interface DeliveryContext {
+  readonly featureId: Feature['featureId']
+  readonly text: string
+  readonly now: IsoTime
+  readonly topicList: readonly TopicProfile[]
+}
+
+interface DispatchDelivery {
+  readonly topicId: TopicId
+  readonly sessionId: SessionId
+  /** 投递过程中已经确定、尚未写盘的事件（create 时有 feature.topic_bound）。 */
+  readonly events: NewDomainEvent[]
+}
+
+type DispatchOutcome =
+  | {
+      readonly ok: true
+      readonly taskId: TaskId
+      readonly assignmentId: AssignmentId
+      readonly topicId: TopicId
+      readonly sessionId: SessionId
+      readonly route: PlannedDispatch['route']['kind']
+    }
+  | {
+      readonly ok: false
+      readonly taskId: TaskId
+      readonly assignmentId: AssignmentId
+      readonly error: string
+    }
 
 export interface Orchestrator {
   runRound(): Promise<RoundReport>
@@ -125,16 +165,14 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     payload: { taskId, from, to, cause, note },
   })
 
-  const runRound = async (): Promise<RoundReport> => {
-    const snapshot = await store.snapshot()
-    const plans = [...snapshot.plans.values()]
-    const features = [...snapshot.features.values()]
-    const tasks = [...snapshot.tasks.values()]
-    const assignments = [...snapshot.assignments.values()]
-    const now = ports.clock.now()
-
-    // 只给 active 计划里待调度、且所属 Feature 未绑定主题的任务打分，按快照顺序逐个调用。
-    const activePlanIds = new Set(plans.filter((plan) => plan.status === 'active').map((plan) => plan.planId))
+  // 只给 active 计划里待调度、且所属 Feature 未绑定主题的任务打分，按快照顺序逐个调用。
+  const collectCandidates = async (
+    snapshot: Projection,
+    tasks: readonly Task[],
+  ): Promise<Record<TaskId, readonly RouteCandidateScore[]>> => {
+    const activePlanIds = new Set(
+      [...snapshot.plans.values()].filter((plan) => plan.status === 'active').map((plan) => plan.planId),
+    )
     const candidates: Record<TaskId, readonly RouteCandidateScore[]> = {}
     for (const task of tasks) {
       if (task.status !== 'pending' && task.status !== 'ready') continue
@@ -143,6 +181,146 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
       if (feature === undefined || feature.topicId !== null) continue
       candidates[task.taskId] = await topics.score(task, feature)
     }
+    return candidates
+  }
+
+  const createDelivery = async (
+    route: Extract<PlannedDispatch['route'], { readonly kind: 'create' }>,
+    context: DeliveryContext,
+  ): Promise<DispatchDelivery> => {
+    const topicId = await topics.create(route.profile)
+    const sessionId = await ports.sessions.createTopicSession({
+      topicId,
+      title: route.profile.title,
+      seed: context.text,
+    })
+    await topics.bindSession(topicId, sessionId)
+    return {
+      topicId,
+      sessionId,
+      events: [{
+        at: context.now,
+        projectId,
+        type: 'feature.topic_bound',
+        actor: 'plugin',
+        payload: { featureId: context.featureId, topicId },
+      }],
+    }
+  }
+
+  const rotateDelivery = async (
+    route: Extract<PlannedDispatch['route'], { readonly kind: 'rotate' }>,
+    context: DeliveryContext,
+  ): Promise<DispatchDelivery> => {
+    const topicId = route.topicId
+    const existing = context.topicList.find((topic) => topic.topicId === topicId)
+    if (existing === undefined) throw new Error(`主题不存在：${topicId}`)
+    const sessionId = await ports.sessions.createTopicSession({ topicId, title: existing.title, seed: context.text })
+    await topics.bindSession(topicId, sessionId)
+    return { topicId, sessionId, events: [] }
+  }
+
+  const reuseDelivery = async (
+    route: Extract<PlannedDispatch['route'], { readonly kind: 'reuse' }>,
+    context: DeliveryContext,
+  ): Promise<DispatchDelivery> => {
+    const { topicId, sessionId } = route
+    await ports.sessions.prompt({ sessionId, text: context.text, mode: 'queue' })
+    return { topicId, sessionId, events: [] }
+  }
+
+  const deliver = async (
+    dispatch: PlannedDispatch,
+    context: DeliveryContext,
+  ): Promise<DispatchDelivery> => {
+    if (dispatch.route.kind === 'create') return createDelivery(dispatch.route, context)
+    if (dispatch.route.kind === 'rotate') return rotateDelivery(dispatch.route, context)
+    return reuseDelivery(dispatch.route, context)
+  }
+
+  const dispatchOne = async (
+    dispatch: PlannedDispatch,
+    snapshot: Projection,
+    now: IsoTime,
+    topicList: readonly TopicProfile[],
+  ): Promise<DispatchOutcome> => {
+    const { taskId, assignmentId, featureId } = dispatch
+    try {
+      const task = snapshot.tasks.get(taskId)
+      const feature = snapshot.features.get(featureId)
+      if (task === undefined) throw new Error(`任务不存在：${taskId}`)
+      if (feature === undefined) throw new Error(`Feature 不存在：${featureId}`)
+      const plan = snapshot.plans.get(task.planId)
+      if (plan === undefined) throw new Error(`计划不存在：${task.planId}`)
+      const text = renderDispatchText({ masterSessionId, plan, feature, task, previousHandoff: null })
+
+      const delivery = await deliver(dispatch, { featureId: feature.featureId, text, now, topicList })
+
+      // 投递成功后记会话的累计用量，作为按任务记账的起点。
+      const observed = (await ports.sessions.listSessions()).find((item) => item.sessionId === delivery.sessionId)
+      delivery.events.push({
+        at: now,
+        projectId,
+        type: 'assignment.dispatched',
+        actor: 'plugin',
+        payload: {
+          assignmentId,
+          topicId: delivery.topicId,
+          sessionId: delivery.sessionId,
+          route: dispatch.route.kind,
+          sessionTokens: observed?.totalTokens ?? null,
+        },
+      })
+      delivery.events.push(statusChanged(now, taskId, 'reserved', 'dispatched', 'delivered'))
+      await appendAndPublish(delivery.events)
+      return {
+        ok: true,
+        taskId,
+        assignmentId,
+        topicId: delivery.topicId,
+        sessionId: delivery.sessionId,
+        route: dispatch.route.kind,
+      }
+    } catch (error) {
+      // 失败只回滚这一条：释放指派、退回 ready；后面的投递继续。
+      const message = errorMessage(error)
+      await appendAndPublish([
+        {
+          at: now,
+          projectId,
+          type: 'assignment.released',
+          actor: 'plugin',
+          payload: { assignmentId, reason: 'dispatch_failed' },
+        },
+        statusChanged(now, taskId, 'reserved', 'ready', 'dispatch_failed', message),
+      ])
+      return { ok: false, taskId, assignmentId, error: message }
+    }
+  }
+
+  // 计划收尾：重新取快照，全部任务都已结束（且至少一个 done）的 active 计划置为 done。
+  // 全部 cancelled 说明没人正常完成，留给 master 决定。
+  const completeFinishedPlans = async (): Promise<void> => {
+    const after = await store.snapshot()
+    for (const plan of after.plans.values()) {
+      if (plan.status !== 'active') continue
+      const planTasks = [...after.tasks.values()].filter((task) => task.planId === plan.planId)
+      if (planTasks.length === 0) continue
+      if (!planTasks.every((task) => task.status === 'done' || task.status === 'cancelled')) continue
+      if (!planTasks.some((task) => task.status === 'done')) continue
+      await store.setPlanStatus(plan.planId, 'done', 'all_tasks_done')
+    }
+  }
+
+  const runRound = async (): Promise<RoundReport> => {
+    const snapshot = await store.snapshot()
+    const plans = [...snapshot.plans.values()]
+    const features = [...snapshot.features.values()]
+    const tasks = [...snapshot.tasks.values()]
+    const assignments = [...snapshot.assignments.values()]
+    const now = ports.clock.now()
+
+    const candidates = await collectCandidates(snapshot, tasks)
 
     const topicList = await topics.list()
     const round = planDispatchRound({
@@ -160,102 +338,25 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     })
     await appendAndPublish(round.events)
 
-    const dispatched: {
-      taskId: TaskId
-      assignmentId: AssignmentId
-      topicId: TopicId
-      sessionId: SessionId
-      route: 'reuse' | 'create' | 'rotate'
-    }[] = []
-    const failed: { taskId: TaskId; assignmentId: AssignmentId; error: string }[] = []
+    const dispatched: RoundReport['dispatched'][number][] = []
+    const failed: RoundReport['failed'][number][] = []
 
     for (const dispatch of round.dispatches) {
-      const { taskId, assignmentId, featureId } = dispatch
-      try {
-        const task = snapshot.tasks.get(taskId)
-        const feature = snapshot.features.get(featureId)
-        if (task === undefined) throw new Error(`任务不存在：${taskId}`)
-        if (feature === undefined) throw new Error(`Feature 不存在：${featureId}`)
-        const plan = snapshot.plans.get(task.planId)
-        if (plan === undefined) throw new Error(`计划不存在：${task.planId}`)
-        const text = renderDispatchText({ masterSessionId, plan, feature, task, previousHandoff: null })
-
-        const events: NewDomainEvent[] = []
-        let topicId: TopicId
-        let sessionId: SessionId
-        if (dispatch.route.kind === 'create') {
-          topicId = await topics.create(dispatch.route.profile)
-          sessionId = await ports.sessions.createTopicSession({
-            topicId,
-            title: dispatch.route.profile.title,
-            seed: text,
-          })
-          await topics.bindSession(topicId, sessionId)
-          events.push({
-            at: now,
-            projectId,
-            type: 'feature.topic_bound',
-            actor: 'plugin',
-            payload: { featureId: feature.featureId, topicId },
-          })
-        } else if (dispatch.route.kind === 'rotate') {
-          topicId = dispatch.route.topicId
-          const existing = topicList.find((topic) => topic.topicId === topicId)
-          if (existing === undefined) throw new Error(`主题不存在：${topicId}`)
-          sessionId = await ports.sessions.createTopicSession({ topicId, title: existing.title, seed: text })
-          await topics.bindSession(topicId, sessionId)
-        } else {
-          topicId = dispatch.route.topicId
-          sessionId = dispatch.route.sessionId
-          await ports.sessions.prompt({ sessionId, text, mode: 'queue' })
-        }
-
-        // 投递成功后记会话的累计用量，作为按任务记账的起点。
-        const observed = (await ports.sessions.listSessions()).find((item) => item.sessionId === sessionId)
-        events.push({
-          at: now,
-          projectId,
-          type: 'assignment.dispatched',
-          actor: 'plugin',
-          payload: {
-            assignmentId,
-            topicId,
-            sessionId,
-            route: dispatch.route.kind,
-            sessionTokens: observed?.totalTokens ?? null,
-          },
+      const outcome = await dispatchOne(dispatch, snapshot, now, topicList)
+      if (outcome.ok) {
+        dispatched.push({
+          taskId: outcome.taskId,
+          assignmentId: outcome.assignmentId,
+          topicId: outcome.topicId,
+          sessionId: outcome.sessionId,
+          route: outcome.route,
         })
-        events.push(statusChanged(now, taskId, 'reserved', 'dispatched', 'delivered'))
-        await appendAndPublish(events)
-        dispatched.push({ taskId, assignmentId, topicId, sessionId, route: dispatch.route.kind })
-      } catch (error) {
-        // 失败只回滚这一条：释放指派、退回 ready；后面的投递继续。
-        const message = errorMessage(error)
-        await appendAndPublish([
-          {
-            at: now,
-            projectId,
-            type: 'assignment.released',
-            actor: 'plugin',
-            payload: { assignmentId, reason: 'dispatch_failed' },
-          },
-          statusChanged(now, taskId, 'reserved', 'ready', 'dispatch_failed', message),
-        ])
-        failed.push({ taskId, assignmentId, error: message })
+      } else {
+        failed.push({ taskId: outcome.taskId, assignmentId: outcome.assignmentId, error: outcome.error })
       }
     }
 
-    // 计划收尾：重新取快照，全部任务都已结束（且至少一个 done）的 active 计划置为 done。
-    // 全部 cancelled 说明没人正常完成，留给 master 决定。
-    const after = await store.snapshot()
-    for (const plan of after.plans.values()) {
-      if (plan.status !== 'active') continue
-      const planTasks = [...after.tasks.values()].filter((task) => task.planId === plan.planId)
-      if (planTasks.length === 0) continue
-      if (!planTasks.every((task) => task.status === 'done' || task.status === 'cancelled')) continue
-      if (!planTasks.some((task) => task.status === 'done')) continue
-      await store.setPlanStatus(plan.planId, 'done', 'all_tasks_done')
-    }
+    await completeFinishedPlans()
 
     return { dispatched, failed, waiting: round.waiting, skipped: round.skipped }
   }

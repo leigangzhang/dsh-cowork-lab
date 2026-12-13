@@ -137,17 +137,7 @@ function sameJson(left: unknown, right: unknown): boolean {
   return false
 }
 
-export function parseCanvasScene(text: string): CanvasScene | null {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (!isRecord(parsed)) return null
-  if (parsed['type'] !== 'excalidraw') return null
-  const rawElements = parsed['elements']
-  if (!Array.isArray(rawElements)) return null
+function parseSceneElements(rawElements: readonly unknown[]): CanvasElement[] | null {
   const elements: CanvasElement[] = []
   const seen = new Set<string>()
   for (const raw of rawElements) {
@@ -159,11 +149,30 @@ export function parseCanvasScene(text: string): CanvasScene | null {
     if (raw['isDeleted'] === true) continue
     elements.push(element)
   }
-  const rawAppState = parsed['appState']
-  const appState = rawAppState === undefined ? {} : toJsonObject(rawAppState)
+  return elements
+}
+
+function readJsonObjectField(record: Record<string, unknown>, key: string): { readonly [key: string]: JsonValue } | null {
+  const raw = record[key]
+  return raw === undefined ? {} : toJsonObject(raw)
+}
+
+export function parseCanvasScene(text: string): CanvasScene | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isRecord(parsed)) return null
+  if (parsed['type'] !== 'excalidraw') return null
+  const rawElements = parsed['elements']
+  if (!Array.isArray(rawElements)) return null
+  const elements = parseSceneElements(rawElements)
+  if (elements === null) return null
+  const appState = readJsonObjectField(parsed, 'appState')
   if (appState === null) return null
-  const rawFiles = parsed['files']
-  const files = rawFiles === undefined ? {} : toJsonObject(rawFiles)
+  const files = readJsonObjectField(parsed, 'files')
   if (files === null) return null
   return { elements, appState, files }
 }
@@ -188,6 +197,25 @@ export function canvasElementLabel(element: CanvasElement): string {
   return typeof text === 'string' ? text : ''
 }
 
+function changeError(
+  change: ElementChange,
+  current: ReadonlyMap<string, CanvasElement>,
+): { readonly ok: false; readonly error: 'invalid_element' | 'stale_element'; readonly elementId: string } | null {
+  if (change.element !== null && change.element.id !== change.elementId) {
+    return { ok: false, error: 'invalid_element', elementId: change.elementId }
+  }
+  if (change.element === null && change.baseVersion === null) {
+    return { ok: false, error: 'invalid_element', elementId: change.elementId }
+  }
+  const existing = current.get(change.elementId)
+  if (change.baseVersion === null) {
+    if (existing !== undefined) return { ok: false, error: 'stale_element', elementId: change.elementId }
+  } else if (existing === undefined || existing.version !== change.baseVersion) {
+    return { ok: false, error: 'stale_element', elementId: change.elementId }
+  }
+  return null
+}
+
 export function checkElementChanges(scene: CanvasScene, changes: readonly ElementChange[]): ElementChangeCheck {
   const current = byId(scene.elements)
   const seen = new Set<string>()
@@ -196,18 +224,8 @@ export function checkElementChanges(scene: CanvasScene, changes: readonly Elemen
       return { ok: false, error: 'duplicate_element', elementId: change.elementId }
     }
     seen.add(change.elementId)
-    if (change.element !== null && change.element.id !== change.elementId) {
-      return { ok: false, error: 'invalid_element', elementId: change.elementId }
-    }
-    if (change.element === null && change.baseVersion === null) {
-      return { ok: false, error: 'invalid_element', elementId: change.elementId }
-    }
-    const existing = current.get(change.elementId)
-    if (change.baseVersion === null) {
-      if (existing !== undefined) return { ok: false, error: 'stale_element', elementId: change.elementId }
-    } else if (existing === undefined || existing.version !== change.baseVersion) {
-      return { ok: false, error: 'stale_element', elementId: change.elementId }
-    }
+    const error = changeError(change, current)
+    if (error !== null) return error
   }
   return { ok: true }
 }
@@ -234,6 +252,51 @@ export function applyElementChanges(scene: CanvasScene, changes: readonly Elemen
   return { ok: true, scene: { elements, appState: scene.appState, files: scene.files } }
 }
 
+interface MergedElement {
+  readonly element: CanvasElement | null
+  readonly conflict: boolean
+}
+
+function resolveMergedElement(
+  id: string,
+  baseById: ReadonlyMap<string, CanvasElement>,
+  oursById: ReadonlyMap<string, CanvasElement>,
+  theirsById: ReadonlyMap<string, CanvasElement>,
+): MergedElement {
+  const oursChanged = changedFromBase(oursById, baseById, id)
+  const theirsChanged = changedFromBase(theirsById, baseById, id)
+  if (!oursChanged) return { element: theirsById.get(id) ?? null, conflict: false }
+  if (!theirsChanged) return { element: oursById.get(id) ?? null, conflict: false }
+  const oursElement = oursById.get(id)
+  const theirsElement = theirsById.get(id)
+  if (oursElement === undefined && theirsElement === undefined) return { element: null, conflict: false }
+  if (oursElement !== undefined && theirsElement !== undefined) {
+    if (sameJson(oursElement, theirsElement)) return { element: oursElement, conflict: false }
+    return {
+      element: { ...oursElement, version: Math.max(oursElement.version, theirsElement.version) + 1 },
+      conflict: true,
+    }
+  }
+  return { element: oursElement ?? null, conflict: true }
+}
+
+function emitMergedElements(
+  merged: ReadonlyMap<string, CanvasElement>,
+  theirsElements: readonly CanvasElement[],
+  oursElements: readonly CanvasElement[],
+): CanvasElement[] {
+  const elements: CanvasElement[] = []
+  const emitted = new Set<string>()
+  for (const element of [...theirsElements, ...oursElements]) {
+    const result = merged.get(element.id)
+    if (result !== undefined && !emitted.has(element.id)) {
+      elements.push(result)
+      emitted.add(element.id)
+    }
+  }
+  return elements
+}
+
 export function mergeCanvasScenes(base: CanvasScene, ours: CanvasScene, theirs: CanvasScene): CanvasMerge {
   const baseById = byId(base.elements)
   const oursById = byId(ours.elements)
@@ -243,56 +306,17 @@ export function mergeCanvasScenes(base: CanvasScene, ours: CanvasScene, theirs: 
   const ids = new Set<string>([...baseById.keys(), ...oursById.keys(), ...theirsById.keys()])
 
   for (const id of ids) {
-    const oursChanged = changedFromBase(oursById, baseById, id)
-    const theirsChanged = changedFromBase(theirsById, baseById, id)
-    if (!oursChanged) {
-      const theirsElement = theirsById.get(id)
-      if (theirsElement !== undefined) merged.set(id, theirsElement)
-      continue
-    }
-    if (!theirsChanged) {
-      const oursElement = oursById.get(id)
-      if (oursElement !== undefined) merged.set(id, oursElement)
-      continue
-    }
-    const oursElement = oursById.get(id)
-    const theirsElement = theirsById.get(id)
-    if (oursElement === undefined && theirsElement === undefined) continue
-    if (oursElement !== undefined && theirsElement !== undefined) {
-      if (sameJson(oursElement, theirsElement)) {
-        merged.set(id, oursElement)
-      } else {
-        merged.set(id, {
-          ...oursElement,
-          version: Math.max(oursElement.version, theirsElement.version) + 1,
-        })
-        conflicts.push(id)
-      }
-      continue
-    }
-    if (oursElement !== undefined) merged.set(id, oursElement)
-    conflicts.push(id)
-  }
-
-  const elements: CanvasElement[] = []
-  const emitted = new Set<string>()
-  for (const element of theirs.elements) {
-    const result = merged.get(element.id)
-    if (result !== undefined && !emitted.has(element.id)) {
-      elements.push(result)
-      emitted.add(element.id)
-    }
-  }
-  for (const element of ours.elements) {
-    const result = merged.get(element.id)
-    if (result !== undefined && !emitted.has(element.id)) {
-      elements.push(result)
-      emitted.add(element.id)
-    }
+    const resolved = resolveMergedElement(id, baseById, oursById, theirsById)
+    if (resolved.element !== null) merged.set(id, resolved.element)
+    if (resolved.conflict) conflicts.push(id)
   }
 
   return {
-    scene: { elements, appState: ours.appState, files: { ...theirs.files, ...ours.files } },
+    scene: {
+      elements: emitMergedElements(merged, theirs.elements, ours.elements),
+      appState: ours.appState,
+      files: { ...theirs.files, ...ours.files },
+    },
     conflicts: conflicts.sort(),
   }
 }
