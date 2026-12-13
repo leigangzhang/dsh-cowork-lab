@@ -65,7 +65,7 @@ import type { Projection } from './plan-projection.ts'
 import type { PlanStore } from './plan-store.ts'
 import { projectRunParamsDefaults } from './run-params.ts'
 
-export const PLAN_APPROVAL_REASONS = ['always', 'high_risk', 'no_budget'] as const
+const PLAN_APPROVAL_REASONS = ['always', 'high_risk', 'no_budget'] as const
 export type PlanApprovalReason = (typeof PLAN_APPROVAL_REASONS)[number]
 
 const APPROVAL_MODE_NAMES: Record<PlanApprovalMode, string> = {
@@ -122,7 +122,7 @@ function shortTitle(text: string): string {
   return Array.from(text.replace(/\r\n|\r|\n/g, ' ')).slice(0, TITLE_CHARS).join('')
 }
 
-export function proposeBrief(
+function proposeBrief(
   proposal: { readonly planId: PlanId; readonly goal: string; readonly autonomy: Autonomy; readonly approval: PlanApprovalMode },
   snapshot: Projection,
 ): string {

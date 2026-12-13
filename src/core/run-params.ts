@@ -378,7 +378,7 @@ export function createRunParamsCommand(deps: RunParamsDeps): RunParamsCommand {
   }
 }
 
-export const RUN_PARAM_FIELDS = [
+const RUN_PARAM_FIELDS = [
   'maxActiveTopics',
   'featureBindsTopic',
   'blackoutWindows',
@@ -430,7 +430,7 @@ export const RUN_PARAM_FIELD_NAMES: Readonly<Record<RunParamField, string>> = {
   'rotation.hardTokens': '强制轮换',
 }
 
-export function runParamFieldValue(params: RunParams, field: RunParamField): unknown {
+function runParamFieldValue(params: RunParams, field: RunParamField): unknown {
   const [head, tail] = field.split('.') as [keyof RunParams, string | undefined]
   const value: unknown = params[head]
   if (tail === undefined) return value

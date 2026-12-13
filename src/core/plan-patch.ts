@@ -78,7 +78,7 @@ import { taskPredecessors } from './plan-observe.ts'
 import { validatePlanDraft, type ValidationContext } from './plan-validate.ts'
 
 /** 补丁问题的输出顺序。 */
-export const PATCH_ISSUE_ORDER: readonly PlanIssue['code'][] = [
+const PATCH_ISSUE_ORDER: readonly PlanIssue['code'][] = [
   'stale_rev',
   'plan_closed',
   'unknown_task',

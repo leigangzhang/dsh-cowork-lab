@@ -108,7 +108,7 @@ export function toggleTaskItem(text: string, line: number): string | null {
   return next.join('\n')
 }
 
-export const TABLE_ALIGNS = ['none', 'left', 'center', 'right'] as const
+const TABLE_ALIGNS = ['none', 'left', 'center', 'right'] as const
 export type TableAlign = (typeof TABLE_ALIGNS)[number]
 
 const ALIGN_MARKERS: Readonly<Record<TableAlign, string>> = {

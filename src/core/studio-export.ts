@@ -38,7 +38,7 @@ import { imageMarkdown } from './markdown-tools.ts'
 import { EMPTY_STUDIO_ASSETS, projectStudioAssets } from './studio.ts'
 import { EMPTY_DOCUMENTS, projectDocuments } from './document.ts'
 
-export const EXPORT_ERROR_CODES = ['unknown_item', 'not_exportable', 'unsupported_format', 'duplicate'] as const
+const EXPORT_ERROR_CODES = ['unknown_item', 'not_exportable', 'unsupported_format', 'duplicate'] as const
 export type ExportErrorCode = (typeof EXPORT_ERROR_CODES)[number]
 
 export class ExportError extends Error {

@@ -49,8 +49,8 @@ import {
 } from '../protocol/index.ts'
 import { BusError } from './errors.ts'
 
-export const WAKE_BATCH_WINDOW_SECONDS = 60
-export const WAKE_BATCH_MAX = 5
+const WAKE_BATCH_WINDOW_SECONDS = 60
+const WAKE_BATCH_MAX = 5
 
 export interface BusContext {
   readonly autonomy: Autonomy

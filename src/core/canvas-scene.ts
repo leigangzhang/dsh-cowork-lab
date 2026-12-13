@@ -49,7 +49,7 @@ export interface CanvasScene {
   readonly files: { readonly [key: string]: JsonValue }
 }
 
-export const ELEMENT_CHANGE_ERRORS = ['duplicate_element', 'invalid_element', 'stale_element'] as const
+const ELEMENT_CHANGE_ERRORS = ['duplicate_element', 'invalid_element', 'stale_element'] as const
 export type ElementChangeError = (typeof ELEMENT_CHANGE_ERRORS)[number]
 
 export type ElementChangeCheck =
