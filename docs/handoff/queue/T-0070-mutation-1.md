@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: delivered
 writeSet: [src/core/diagram-map.ts, src/core/session-inspect.ts, src/core/plan-observe.ts, src/core/interjection.ts, src/core/studio-export.ts, src/core/scheduler.ts, src/core/watchdog.ts, src/core/text-anchor.ts, src/core/markdown-tools.ts, src/core/replan.ts, tests/core/diagram-map-mutation.test.ts, tests/core/session-inspect-mutation.test.ts, tests/core/plan-observe-mutation.test.ts, tests/core/interjection-mutation.test.ts, tests/core/studio-export-mutation.test.ts, tests/core/scheduler-mutation.test.ts, tests/core/watchdog-mutation.test.ts, tests/core/text-anchor-mutation.test.ts, tests/core/markdown-tools-mutation.test.ts, tests/core/replan-mutation.test.ts, docs/handoff/mutation/T-0070.md]
 accept: [npm run check]
 dependsOn: []
@@ -49,5 +49,16 @@ DSH_MUTATION_CACHE="$PWD/.dsh-cowork/cache" node /Users/ray/Workspace/dsh-cowork
 - `npm run check` 全绿。
 
 ## 交付
+
+### 2026-12-13 第 1 轮
+
+- 结果：194 个存活变异全部处置 —— 补测试杀死 134、删除死代码 0、登记等价 60、登记债务 0。逐文件计数和逐条等价表见 `docs/handoff/mutation/T-0070.md`。
+- 复跑账本（并发 2，未提高）：
+  - `.dsh-cowork/mutation/2026-12-13T09-23-39Z.json`：scheduler / watchdog / text-anchor / diagram-map / session-inspect，survived 39；
+  - `.dsh-cowork/mutation/2026-12-13T09-39-51Z.json`：studio-export / plan-observe / interjection / markdown-tools / replan，survived 21。
+  - 剩余 survived 60 = 等价 60 + 债务 0。账本另有 12 个 timeout，均不在 `survivors.json` 中（变异体令测试进程不终止），运行器不计为 survived。
+- 新增 `tests/core/<模块>-mutation.test.ts` 10 个文件、共 100 条用例；未改、未删、未跳过已有用例，未改 `src/core/`。
+- `npm run check`：typecheck 通过；`tests 880 / pass 880 / fail 0 / todo 0`，退出码 0。
+- 未提交 git。
 
 ## 评审
