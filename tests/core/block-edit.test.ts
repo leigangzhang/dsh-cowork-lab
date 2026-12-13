@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyFormat, blockSource, replaceBlock } from '../../web/src/panel/block-edit.ts'
+import { applyFormat, blockSource, formatStateAt, replaceBlock, setHeading } from '../../web/src/panel/block-edit.ts'
 
 const DOC = 'alpha\nbeta\ngamma\n'
 
@@ -119,4 +119,35 @@ test('格式：选区越界抛 RangeError；源码里不出现 CR', () => {
     const result = applyFormat('alpha\nbeta', { from: 0, to: 10 }, format)
     assert.equal(result.source.includes('\r'), false, format)
   }
+})
+
+test('斜体不拆加粗的星号；删除线包裹与去掉', () => {
+  assert.equal(applyFormat('**粗**', { from: 2, to: 3 }, 'italic').source, '***粗***')
+  assert.equal(applyFormat('***粗***', { from: 3, to: 4 }, 'italic').source, '**粗**')
+  assert.equal(applyFormat('a', { from: 0, to: 1 }, 'strike').source, '~~a~~')
+  assert.equal(applyFormat('~~a~~', { from: 2, to: 3 }, 'strike').source, 'a')
+})
+
+test('任务清单与无序列表互不误判', () => {
+  assert.equal(applyFormat('甲', { from: 0, to: 0 }, 'task').source, '- [ ] 甲')
+  assert.equal(applyFormat('- [x] 甲', { from: 6, to: 6 }, 'task').source, '甲')
+  assert.equal(applyFormat('- [ ] 甲', { from: 6, to: 6 }, 'bullet').source, '- 甲')
+})
+
+test('段落样式：设级别、改回正文', () => {
+  assert.equal(setHeading('### 甲', { from: 4, to: 4 }, 1).source, '# 甲')
+  assert.equal(setHeading('# 甲', { from: 2, to: 2 }, 0).source, '甲')
+  assert.equal(setHeading('- 甲', { from: 2, to: 2 }, 2).source, '## 甲')
+})
+
+test('插入代码块、表格、分隔线在当前行之后', () => {
+  assert.equal(applyFormat('甲', { from: 1, to: 1 }, 'divider').source, '甲\n\n---')
+  assert.equal(applyFormat('', { from: 0, to: 0 }, 'codeblock').source, '```\n\n```')
+  assert.match(applyFormat('甲', { from: 0, to: 0 }, 'table').source, /^甲\n\n\| 列 1 \| 列 2 \|\n\| --- \| --- \|/)
+})
+
+test('当前格式：标题级别、列表、行内', () => {
+  assert.equal(formatStateAt('## 甲', { from: 3, to: 3 }).heading, 2)
+  assert.deepEqual([...formatStateAt('- **粗** 字', { from: 4, to: 5 }).active].sort(), ['bold', 'bullet'])
+  assert.deepEqual([...formatStateAt('- [ ] 甲', { from: 6, to: 6 }).active], ['task'])
 })

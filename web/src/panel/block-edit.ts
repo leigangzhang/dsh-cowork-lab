@@ -9,15 +9,20 @@
  * - applyFormat：行内格式（bold / italic / code / link）包裹或去掉包裹；行级格式
  *   （heading / bullet / ordered / quote）作用于选区覆盖的整行，若所选行都已有该格式则去掉。
  *   空选区的行内格式插入一对标记，光标放中间；link 始终插入 `[选区](url)` 并选中 `url`。
+ *   image / codeblock / table / divider 是插入；setHeading 设段落样式；formatStateAt 读当前格式。
  */
-export const INLINE_FORMATS = ['bold', 'italic', 'code', 'link'] as const
+export const INLINE_FORMATS = ['bold', 'italic', 'strike', 'code', 'link'] as const
 export type InlineFormat = (typeof INLINE_FORMATS)[number]
 
-export const BLOCK_FORMATS = ['heading', 'bullet', 'ordered', 'quote'] as const
+export const BLOCK_FORMATS = ['heading', 'bullet', 'ordered', 'task', 'quote'] as const
 export type BlockFormat = (typeof BLOCK_FORMATS)[number]
 
-export type MarkdownFormat = InlineFormat | BlockFormat
-export const MARKDOWN_FORMATS = [...INLINE_FORMATS, ...BLOCK_FORMATS] as const
+/** 插入一段新结构（不切换、不去除）。 */
+export const INSERT_FORMATS = ['image', 'codeblock', 'table', 'divider'] as const
+export type InsertFormat = (typeof INSERT_FORMATS)[number]
+
+export type MarkdownFormat = InlineFormat | BlockFormat | InsertFormat
+export const MARKDOWN_FORMATS = [...INLINE_FORMATS, ...BLOCK_FORMATS, ...INSERT_FORMATS] as const
 
 export interface EditorSelection {
   readonly from: number
@@ -32,6 +37,7 @@ export interface FormatResult {
 const INLINE_MARKERS: Readonly<Record<Exclude<InlineFormat, 'link'>, string>> = {
   bold: '**',
   italic: '*',
+  strike: '~~',
   code: '`',
 }
 
@@ -39,13 +45,15 @@ const BLOCK_PREFIX: Readonly<Record<BlockFormat, string>> = {
   heading: '## ',
   bullet: '- ',
   ordered: '1. ',
+  task: '- [ ] ',
   quote: '> ',
 }
 
 const BLOCK_PATTERNS: Readonly<Record<BlockFormat, RegExp>> = {
   heading: /^\s*#{1,6}\s+/,
-  bullet: /^\s*[-*+]\s+/,
+  bullet: /^\s*[-*+]\s+(?!\[[ xX]\]\s)/,
   ordered: /^\s*\d{1,9}[.)]\s+/,
+  task: /^\s*[-*+]\s+\[[ xX]\]\s+/,
   quote: /^\s*>\s?/,
 }
 
@@ -125,6 +133,7 @@ function stripBlockPrefix(line: string): string {
   for (;;) {
     const next = current
       .replace(/^(\s*)#{1,6}\s+/, '$1')
+      .replace(/^(\s*)[-*+]\s+\[[ xX]\]\s+/, '$1')
       .replace(/^(\s*)[-*+]\s+/, '$1')
       .replace(/^(\s*)\d{1,9}[.)]\s+/, '$1')
       .replace(/^(\s*)>\s?/, '$1')
@@ -141,15 +150,20 @@ function applyInline(source: string, selection: EditorSelection, format: Exclude
   const { from, to } = selection
   const marker = INLINE_MARKERS[format]
   const selected = source.slice(from, to)
+  // 星号要按连续个数看：`**粗**` 不算斜体（偶数个），`***粗斜***` 才算。
+  const stars = (text: string): number => /^\**/.exec(text)?.[0].length ?? 0
+  const italicRun = (count: number): boolean => format !== 'italic' || count % 2 === 1
+  const innerRun = stars(selected)
+  const outerRun = stars([...source.slice(0, from)].reverse().join(''))
   // 选区本身带着标记：去掉内侧一对。
-  if (selected.length >= marker.length * 2 && selected.startsWith(marker) && selected.endsWith(marker)) {
+  if (selected.length >= marker.length * 2 && selected.startsWith(marker) && selected.endsWith(marker) && italicRun(innerRun)) {
     return {
       source: source.slice(0, from) + selected.slice(marker.length, selected.length - marker.length) + source.slice(to),
       selection: { from, to: to - marker.length * 2 },
     }
   }
   // 选区是内侧文字、外侧已有标记：去掉外侧一对。
-  if (source.slice(from - marker.length, from) === marker && source.slice(to, to + marker.length) === marker) {
+  if (source.slice(from - marker.length, from) === marker && source.slice(to, to + marker.length) === marker && italicRun(outerRun)) {
     return {
       source: source.slice(0, from - marker.length) + selected + source.slice(to + marker.length),
       selection: { from: from - marker.length, to: to - marker.length },
@@ -220,11 +234,96 @@ function applyBlock(source: string, selection: EditorSelection, format: BlockFor
   }
 }
 
+/** 在光标处插入图片模板，或在当前行之后插入代码块、表格、分隔线；返回的选区落在要改写的占位上。 */
+function applyInsert(source: string, selection: EditorSelection, format: InsertFormat): FormatResult {
+  const { from, to } = selection
+  const selected = source.slice(from, to)
+  if (format === 'image') {
+    const urlFrom = from + 2 + selected.length + 2
+    return {
+      source: source.slice(0, from) + `![${selected}](url)` + source.slice(to),
+      selection: { from: urlFrom, to: urlFrom + 'url'.length },
+    }
+  }
+  const lineEndAt = source.indexOf('\n', to)
+  const at = format === 'codeblock' && selected !== '' ? from : lineEndAt === -1 ? source.length : lineEndAt
+  const after = format === 'codeblock' && selected !== '' ? to : at
+  const lead = at === 0 ? '' : source.slice(0, at).endsWith('\n\n') ? '' : source.slice(0, at).endsWith('\n') ? '\n' : '\n\n'
+  const body = format === 'codeblock'
+    ? `\`\`\`\n${selected}\n\`\`\``
+    : format === 'table' ? '| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |' : '---'
+  const placeholder = format === 'codeblock' ? { offset: 4, length: selected.length }
+    : format === 'table' ? { offset: 2, length: 3 }
+    : { offset: 3, length: 0 }
+  const start = at + lead.length + placeholder.offset
+  return {
+    source: source.slice(0, at) + lead + body + source.slice(after),
+    selection: { from: start, to: start + placeholder.length },
+  }
+}
+
+/** 段落样式下拉：level 0 是正文，1–3 是标题级别；作用于选区覆盖的行。 */
+export function setHeading(source: string, selection: EditorSelection, level: number): FormatResult {
+  assertSelection(source, selection)
+  const lines = source.split('\n')
+  const fromLine = lineIndexAt(source, selection.from)
+  const toLine = lineIndexAt(source, selection.to > selection.from ? selection.to - 1 : selection.from)
+  const next = lines.map((line, index) => {
+    if (index < fromLine || index > toLine) return line
+    const stripped = stripBlockPrefix(line)
+    return level === 0 || (line.trim() === '' && fromLine !== toLine) ? stripped : addPrefix(stripped, `${'#'.repeat(level)} `)
+  })
+  const starts = lineStarts(next)
+  const end = (starts[toLine] ?? 0) + (next[toLine] ?? '').length
+  const shift = (next[fromLine] ?? '').length - (lines[fromLine] ?? '').length
+  const from = Math.max(starts[fromLine] ?? 0, Math.min(end, selection.from + shift))
+  return { source: next.join('\n'), selection: { from, to: selection.to > selection.from ? end : from } }
+}
+
+export interface FormatState {
+  /** 0 是正文。 */
+  readonly heading: number
+  readonly active: ReadonlySet<MarkdownFormat>
+}
+
+const INLINE_SPANS: ReadonlyArray<readonly [InlineFormat, RegExp]> = [
+  ['code', /`[^`\n]+`/g],
+  ['bold', /\*\*(?!\s)[^\n]+?\*\*/g],
+  ['italic', /(?<!\*)\*(?![*\s])[^*\n]+\*(?!\*)|\*\*\*[^*\n]+\*\*\*/g],
+  ['strike', /~~[^~\n]+~~/g],
+  ['link', /(?<!!)\[[^\]\n]*\]\([^)\n]*\)/g],
+]
+
+/** 选区所在位置已经是什么格式：工具条据此亮起按钮、显示段落样式。 */
+export function formatStateAt(source: string, selection: EditorSelection): FormatState {
+  assertSelection(source, selection)
+  const lineStart = source.lastIndexOf('\n', selection.from - 1) + 1
+  const lineEndAt = source.indexOf('\n', selection.from)
+  const line = source.slice(selection.from === 0 ? 0 : lineStart, lineEndAt === -1 ? source.length : lineEndAt)
+  const active = new Set<MarkdownFormat>()
+  for (const format of ['bullet', 'ordered', 'task', 'quote'] as const) {
+    if (BLOCK_PATTERNS[format].test(line)) active.add(format)
+  }
+  const column = selection.from - (selection.from === 0 ? 0 : lineStart)
+  const width = selection.to - selection.from
+  for (const [format, pattern] of INLINE_SPANS) {
+    for (const match of line.matchAll(pattern)) {
+      if (match.index < column + (width === 0 ? 0 : 1) && column + width < match.index + match[0].length + (width === 0 ? 0 : 1)) {
+        active.add(format)
+      }
+    }
+  }
+  return { heading: /^\s*(#{1,6})\s/.exec(line)?.[1]?.length ?? 0, active }
+}
+
 export function applyFormat(source: string, selection: EditorSelection, format: MarkdownFormat): FormatResult {
   assertSelection(source, selection)
   if (format === 'link') return applyLink(source, selection)
-  if (format === 'bold' || format === 'italic' || format === 'code') {
+  if (format === 'bold' || format === 'italic' || format === 'strike' || format === 'code') {
     return applyInline(source, selection, format)
+  }
+  if (format === 'image' || format === 'codeblock' || format === 'table' || format === 'divider') {
+    return applyInsert(source, selection, format)
   }
   return applyBlock(source, selection, format)
 }
