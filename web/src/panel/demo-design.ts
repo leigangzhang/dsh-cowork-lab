@@ -998,14 +998,19 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
 
-  const runSeed = async (): Promise<number> => {
-    // 运行总览把开工提前到 18:02（画板第一段 lane 的起点）；其余画板仍从 18:30 开始。
-    const planStart = mainOverview ? atLocal(17, 58) : atLocal(18, 30)
-    const t1Start = mainOverview ? atLocal(18, 2) : atLocal(18, 31)
-    const t4Start = mainOverview ? atLocal(18, 24) : atLocal(18, 35)
-    const t1Done = mainOverview ? atLocal(18, 47) : atLocal(18, 52)
-    const t2Start = mainOverview ? atLocal(18, 47) : atLocal(18, 52)
-    const t4Merge = mainOverview ? atLocal(19, 14) : atLocal(19, 15)
+  /** runSeed 各阶段共享的派发结果（RoundReport.dispatched 的条目）。 */
+  type SeedDispatch = { readonly taskId: string; readonly topicId: string; readonly sessionId: string }
+  /** T5 的宿主审批请求：19:13 交给宿主，19:24 的收件箱条目复用同一个请求。 */
+  type SeedApproval = { readonly approvalRequestId: string; readonly approvalCommand: string }
+
+  const inboxAction = (actionId: string, label: string, primary = false): InboxAction => ({ actionId, label, primary })
+  const inboxItemDraft = (input: Omit<InboxItem, 'resolvedAt' | 'msgId'>): InboxItem => ({
+    ...input,
+    msgId: null,
+    resolvedAt: null,
+  })
+
+  const seedProjectSetup = async (): Promise<void> => {
     if (!mainOverview) {
       // 17:00–17:35 项目默认的历史调整：项目记忆「变更记录」9 条 = 这 8 条 + 18:00 的最终值。
       // 只改事件历史，最终值仍是设计稿的 Settings 值，计划页/甘特不受影响。
@@ -1059,7 +1064,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       sessionId: null,
       taskId: null,
     })
+  }
 
+  const seedTopicsScene = async (): Promise<void> => {
     // 18:24 Topics 场景：补齐计划外空闲主题「网站结构讨论」、排队主题「测试补全」与 3 个已归档主题
     if (isTopicsScene) {
       ports.clock.set(atLocal(18, 24))
@@ -1131,7 +1138,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       ])
       for (const event of idleEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     }
+  }
 
+  const seedPlanSetup = async (planStart: IsoTime): Promise<SessionId> => {
     // 17:58（默认 18:30）预置 3 个设计稿主题并导入批准「导出功能」计划 v1，写入初始规则 r1
     ports.clock.set(planStart)
     const uiSessionId = await ports.sessions.createTopicSession({ topicId: TOPIC_UI_ID, title: '导出按钮', seed: '导出按钮主题会话' })
@@ -1183,7 +1192,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       createdAt: ports.clock.now(),
       check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check' },
     }, false)
+    return docSessionId
+  }
 
+  const seedOverviewHistory = async (): Promise<void> => {
     if (mainOverview) {
       // 18:01 画板的通知里还有一条更早的历史：一条已取消的计划（不在主计划视图里）。
       ports.clock.set(atLocal(18, 1))
@@ -1229,7 +1241,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       }])
       for (const event of cancelled) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     }
+  }
 
+  const seedDispatchT1 = async (t1Start: IsoTime): Promise<SeedDispatch> => {
     // 18:02（默认 18:31）派发 T1（后端 export API：无会话 → rotate 第 1 次）；其余主题暂忙，稍后开工
     ports.clock.set(t1Start)
     topics.runtimeOverrides.set(TOPIC_UI_ID, { running: true })
@@ -1238,7 +1252,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     const t1 = round1.dispatched.find((d) => d.taskId === 'T1')
     if (t1 === undefined) throw new Error('design 未派发 T1')
     updateSession(t1.sessionId, { running: true, lastEventAt: t1Start })
+    return t1
+  }
 
+  const seedDispatchT4 = async (t4Start: IsoTime): Promise<SeedDispatch> => {
     // 18:24（默认 18:35）派发 T4（前端导出）并上报进度进入 running
     ports.clock.set(t4Start)
     topics.runtimeOverrides.delete(TOPIC_UI_ID)
@@ -1250,7 +1267,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       { topicId: t4.topicId, sessionId: t4.sessionId },
       { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '实现列表右上角导出按钮与格式弹窗' },
     )
+    return t4
+  }
 
+  const seedDispatchT5 = async (docSessionId: SessionId): Promise<SeedDispatch> => {
     // 18:40 派发 T5（文档，44 分用时起点）并上报进度进入 running；同时留一条后续计划的提案
     ports.clock.set(atLocal(18, 40))
     await appendPlanProposal('plan-export-next', '导出 API 后续迭代')
@@ -1290,7 +1310,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       }, 'plugin')
       await resolver.resolve({ itemId: 'I-doc-q', actionId: 'answer', note: '放 docs/export.md' })
     }
+    return t5
+  }
 
+  const seedT4Progress = async (t4: SeedDispatch): Promise<void> => {
     // 18:47 T4 进度：上下文到 31%（列表设计稿）
     ports.clock.set(atLocal(18, 47))
     updateSession(t4.sessionId, { running: true, totalTokens: 110_000, contextTokens: 108_500, contextWindow: 350_000, lastEventAt: atLocal(18, 47) })
@@ -1298,7 +1321,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       { topicId: t4.topicId, sessionId: t4.sessionId },
       { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '对接导出对话框筛选选项' },
     )
+  }
 
+  const seedT5Asset = async (t5: SeedDispatch): Promise<void> => {
     // 18:50 T5 产出示例 HTML 到工作室
     ports.clock.set(atLocal(18, 50))
     await studioCommands.addAsset({
@@ -1309,7 +1334,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       sessionId: t5.sessionId,
       taskId: 'T5',
     })
+  }
 
+  const seedT1Done = async (t1: SeedDispatch, t1Done: IsoTime): Promise<void> => {
     // 18:46（默认 18:52）T1 完成，导出 API 上下文触发 rotate（续 2）在 18:47 派发 T2；T5 会话 18:52 变为空闲
     ports.clock.set(t1Done)
     updateSession(t1.sessionId, { running: true, totalTokens: 120_000, lastEventAt: t1Done })
@@ -1348,6 +1375,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       }
       await patches.resolveProposal(replan1852.proposalId, 'apply', '')
     }
+  }
+
+  const seedT2Rotate = async (t2Start: IsoTime, t5: SeedDispatch): Promise<SeedDispatch> => {
     ports.clock.set(t2Start)
     topics.runtimeOverrides.set(TOPIC_API_ID, { contextTokens: 350_000, contextWindow: 350_000 })
     const round2 = await orchestrator.runRound()
@@ -1359,7 +1389,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(18, 52) })
     // 设计稿甘特 T5：18:40 运行、18:52 起空闲未上报。会话观测是计划时间线 idle 区间的来源。
     await sessionObserver.observe()
+    return t2
+  }
 
+  const seedDecisions = async (t2: SeedDispatch, t4: SeedDispatch): Promise<void> => {
     // 19:02 决策 D1（导出分页用 cursor）+ T2/T4 进度 + 看门狗首次询问 T5（silent_idle）
     ports.clock.set(atLocal(19, 2))
     const d1 = await decisions.propose({
@@ -1383,7 +1416,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       { kind: 'progress', taskId: 'T4', planRev: (await store.snapshot()).plans.get(PLAN_ID)!.rev, body: '对接导出对话框筛选选项' },
     )
     await reconciler.reconcile({ dryRun: false })
+  }
 
+  const seedPolicyR2 = async (): Promise<void> => {
     // 19:04 用户插话「以后子代理除了 reviewer 只用 deepseek-flash。」，master 措辞成规则 r2
     // （锁定子代理模型），计划版本升至 v2。核心的 interject 用原话直接当规则文本，这里按设计稿
     // 分别记录 master 措辞后的规则与用户原话，两条事件仍走同一个投影。
@@ -1430,7 +1465,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       },
     ])
     for (const event of r2Events) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedConventions = async (): Promise<void> => {
     // 19:10 项目约定 4 条（项目记忆「约定与所有权」的计数与设计稿一致）
     ports.clock.set(atLocal(19, 10))
     await memoryCommands.addConvention({
@@ -1449,7 +1486,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       topicId: TOPIC_UI_ID,
     })
     await memoryCommands.addConvention({ text: '计划补丁先提案，批准后再应用', paths: [] })
+  }
 
+  const seedWorkItemDocs = async (t2: SeedDispatch, t4: SeedDispatch): Promise<{ itemNow: IsoTime; isEditScene: boolean }> => {
     // 19:12 看门狗复查（T5 询问 10 分钟无回应 → suspect 进收件箱，12 分钟前）+ 创建 3 个工作项及批注建议
     ports.clock.set(atLocal(19, 12))
     updateSession(t2.sessionId, { running: true, totalTokens: 280_000, contextTokens: 150_000, contextWindow: 350_000, lastEventAt: atLocal(19, 12) })
@@ -1540,7 +1579,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         updatedAt: atLocal(18, 0),
       })
     }
+    return { itemNow, isEditScene }
+  }
 
+  const seedW1Annotations = async (itemNow: IsoTime, isEditScene: boolean): Promise<void> => {
     // W1 批注 + 回复 + 建议
     if (isEditScene) {
       const bomAt = W1_EDIT_DOC.indexOf(W1_QUOTE_BOM)
@@ -1609,7 +1651,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         rationale: '「邮件」改为「站内通知」',
       })
     }
+  }
 
+  const seedDiagramAnnotations = async (itemNow: IsoTime): Promise<void> => {
     // W2 图表节点批注 + 文字建议
     const diagSuggestAt = W2_DIAGRAM.indexOf(W2_SUGGEST_QUOTE)
     const diagSuggestion: Suggestion = {
@@ -1659,7 +1703,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       payload: { thread: diagThread },
     }])
     for (const event of diagThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedCanvasAnnotations = async (itemNow: IsoTime): Promise<void> => {
     // W3 画布元素批注 + 按元素建议
     const canvasSuggestion: ElementSuggestion = {
       suggestionId: 'SG-design-canvas',
@@ -1709,7 +1755,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       payload: { thread: canvasThread },
     }])
     for (const event of canvasThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedApproval = async (t5: SeedDispatch): Promise<SeedApproval> => {
     // 19:13 T5 的会话在 19:10 挂到宿主审批上（设计稿「审批挂起 14 分」）；状态仍是 19:12 判定的 suspect。
     // 审批请求只在这里交给宿主一次；会话观测事件和 19:24 的收件箱条目都读这同一个挂起请求。
     ports.clock.set(atLocal(19, 13))
@@ -1729,7 +1777,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     }
     updateSession(t5.sessionId, { running: false, lastEventAt: atLocal(19, 13) })
     await sessionObserver.observe()
+    return { approvalRequestId, approvalCommand }
+  }
 
+  const seedT4Merge = async (t4: SeedDispatch, t4Merge: IsoTime): Promise<void> => {
     // 19:14（默认 19:15）T4 交付并通过评审 → merge_ready；一次模拟合并冲突把它置为 blocked。
     // 收件箱的「跨主题冲突」条目由 19:24 的设计稿事件提供，这里不再生成第二条同事项条目。
     ports.clock.set(t4Merge)
@@ -1771,7 +1822,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       })
       if (t4Blocked.status !== 'conflict') throw new Error(`design 19:15 T4 未被合并冲突置为 blocked：${t4Blocked.status}`)
     }
+  }
 
+  const seedOrderDecision = async (): Promise<void> => {
     // 19:21 决策 D2：schema.ts 冲突按排序处理（Studio.dc.html 画板只有 D1 一条决策记录）
     if (!studioScene) {
       ports.clock.set(atLocal(19, 21))
@@ -1794,7 +1847,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         throw new Error(`design 补丁 v3 未成为提案：${patchRes.status} (${patchRes.issues.map((i) => i.message).join('; ')})`)
       }
     }
+  }
 
+  const seedT2Review = async (t2: SeedDispatch): Promise<void> => {
     // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文；Studio 画板时刻为 19:18）
     const t2ReviewAt = studioScene ? atLocal(19, 18) : atLocal(19, 23)
     ports.clock.set(t2ReviewAt)
@@ -1817,7 +1872,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       },
     )
     await orchestrator.recordReview('T2', 'pass', '评审通过，合并队列第 1 位')
+  }
 
+  const seedTopicsEvents = async (t2: SeedDispatch, t4: SeedDispatch): Promise<void> => {
     if (isTopicsScene) {
       const topicsEvents = await ports.events.append([
         {
@@ -1859,7 +1916,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       ])
       for (const event of topicsEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     }
+  }
 
+  const seedCloseSuperseded = async (): Promise<void> => {
     // 19:24 固定设计稿时刻。设计稿的收件箱条目文案（标题不带任务号、补丁叫「计划补丁 v3」）
     // 与核心自动生成的文案不同：先关闭两条自动生成的同事项历史条目，再按设计稿文案补收件箱事件。
     // 任务、提案、审批请求仍是前面种子产生的真实状态，按钮走现有 resolve。
@@ -1868,14 +1927,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       (item) => item.resolvedAt === null && (item.kind === 'alert' || item.kind === 'replan'),
     )
     for (const item of superseded) await closeInboxItem(item.itemId)
+  }
 
-    const act = (actionId: string, label: string, primary = false): InboxAction => ({ actionId, label, primary })
-    const inboxItem = (input: Omit<InboxItem, 'resolvedAt' | 'msgId'>): InboxItem => ({
-      ...input,
-      msgId: null,
-      resolvedAt: null,
-    })
-
+  const seedInboxPlanAndPatch = async (): Promise<void> => {
     // 运行总览画板里没有「计划待确认」：那条计划已经批准，收件箱只剩 4 项。
     if (!mainOverview) {
       const pendingPlan = await store.importPlan({
@@ -1886,7 +1940,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       if (pendingPlan.planId === null) {
         throw new Error(`design 收件箱草稿计划导入失败：${pendingPlan.issues.map((issue) => issue.message).join('; ')}`)
       }
-      await appendInboxItem(inboxItem({
+      await appendInboxItem(inboxItemDraft({
         itemId: 'I-plan',
         kind: 'plan-approval',
         priority: 'urgent',
@@ -1894,12 +1948,12 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         body: '导出功能 · 3 个 Feature · 7 个任务',
         planId: pendingPlan.planId,
         taskId: null,
-        actions: [act('approve', '同意执行', true)],
+        actions: [inboxAction('approve', '同意执行', true)],
         createdAt: atLocal(19, 24),
       }), 'plugin')
     }
 
-    await appendInboxItem(inboxItem({
+    await appendInboxItem(inboxItemDraft({
       itemId: 'I-patch',
       kind: 'replan',
       priority: mainOverview ? 'urgent' : 'high',
@@ -1910,12 +1964,14 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       planId: PLAN_ID,
       taskId: null,
       actions: mainOverview
-        ? [act('reject_patch', '退回'), act('apply_patch', '批准', true)]
-        : [act('apply_patch', '批准补丁', true), act('reject_patch', '驳回')],
+        ? [inboxAction('reject_patch', '退回'), inboxAction('apply_patch', '批准', true)]
+        : [inboxAction('apply_patch', '批准补丁', true), inboxAction('reject_patch', '驳回')],
       createdAt: atLocal(19, 22),
     }), 'plugin')
+  }
 
-    await appendInboxItem(inboxItem({
+  const seedInboxAlerts = async (t2: SeedDispatch, t4: SeedDispatch, docSessionId: SessionId, approval: SeedApproval): Promise<void> => {
+    await appendInboxItem(inboxItemDraft({
       itemId: 'I-conflict',
       kind: 'conflict',
       priority: 'high',
@@ -1924,11 +1980,11 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       planId: PLAN_ID,
       taskId: 'T4',
       sessionId: t4.sessionId,
-      actions: [act('answer', '回复', true), act('cancel', '取消任务')],
+      actions: [inboxAction('answer', '回复', true), inboxAction('cancel', '取消任务')],
       createdAt: mainOverview ? atLocal(19, 21) : atLocal(19, 23),
     }), 'plugin')
 
-    await appendInboxItem(inboxItem({
+    await appendInboxItem(inboxItemDraft({
       itemId: 'I-approval',
       kind: 'approval',
       priority: 'normal',
@@ -1938,15 +1994,15 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       taskId: 'T5',
       sessionId: docSessionId,
       approval: {
-        requestId: approvalRequestId,
+        requestId: approval.approvalRequestId,
         tool: 'bash',
-        command: approvalCommand,
+        command: approval.approvalCommand,
       },
-      actions: [act('allow_once', '允许一次', true), act('reject', '拒绝'), act('open_session', '打开会话')],
+      actions: [inboxAction('allow_once', '允许一次', true), inboxAction('reject', '拒绝'), inboxAction('open_session', '打开会话')],
       createdAt: atLocal(19, 10),
     }), 'watchdog')
 
-    await appendInboxItem(inboxItem({
+    await appendInboxItem(inboxItemDraft({
       itemId: 'I-alert',
       kind: 'alert',
       priority: 'normal',
@@ -1955,13 +2011,13 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       planId: PLAN_ID,
       taskId: 'T5',
       sessionId: docSessionId,
-      actions: [act('requeue', '重新派发', true), act('cancel', '取消任务')],
+      actions: [inboxAction('requeue', '重新派发', true), inboxAction('cancel', '取消任务')],
       createdAt: atLocal(19, 19),
     }), 'watchdog')
 
     // 运行总览画板还没出现「高敏感合并」：T2 刚进合并队列，还没到那条。
     if (!mainOverview) {
-      await appendInboxItem(inboxItem({
+      await appendInboxItem(inboxItemDraft({
         itemId: 'I-merge',
         kind: 'merge-high-risk',
         priority: 'low',
@@ -1970,11 +2026,13 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         planId: PLAN_ID,
         taskId: 'T2',
         sessionId: t2.sessionId,
-        actions: [act('open', '查看', true)],
+        actions: [inboxAction('open', '查看', true)],
         createdAt: atLocal(19, 16),
       }), 'plugin')
     }
+  }
 
+  const seedOverviewNotificationTrim = async (): Promise<void> => {
     if (mainOverview) {
       // 18:58 画板里的「导出 API 合入 main」：历史计划里那条任务走到 merged，文案仍由 notificationsView 生成。
       const historyMerged = await ports.events.append([
@@ -2003,8 +2061,9 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         }])
       }
     }
+  }
 
-
+  const seedT5Release = async (): Promise<void> => {
     // 主题页和运行总览的画板里这个会话还在（主题无响应、健康「可疑 1」要读它），这两个场景不释放。
     if (!isTopicsScene && !mainOverview) {
       // 19:24 固定设计稿时刻；同一时刻释放 T5 的无响应会话（session_lost）。
@@ -2024,7 +2083,76 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       }])
       for (const event of t5Released) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     }
+  }
 
+  /**
+   * 「计划补丁」条目的批准 / 驳回：设计稿的条目 itemId 与核心生成的提案不同，
+   * 先按 itemId 找，再退回同计划最后一条打开的提案；找不到时仍交给通用收件箱处置器。
+   * 返回 true 表示动作已在这里处理完。
+   */
+  const resolvePatchInbox = async (itemId: string, actionId: string, note: string): Promise<boolean> => {
+    const projection = await store.snapshot()
+    const item = projection.inbox.get(itemId)
+    if (item?.kind !== 'replan') return false
+    const proposals = [...projection.proposals.values()]
+    const proposal = proposals.find((candidate) => candidate.inboxItemId === itemId)
+      ?? proposals.filter((candidate) => candidate.status === 'open' && candidate.planId === item.planId).at(-1)
+    if (proposal === undefined) return false
+    const sinceSeq = await ports.events.head()
+    const resolved = await patches.resolveProposal(
+      proposal.proposalId,
+      actionId === 'apply_patch' ? 'apply' : 'reject',
+      note,
+    )
+    if (resolved.status === 'applied' && resolved.rev !== null) {
+      await notifyCancelled(proposal.patch, resolved.rev, sinceSeq)
+    }
+    if (proposal.inboxItemId !== itemId) {
+      const latest = await store.snapshot()
+      if (latest.inbox.get(itemId)?.resolvedAt === null) {
+        const trimmed = note.trim()
+        await closeInboxItem(itemId, trimmed === '' ? actionId : `${actionId}：${trimmed}`)
+      }
+    }
+    return true
+  }
+
+  const runSeed = async (): Promise<number> => {
+    // 运行总览把开工提前到 18:02（画板第一段 lane 的起点）；其余画板仍从 18:30 开始。
+    const planStart = mainOverview ? atLocal(17, 58) : atLocal(18, 30)
+    const t1Start = mainOverview ? atLocal(18, 2) : atLocal(18, 31)
+    const t4Start = mainOverview ? atLocal(18, 24) : atLocal(18, 35)
+    const t1Done = mainOverview ? atLocal(18, 47) : atLocal(18, 52)
+    const t2Start = mainOverview ? atLocal(18, 47) : atLocal(18, 52)
+    const t4Merge = mainOverview ? atLocal(19, 14) : atLocal(19, 15)
+    await seedProjectSetup()
+    await seedTopicsScene()
+    const docSessionId = await seedPlanSetup(planStart)
+    await seedOverviewHistory()
+    const t1 = await seedDispatchT1(t1Start)
+    const t4 = await seedDispatchT4(t4Start)
+    const t5 = await seedDispatchT5(docSessionId)
+    await seedT4Progress(t4)
+    await seedT5Asset(t5)
+    await seedT1Done(t1, t1Done)
+    const t2 = await seedT2Rotate(t2Start, t5)
+    await seedDecisions(t2, t4)
+    await seedPolicyR2()
+    await seedConventions()
+    const { itemNow, isEditScene } = await seedWorkItemDocs(t2, t4)
+    await seedW1Annotations(itemNow, isEditScene)
+    await seedDiagramAnnotations(itemNow)
+    await seedCanvasAnnotations(itemNow)
+    const approval = await seedApproval(t5)
+    await seedT4Merge(t4, t4Merge)
+    await seedOrderDecision()
+    await seedT2Review(t2)
+    await seedTopicsEvents(t2, t4)
+    await seedCloseSuperseded()
+    await seedInboxPlanAndPatch()
+    await seedInboxAlerts(t2, t4, docSessionId, approval)
+    await seedOverviewNotificationTrim()
+    await seedT5Release()
     return ports.events.head()
   }
 
@@ -2114,33 +2242,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     async resolveInbox(itemId, actionId, note) {
       if (actionId === 'apply_patch' || actionId === 'reject_patch') {
-        const projection = await store.snapshot()
-        const item = projection.inbox.get(itemId)
-        if (item?.kind === 'replan') {
-          // 设计稿的「计划补丁 v3」条目不是核心生成的那一条（itemId 不同），按计划找唯一打开的提案。
-          const proposals = [...projection.proposals.values()]
-          const proposal = proposals.find((candidate) => candidate.inboxItemId === itemId)
-            ?? proposals.filter((candidate) => candidate.status === 'open' && candidate.planId === item.planId).at(-1)
-          if (proposal !== undefined) {
-            const sinceSeq = await ports.events.head()
-            const resolved = await patches.resolveProposal(
-              proposal.proposalId,
-              actionId === 'apply_patch' ? 'apply' : 'reject',
-              note,
-            )
-            if (resolved.status === 'applied' && resolved.rev !== null) {
-              await notifyCancelled(proposal.patch, resolved.rev, sinceSeq)
-            }
-            if (proposal.inboxItemId !== itemId) {
-              const latest = await store.snapshot()
-              if (latest.inbox.get(itemId)?.resolvedAt === null) {
-                const trimmed = note.trim()
-                await closeInboxItem(itemId, trimmed === '' ? actionId : `${actionId}：${trimmed}`)
-              }
-            }
-            return
-          }
-        }
+        if (await resolvePatchInbox(itemId, actionId, note)) return
       }
       await resolver.resolve({ itemId, actionId, note })
     },

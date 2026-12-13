@@ -44,30 +44,51 @@ function collectEdges(features: readonly Feature[], tasks: readonly Task[]): Map
   return edges
 }
 
-export function patchOverlay(
-  features: readonly Feature[],
-  tasks: readonly Task[],
-  proposal: PatchProposal,
-): PatchOverlay {
+interface MergedTasks {
+  readonly tasks: readonly Task[]
+  readonly replaced: ReadonlyMap<TaskId, Task>
+  readonly existingIds: ReadonlySet<TaskId>
+}
+
+/** 原有任务按 proposal.tasks 覆盖（顺序不变），新增任务接在后面。 */
+function mergeTasks(tasks: readonly Task[], proposal: PatchProposal): MergedTasks {
   const replaced = new Map(proposal.tasks.map((task) => [task.taskId, task]))
   const existingIds = new Set(tasks.map((task) => task.taskId))
-  const cancelled = new Set(proposal.cancelledTaskIds)
-
-  const mergedTasks = [
+  const merged = [
     ...tasks.map((task) => replaced.get(task.taskId) ?? task),
     ...proposal.tasks.filter((task) => !existingIds.has(task.taskId)),
   ]
-  const featureIds = new Set(features.map((feature) => feature.featureId))
-  const mergedFeatures = [...features, ...proposal.features.filter((feature) => !featureIds.has(feature.featureId))]
+  return { tasks: merged, replaced, existingIds }
+}
 
+function mergeFeatures(features: readonly Feature[], proposal: PatchProposal): readonly Feature[] {
+  const featureIds = new Set(features.map((feature) => feature.featureId))
+  return [...features, ...proposal.features.filter((feature) => !featureIds.has(feature.featureId))]
+}
+
+function diffNodes(
+  mergedTasks: readonly Task[],
+  existingIds: ReadonlySet<TaskId>,
+  cancelled: ReadonlySet<TaskId>,
+  replaced: ReadonlyMap<TaskId, Task>,
+): ReadonlyMap<TaskId, NodeDiff> {
   const nodes = new Map<TaskId, NodeDiff>()
   for (const task of mergedTasks) {
     if (!existingIds.has(task.taskId)) nodes.set(task.taskId, 'added')
     else if (cancelled.has(task.taskId)) nodes.set(task.taskId, 'removed')
     else if (replaced.has(task.taskId)) nodes.set(task.taskId, 'changed')
   }
+  return nodes
+}
 
-  // 补丁前：去掉已取消的任务；补丁后：再去掉本补丁取消的。
+/** 补丁前：去掉已取消的任务；补丁后：再去掉本补丁取消的。 */
+function diffEdges(
+  features: readonly Feature[],
+  tasks: readonly Task[],
+  mergedFeatures: readonly Feature[],
+  mergedTasks: readonly Task[],
+  cancelled: ReadonlySet<TaskId>,
+): readonly OverlayEdge[] {
   const live = (task: Task): boolean => task.status !== 'cancelled'
   const before = collectEdges(features, tasks.filter(live))
   const after = collectEdges(
@@ -77,7 +98,10 @@ export function patchOverlay(
   const edges: OverlayEdge[] = []
   for (const [key, edge] of after) edges.push(before.has(key) ? edge : { ...edge, diff: 'added' })
   for (const [key, edge] of before) if (!after.has(key)) edges.push({ ...edge, diff: 'removed' })
+  return edges
+}
 
+function countDiffs(nodes: ReadonlyMap<TaskId, NodeDiff>): PatchOverlay['counts'] {
   let added = 0
   let changed = 0
   let removed = 0
@@ -86,5 +110,18 @@ export function patchOverlay(
     else if (diff === 'changed') changed++
     else removed++
   }
-  return { features: mergedFeatures, tasks: mergedTasks, nodes, edges, counts: { added, changed, removed } }
+  return { added, changed, removed }
+}
+
+export function patchOverlay(
+  features: readonly Feature[],
+  tasks: readonly Task[],
+  proposal: PatchProposal,
+): PatchOverlay {
+  const cancelled = new Set(proposal.cancelledTaskIds)
+  const merged = mergeTasks(tasks, proposal)
+  const mergedFeatures = mergeFeatures(features, proposal)
+  const nodes = diffNodes(merged.tasks, merged.existingIds, cancelled, merged.replaced)
+  const edges = diffEdges(features, tasks, mergedFeatures, merged.tasks, cancelled)
+  return { features: mergedFeatures, tasks: merged.tasks, nodes, edges, counts: countDiffs(nodes) }
 }

@@ -28,7 +28,9 @@ import {
   effectiveRunParams,
   ganttLayout,
   taskPredecessors,
+  type GanttBar,
   type GanttRow,
+  type TaskObservation,
 } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { Tooltip } from '../shared/ui/tooltip.tsx'
@@ -212,35 +214,57 @@ function fittedWindow(fromMs: number, toMs: number): DisplayWindow {
 }
 
 /** 条内区间：active 条按时间线切段，其他 kind 原样一段。 */
-function barSegments(
+function baseBarTone(kind: GanttBar['kind']): BarTone {
+  if (kind === 'done') return 'done'
+  if (kind === 'cancelled') return 'cancelled'
+  if (kind === 'estimated') return 'estimated'
+  return 'active'
+}
+
+interface BarSpan {
+  readonly kind: TimelineSpanKind
+  readonly from: number
+  readonly to: number
+}
+
+function barSpans(
   row: GanttRow,
   timeline: PlanViewData['timeline'],
+  start: number,
+  end: number,
   nowMs: number,
-): readonly BarSegment[] {
-  const bar = row.bar
-  if (bar === null) return []
-  const start = Date.parse(bar.start)
-  const end = Date.parse(bar.end)
-  if (end <= start) return []
-  const baseTone: BarTone = bar.kind === 'done'
-    ? 'done'
-    : bar.kind === 'cancelled'
-      ? 'cancelled'
-      : bar.kind === 'estimated'
-        ? 'estimated'
-        : 'active'
-  const spans = timeline === null
-    ? []
-    : timeline.spans
-      .filter((span) => span.taskId === row.taskId && span.kind in SPAN_TONE)
-      .map((span) => ({
-        kind: span.kind,
-        from: Math.max(start, Date.parse(span.from)),
-        to: Math.min(end, span.to === null ? nowMs : Date.parse(span.to)),
-      }))
-      .filter((span) => span.to > span.from)
-  if (bar.kind !== 'active' || spans.length === 0) return [{ tone: baseTone, fromMs: start, toMs: end }]
+): readonly BarSpan[] {
+  if (timeline === null) return []
+  return timeline.spans
+    .filter((span) => span.taskId === row.taskId && span.kind in SPAN_TONE)
+    .map((span) => ({
+      kind: span.kind,
+      from: Math.max(start, Date.parse(span.from)),
+      to: Math.min(end, span.to === null ? nowMs : Date.parse(span.to)),
+    }))
+    .filter((span) => span.to > span.from)
+}
 
+function segmentTone(middle: number, spans: readonly BarSpan[], baseTone: BarTone): BarTone {
+  let tone = baseTone
+  let rank = 0
+  for (const span of spans) {
+    if (middle < span.from || middle >= span.to) continue
+    const nextRank = SPAN_PRIORITY[span.kind] ?? 0
+    if (nextRank > rank) {
+      rank = nextRank
+      tone = SPAN_TONE[span.kind]
+    }
+  }
+  return tone
+}
+
+function segmentsForSpans(
+  start: number,
+  end: number,
+  spans: readonly BarSpan[],
+  baseTone: BarTone,
+): readonly BarSegment[] {
   const points = new Set<number>([start, end])
   for (const span of spans) {
     points.add(span.from)
@@ -252,20 +276,25 @@ function barSegments(
     const fromMs = ordered[index]
     const toMs = ordered[index + 1]
     if (fromMs === undefined || toMs === undefined || toMs <= fromMs) continue
-    const middle = (fromMs + toMs) / 2
-    let tone: BarTone = baseTone
-    let rank = 0
-    for (const span of spans) {
-      if (middle < span.from || middle >= span.to) continue
-      const nextRank = SPAN_PRIORITY[span.kind] ?? 0
-      if (nextRank > rank) {
-        rank = nextRank
-        tone = SPAN_TONE[span.kind]
-      }
-    }
-    segments.push({ tone, fromMs, toMs })
+    segments.push({ tone: segmentTone((fromMs + toMs) / 2, spans, baseTone), fromMs, toMs })
   }
   return segments
+}
+
+function barSegments(
+  row: GanttRow,
+  timeline: PlanViewData['timeline'],
+  nowMs: number,
+): readonly BarSegment[] {
+  const bar = row.bar
+  if (bar === null) return []
+  const start = Date.parse(bar.start)
+  const end = Date.parse(bar.end)
+  if (end <= start) return []
+  const baseTone = baseBarTone(bar.kind)
+  const spans = barSpans(row, timeline, start, end, nowMs)
+  if (bar.kind !== 'active' || spans.length === 0) return [{ tone: baseTone, fromMs: start, toMs: end }]
+  return segmentsForSpans(start, end, spans, baseTone)
 }
 
 /** 合并队列里排在本任务前面的第一个任务（设计稿「等 T2 合并后继续」）。 */
@@ -287,6 +316,36 @@ function openApprovalSpan(row: GanttRow, data: PlanViewData, nowMs: number): { f
   return latest === null ? null : { fromMs: latest }
 }
 
+/** 前驱的合并结束时间；没有前驱时从「现在」起算。 */
+function predecessorStartMs(
+  row: GanttRow,
+  rowsByTask: ReadonlyMap<TaskId, GanttRow>,
+  predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>,
+  nowMs: number,
+): number {
+  let startMs = nowMs
+  for (const predecessor of predecessors.get(row.taskId) ?? []) {
+    const upstream = rowsByTask.get(predecessor.taskId)?.expectedEnd
+    if (upstream !== null && upstream !== undefined) startMs = Math.max(startMs, Date.parse(upstream))
+  }
+  return startMs
+}
+
+/** 跨主题冲突的阻塞按合并队列顺延：等队列里排在前面的任务合完再继续估。 */
+function conflictStartMs(
+  row: GanttRow,
+  data: PlanViewData,
+  rowsByTask: ReadonlyMap<TaskId, GanttRow>,
+  startMs: number,
+): number {
+  const pending = data.pendingInboxByTask.get(row.taskId) ?? null
+  if (row.status !== 'blocked' || pending?.kind !== 'conflict') return startMs
+  const ahead = mergeQueueAhead(data, row.taskId)
+  const upstream = ahead === null ? null : rowsByTask.get(ahead)?.expectedEnd
+  if (upstream === null || upstream === undefined) return startMs
+  return Math.max(startMs, Date.parse(upstream))
+}
+
 /** 虚线余量：active 条从「现在 / 前驱或冲突对策的合并结束」到 expectedEnd。 */
 function remainderRange(
   row: GanttRow,
@@ -299,18 +358,12 @@ function remainderRange(
   const endMs = Date.parse(row.bar.end)
   const expected = Date.parse(row.expectedEnd)
   if (expected <= endMs) return null
-  let startMs = nowMs
-  for (const predecessor of predecessors.get(row.taskId) ?? []) {
-    const upstream = rowsByTask.get(predecessor.taskId)?.expectedEnd
-    if (upstream !== null && upstream !== undefined) startMs = Math.max(startMs, Date.parse(upstream))
-  }
-  // 跨主题冲突的阻塞按合并队列顺延：等队列里排在前面的任务合完再继续估。
-  const pending = data.pendingInboxByTask.get(row.taskId) ?? null
-  if (row.status === 'blocked' && pending?.kind === 'conflict') {
-    const ahead = mergeQueueAhead(data, row.taskId)
-    const upstream = ahead === null ? null : rowsByTask.get(ahead)?.expectedEnd
-    if (upstream !== null && upstream !== undefined) startMs = Math.max(startMs, Date.parse(upstream))
-  }
+  const startMs = conflictStartMs(
+    row,
+    data,
+    rowsByTask,
+    predecessorStartMs(row, rowsByTask, predecessors, nowMs),
+  )
   return startMs < expected ? { fromMs: startMs, toMs: expected } : null
 }
 
@@ -423,6 +476,407 @@ function noteStyle(
   return { left: `${Math.max(0, Math.min(98, startPercent, 100 - widthPercent - 1))}%` }
 }
 
+interface GanttRowView {
+  readonly row: GanttRow
+  readonly segments: readonly BarSegment[]
+  readonly remainder: BarRange | null
+  readonly note: NoteInfo | null
+  readonly notePlacement: NotePlacement | null
+}
+
+interface GanttHeaderModel {
+  readonly eta: string
+  readonly deadline: string | null
+  readonly activeScale: GanttScale
+  readonly fit: boolean
+  readonly onScale: (scale: GanttScale) => void
+  readonly onFit: () => void
+}
+
+function renderGanttHeader(model: GanttHeaderModel): ReactElement {
+  return (
+    <>
+      <span className="cwl-gantt-eta" title={`预计完成 ${model.eta}`}>
+        <span className="cwl-gantt-eta-label">预计完成 </span><span className="cwl-gantt-eta-value" data-testid="gantt-eta">{model.eta}</span>
+        {model.deadline === null ? null : <span className="cwl-gantt-deadline"> · 截止 {model.deadline}</span>}
+      </span>
+      <div className="cwl-gantt-controls" role="group" aria-label="时间刻度与视图缩放">
+        <Button
+          variant="secondary"
+          className="cwl-btn cwl-gantt-scale-btn"
+          testId="gantt-scale-hour"
+          ariaPressed={model.activeScale === 'hour'}
+          onClick={() => model.onScale('hour')}
+        >
+          小时
+        </Button>
+        <Button
+          variant="secondary"
+          className="cwl-btn cwl-gantt-scale-btn"
+          testId="gantt-scale-day"
+          ariaPressed={model.activeScale === 'day'}
+          title="按天刻度"
+          onClick={() => model.onScale('day')}
+        >
+          天
+        </Button>
+        <Button
+          variant="secondary"
+          className="cwl-btn cwl-gantt-fit"
+          testId="gantt-fit"
+          ariaPressed={model.fit}
+          title="让整个计划正好铺满可视宽度"
+          onClick={model.onFit}
+        >
+          适应
+        </Button>
+      </div>
+    </>
+  )
+}
+
+function renderGanttLabels(
+  groups: readonly RowGroup[],
+  rowViewByTask: ReadonlyMap<TaskId, GanttRowView>,
+): ReactElement {
+  return (
+    <div className="cwl-gantt-labels">
+      <div className="cwl-gantt-axis-spacer">任务</div>
+      {groups.map((group) => (
+        <Fragment key={group.featureId}>
+          <div className="cwl-gantt-group" title={group.title}>
+            {group.title}{group.topicTitle === null ? '' : ` · ${group.topicTitle}`}
+          </div>
+          {group.rows.map((row) => {
+            const view = rowViewByTask.get(row.taskId)
+            const awaiting = row.status === 'pending' || row.status === 'ready'
+            const running = taskRunning(row.status)
+            return (
+              <div
+                className="cwl-gantt-label"
+                data-testid={`gantt-label-${row.taskId}`}
+                data-note-below={view?.notePlacement === 'below' ? 'true' : undefined}
+                data-waiting={awaiting ? 'true' : undefined}
+                data-running={running ? 'true' : undefined}
+                key={row.taskId}
+              >
+                <span className="cwl-gantt-id">{row.taskId}</span>
+                <span className="cwl-gantt-name" title={row.title}>{row.title}</span>
+              </div>
+            )
+          })}
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+interface GanttAxisModel {
+  readonly ticks: readonly number[]
+  readonly fromMs: number
+  readonly spanMs: number
+  readonly activeScale: GanttScale
+  readonly utcOffset: number
+  readonly nowPercent: number
+  readonly timeWidth: number
+  readonly badgeLeft: number
+  readonly badgeRight: number
+}
+
+function renderGanttAxis(model: GanttAxisModel): ReactElement {
+  // 面板窄时时间轴只有一两百像素，30 分钟一个标签会叠在一起；标签间距不足 40px 就跳过。
+  let lastLabelX = Number.NEGATIVE_INFINITY
+  return (
+    <div className="cwl-gantt-axis" data-testid="gantt-axis">
+      {model.ticks.map((tick) => {
+        const left = percentOf(tick, model.fromMs, model.spanMs)
+        if (left >= 93) return null
+        if (left < model.nowPercent ? model.nowPercent - left < 6.5 : left - model.nowPercent < 3.5) return null
+        const label = model.activeScale === 'day'
+          ? formatDay(tick, model.utcOffset)
+          : formatClock(new Date(tick).toISOString(), model.utcOffset)
+        const x = (left / 100) * model.timeWidth
+        const labelWidth = noteTextWidth(label) + 4
+        // 标签出右边界、压到「现在」徽标、或和上一个标签挨太近时就不画。
+        if (x + labelWidth > model.timeWidth - 1) return null
+        if (x < model.badgeRight && x + labelWidth - model.badgeLeft > 8) return null
+        if (x - lastLabelX < 40) return null
+        lastLabelX = x
+        return (
+          <span
+            className="cwl-gantt-tick"
+            key={tick}
+            style={{ left: `${left}%` }}
+          >
+            {label}
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+interface GanttTrackModel {
+  readonly data: PlanViewData
+  readonly observations: ReadonlyMap<TaskId, TaskObservation>
+  readonly predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>
+  readonly successors: ReadonlyMap<TaskId, readonly TaskId[]>
+  readonly rowViewByTask: ReadonlyMap<TaskId, GanttRowView>
+  readonly criticalSet: ReadonlySet<TaskId>
+  readonly window: DisplayWindow
+  readonly nowMs: number
+  readonly utcOffset: number
+  readonly timeWidth: number
+  readonly nowPercent: number
+  readonly nowText: string
+  readonly onFocusInbox?: (itemId: string) => void
+}
+
+function ganttTrackTip(
+  row: GanttRow,
+  active: number | null,
+  predecessorsText: string,
+  successorsText: string,
+  utcOffset: number,
+): string {
+  if (row.bar === null) return `${row.taskId} · ${TASK_STATUS_LABEL[row.status]}`
+  return `${row.taskId} · ${TASK_STATUS_LABEL[row.status]} · `
+    + `${formatClock(row.bar.start, utcOffset)}–${formatClock(row.bar.end, utcOffset)}`
+    + ` · 活跃 ${formatMinutes(active)}`
+    + ` · 前驱 ${predecessorsText} · 后继 ${successorsText}`
+}
+
+function renderGanttBar(
+  row: GanttRow,
+  view: GanttRowView | undefined,
+  model: GanttTrackModel,
+  barStartMs: number,
+  barEndMs: number,
+  barSpan: number,
+  tip: string,
+  isCritical: boolean,
+): ReactElement | null {
+  const bar = row.bar
+  if (bar === null || view === undefined) return null
+  return (
+    <span
+      className="cwl-gantt-slot"
+      style={borderStyle(barStartMs, barEndMs, model.window.fromMs, model.window.spanMs)}
+    >
+      <Tooltip label={tip}>
+        <span
+          className="cwl-gantt-bar"
+          data-testid={`gantt-bar-${row.taskId}`}
+          data-kind={bar.kind}
+          data-start={bar.start}
+          data-end={bar.end}
+          data-expected-end={row.expectedEnd ?? undefined}
+          data-blocked={row.status === 'blocked' ? 'true' : undefined}
+          data-critical={isCritical ? 'true' : undefined}
+        >
+          {view.segments.map((segment, index) => (
+            <span
+              className="cwl-gantt-seg"
+              data-tone={segment.tone}
+              data-critical={isCritical ? 'true' : undefined}
+              key={index}
+              style={{
+                left: `${((segment.fromMs - barStartMs) / barSpan) * 100}%`,
+                width: `${((segment.toMs - segment.fromMs) / barSpan) * 100}%`,
+              }}
+            />
+          ))}
+        </span>
+      </Tooltip>
+    </span>
+  )
+}
+
+function renderGanttRemainder(
+  view: GanttRowView | undefined,
+  model: GanttTrackModel,
+  isCritical: boolean,
+): ReactElement | null {
+  if (view === undefined || view.remainder === null) return null
+  return (
+    <span
+      className="cwl-gantt-rem"
+      data-critical={isCritical ? 'true' : undefined}
+      style={borderStyle(view.remainder.fromMs, view.remainder.toMs, model.window.fromMs, model.window.spanMs)}
+      aria-hidden="true"
+    />
+  )
+}
+
+function renderGanttNote(
+  row: GanttRow,
+  view: GanttRowView | undefined,
+  model: GanttTrackModel,
+  barStartMs: number,
+): ReactElement | null {
+  const note = view?.note
+  const placement = view?.notePlacement
+  if (note === null || note === undefined || placement === null || placement === undefined) return null
+  const pendingInbox = model.data.pendingInboxByTask.get(row.taskId) ?? null
+  const noteWidth = noteTextWidth(note.text)
+  const style = noteStyle(
+    placement,
+    percentOf(barStartMs, model.window.fromMs, model.window.spanMs),
+    percentOf(note.endMs, model.window.fromMs, model.window.spanMs),
+    noteWidth,
+    model.timeWidth,
+  )
+  const className = `cwl-gantt-note cwl-gantt-note-${note.tone}`
+  const focusInbox = model.onFocusInbox
+  if (note.actionable && pendingInbox !== null && focusInbox !== undefined) {
+    return (
+      <button
+        type="button"
+        className={`${className} cwl-gantt-note-btn`}
+        data-testid={`gantt-note-${row.taskId}`}
+        data-placement={placement}
+        style={style}
+        onClick={() => focusInbox(pendingInbox.itemId)}
+      >
+        {note.text}
+      </button>
+    )
+  }
+  return (
+    <span
+      className={className}
+      data-testid={`gantt-note-${row.taskId}`}
+      data-cancelled={note.cancelled ? 'true' : undefined}
+      data-placement={placement}
+      style={style}
+    >
+      {note.text}
+    </span>
+  )
+}
+
+function renderGanttTrack(row: GanttRow, model: GanttTrackModel): ReactElement {
+  const observation = model.observations.get(row.taskId)
+  const active = observation === undefined ? null : observation.activeMinutes
+  const predecessorsText = (model.predecessors.get(row.taskId) ?? [])
+    .map((predecessor) => predecessor.taskId)
+    .join('、') || '—'
+  const successorsText = (model.successors.get(row.taskId) ?? []).join('、') || '—'
+  const tip = ganttTrackTip(row, active, predecessorsText, successorsText, model.utcOffset)
+  const view = model.rowViewByTask.get(row.taskId)
+  const isCritical = model.criticalSet.has(row.taskId)
+  const running = taskRunning(row.status)
+  const barStartMs = row.bar === null ? model.nowMs : Date.parse(row.bar.start)
+  const barEndMs = row.bar === null ? model.nowMs : Date.parse(row.bar.end)
+  const barSpan = Math.max(1, barEndMs - barStartMs)
+  return (
+    <div
+      className="cwl-gantt-track"
+      data-testid={`gantt-row-${row.taskId}`}
+      data-note-below={view?.notePlacement === 'below' ? 'true' : undefined}
+      data-running={running ? 'true' : undefined}
+      key={row.taskId}
+    >
+      {renderGanttBar(row, view, model, barStartMs, barEndMs, barSpan, tip, isCritical)}
+      {renderGanttRemainder(view, model, isCritical)}
+      {renderGanttNote(row, view, model, barStartMs)}
+    </div>
+  )
+}
+
+function renderGanttTracks(
+  groups: readonly RowGroup[],
+  model: GanttTrackModel,
+): ReactElement {
+  return (
+    <>
+      {groups.map((group) => (
+        <Fragment key={group.featureId}>
+          <div className="cwl-gantt-group" aria-hidden="true" />
+          {group.rows.map((row) => renderGanttTrack(row, model))}
+        </Fragment>
+      ))}
+      <span
+        className="cwl-gantt-now-badge"
+        style={{
+          left: `${model.nowPercent}%`,
+          transform: model.nowPercent < 5 ? 'translateX(0)' : model.nowPercent > 95 ? 'translateX(-100%)' : 'translateX(-50%)',
+        }}
+        aria-hidden="true"
+      >
+        {model.nowText}
+      </span>
+      <span
+        className="cwl-gantt-now"
+        data-testid="gantt-now"
+        style={{ left: `${model.nowPercent}%` }}
+        aria-hidden="true"
+      />
+    </>
+  )
+}
+
+function renderGanttLegend(): ReactElement {
+  return (
+    <div className="cwl-gantt-legend" data-testid="gantt-legend">
+      {LEGEND.map((item) => (
+        <span className="cwl-gantt-legend-item" key={item.kind}>
+          <span className="cwl-gantt-legend-swatch" data-kind={item.kind} aria-hidden="true" />
+          {item.label}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+function windowFor(
+  layoutFromMs: number,
+  layoutToMs: number,
+  activeScale: GanttScale,
+  utcOffset: number,
+  fit: boolean,
+): DisplayWindow {
+  return fit
+    ? fittedWindow(layoutFromMs, layoutToMs)
+    : displayWindow(layoutFromMs, layoutToMs, activeScale, utcOffset)
+}
+
+function ticksFor(
+  activeScale: GanttScale,
+  window: DisplayWindow,
+  utcOffset: number,
+): readonly number[] {
+  return activeScale === 'day'
+    ? dayTicks(window.fromMs, window.toMs, utcOffset)
+    : tickTimes(window.fromMs, window.toMs)
+}
+
+function successorsOf(
+  tasks: PlanViewData['tasks'],
+  predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>,
+): Map<TaskId, TaskId[]> {
+  const successors = new Map<TaskId, TaskId[]>()
+  for (const task of tasks) {
+    for (const predecessor of predecessors.get(task.taskId) ?? []) {
+      const list = successors.get(predecessor.taskId) ?? []
+      list.push(task.taskId)
+      successors.set(predecessor.taskId, list)
+    }
+  }
+  return successors
+}
+
+function noteBadgeBounds(
+  nowPercent: number,
+  timeWidth: number,
+  nowText: string,
+): { readonly left: number; readonly right: number } {
+  const badgeWidth = noteTextWidth(nowText) + 12
+  const nowX = (nowPercent / 100) * timeWidth
+  const left = nowPercent < 5 ? nowX : nowPercent > 95 ? nowX - badgeWidth : nowX - badgeWidth / 2
+  return { left, right: left + badgeWidth }
+}
+
 export interface PlanGanttProps {
   readonly data: PlanViewData
   readonly onFocusInbox?: (itemId: string) => void
@@ -447,30 +901,16 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
   const layoutToMs = Date.parse(layout.to)
   const activeScale: GanttScale = scale
   // 「适应」：窗口收到计划的起止（两端留一点边），不再向整点取整。
-  const window = fit
-    ? fittedWindow(layoutFromMs, layoutToMs)
-    : displayWindow(layoutFromMs, layoutToMs, activeScale, utcOffset)
-  const ticks = activeScale === 'day'
-    ? dayTicks(window.fromMs, window.toMs, utcOffset)
-    : tickTimes(window.fromMs, window.toMs)
+  const window = windowFor(layoutFromMs, layoutToMs, activeScale, utcOffset, fit)
+  const ticks = ticksFor(activeScale, window, utcOffset)
   const groups = groupRows(data, layout.rows)
   const rowsByTask = new Map(layout.rows.map((row) => [row.taskId, row]))
   const observations = new Map(data.observation.tasks.map((observation) => [observation.taskId, observation]))
   const nowPercent = percentOf(nowMs, window.fromMs, window.spanMs)
   const nowText = formatClock(data.now, utcOffset)
-  const badgeWidth = noteTextWidth(nowText) + 12
-  const nowX = (nowPercent / 100) * timeWidth
-  const badgeLeft = nowPercent < 5 ? nowX : nowPercent > 95 ? nowX - badgeWidth : nowX - badgeWidth / 2
-  const badgeRight = badgeLeft + badgeWidth
+  const { left: badgeLeft, right: badgeRight } = noteBadgeBounds(nowPercent, timeWidth, nowText)
   const predecessors = taskPredecessors({ features: data.features, tasks: data.tasks })
-  const successors = new Map<TaskId, TaskId[]>()
-  for (const task of data.tasks) {
-    for (const predecessor of predecessors.get(task.taskId) ?? []) {
-      const list = successors.get(predecessor.taskId) ?? []
-      list.push(task.taskId)
-      successors.set(predecessor.taskId, list)
-    }
-  }
+  const successors = successorsOf(data.tasks, predecessors)
   const eta = formatEta(layout.from, layout.to, utcOffset)
   const deadline = data.plan.deadline === null || data.plan.deadline === undefined
     ? null
@@ -496,7 +936,7 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
     return () => observer.disconnect()
   }, [activeScale, fit])
 
-  const rowViews = layout.rows.map((row) => {
+  const rowViews: readonly GanttRowView[] = layout.rows.map((row) => {
     const segments = barSegments(row, data.timeline, nowMs)
     const remainder = remainderRange(row, data, rowsByTask, predecessors, nowMs)
     const barEndMs = row.bar === null ? nowMs : Date.parse(row.bar.end)
@@ -514,58 +954,44 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
       )
     return { row, segments, remainder, note, notePlacement }
   })
-  const rowViewByTask = new Map(rowViews.map((view) => [view.row.taskId, view]))
+  const rowViewByTask: ReadonlyMap<TaskId, GanttRowView> = new Map(rowViews.map((view) => [view.row.taskId, view]))
 
-  const headerItems = (
-    <>
-      <span className="cwl-gantt-eta" title={`预计完成 ${eta}`}>
-        <span className="cwl-gantt-eta-label">预计完成 </span><span className="cwl-gantt-eta-value" data-testid="gantt-eta">{eta}</span>
-        {deadline === null ? null : <span className="cwl-gantt-deadline"> · 截止 {deadline}</span>}
-      </span>
-      <div className="cwl-gantt-controls" role="group" aria-label="时间刻度与视图缩放">
-        <Button
-          variant="secondary"
-          className="cwl-btn cwl-gantt-scale-btn"
-          testId="gantt-scale-hour"
-          ariaPressed={activeScale === 'hour'}
-          onClick={() => {
-            setScale('hour')
-            setFit(false)
-          }}
-        >
-          小时
-        </Button>
-        <Button
-          variant="secondary"
-          className="cwl-btn cwl-gantt-scale-btn"
-          testId="gantt-scale-day"
-          ariaPressed={activeScale === 'day'}
-          title="按天刻度"
-          onClick={() => {
-            setScale('day')
-            setFit(false)
-          }}
-        >
-          天
-        </Button>
-        <Button
-          variant="secondary"
-          className="cwl-btn cwl-gantt-fit"
-          testId="gantt-fit"
-          ariaPressed={fit}
-          title="让整个计划正好铺满可视宽度"
-          onClick={() => {
-            // 一天以内的计划按小时铺满；更长的跨度保留当前刻度。
-            if (!fit && layoutToMs - layoutFromMs < DAY_MS) setScale('hour')
-            if (scrollRef.current !== null) scrollRef.current.scrollLeft = 0
-            setFit(!fit)
-          }}
-        >
-          适应
-        </Button>
-      </div>
-    </>
-  )
+  const selectScale = (next: GanttScale): void => {
+    setScale(next)
+    setFit(false)
+  }
+
+  const fitToWidth = (): void => {
+    // 一天以内的计划按小时铺满；更长的跨度保留当前刻度。
+    if (!fit && layoutToMs - layoutFromMs < DAY_MS) setScale('hour')
+    if (scrollRef.current !== null) scrollRef.current.scrollLeft = 0
+    setFit(!fit)
+  }
+
+  const header = renderGanttHeader({
+    eta,
+    deadline,
+    activeScale,
+    fit,
+    onScale: selectScale,
+    onFit: fitToWidth,
+  })
+
+  const trackModel: GanttTrackModel = {
+    data,
+    observations,
+    predecessors,
+    successors,
+    rowViewByTask,
+    criticalSet,
+    window,
+    nowMs,
+    utcOffset,
+    timeWidth,
+    nowPercent,
+    nowText,
+    onFocusInbox,
+  }
 
   return (
     <div
@@ -574,39 +1000,12 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
       data-scale={activeScale}
       data-fit={fit ? 'true' : undefined}
     >
-      {headerSlot !== null ? createPortal(headerItems, headerSlot) : (
-        <div className="cwl-gantt-head">{headerItems}</div>
+      {headerSlot !== null ? createPortal(header, headerSlot) : (
+        <div className="cwl-gantt-head">{header}</div>
       )}
       <div className="cwl-gantt-scroll" data-testid="gantt-scroll" ref={scrollRef}>
         <div className="cwl-gantt-inner" data-testid="gantt-inner">
-          <div className="cwl-gantt-labels">
-            <div className="cwl-gantt-axis-spacer">任务</div>
-            {groups.map((group) => (
-              <Fragment key={group.featureId}>
-                <div className="cwl-gantt-group" title={group.title}>
-                  {group.title}{group.topicTitle === null ? '' : ` · ${group.topicTitle}`}
-                </div>
-                {group.rows.map((row) => {
-                  const view = rowViewByTask.get(row.taskId)
-                  const awaiting = row.status === 'pending' || row.status === 'ready'
-                  const running = taskRunning(row.status)
-                  return (
-                    <div
-                      className="cwl-gantt-label"
-                      data-testid={`gantt-label-${row.taskId}`}
-                      data-note-below={view?.notePlacement === 'below' ? 'true' : undefined}
-                      data-waiting={awaiting ? 'true' : undefined}
-                      data-running={running ? 'true' : undefined}
-                      key={row.taskId}
-                    >
-                      <span className="cwl-gantt-id">{row.taskId}</span>
-                      <span className="cwl-gantt-name" title={row.title}>{row.title}</span>
-                    </div>
-                  )
-                })}
-              </Fragment>
-            ))}
-          </div>
+          {renderGanttLabels(groups, rowViewByTask)}
           <div className="cwl-gantt-time">
             <div className="cwl-gantt-grid" aria-hidden="true">
               <span className="cwl-gantt-gridline" style={{ left: '0%' }} />
@@ -622,175 +1021,22 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
                 )
               })}
             </div>
-            <div className="cwl-gantt-axis" data-testid="gantt-axis">
-              {(() => {
-                // 面板窄时时间轴只有一两百像素，30 分钟一个标签会叠在一起；标签间距不足 40px 就跳过。
-                let lastLabelX = Number.NEGATIVE_INFINITY
-                return ticks.map((tick) => {
-                  const left = percentOf(tick, window.fromMs, window.spanMs)
-                  if (left >= 93) return null
-                  if (left < nowPercent ? nowPercent - left < 6.5 : left - nowPercent < 3.5) return null
-                  const label = activeScale === 'day'
-                    ? formatDay(tick, utcOffset)
-                    : formatClock(new Date(tick).toISOString(), utcOffset)
-                  const x = (left / 100) * timeWidth
-                  const labelWidth = noteTextWidth(label) + 4
-                  // 标签出右边界、压到「现在」徽标、或和上一个标签挨太近时就不画。
-                  if (x + labelWidth > timeWidth - 1) return null
-                  if (x < badgeRight && x + labelWidth - badgeLeft > 8) return null
-                  if (x - lastLabelX < 40) return null
-                  lastLabelX = x
-                  return (
-                    <span
-                      className="cwl-gantt-tick"
-                      key={tick}
-                      style={{ left: `${left}%` }}
-                    >
-                      {label}
-                    </span>
-                  )
-                })
-              })()}
-            </div>
-            {groups.map((group) => (
-              <Fragment key={group.featureId}>
-                <div className="cwl-gantt-group" aria-hidden="true" />
-                {group.rows.map((row) => {
-                  const observation = observations.get(row.taskId)
-                  const active = observation === undefined ? null : observation.activeMinutes
-                  const predecessorsText = (predecessors.get(row.taskId) ?? [])
-                    .map((predecessor) => predecessor.taskId)
-                    .join('、') || '—'
-                  const successorsText = (successors.get(row.taskId) ?? []).join('、') || '—'
-                  const tip = row.bar === null
-                    ? `${row.taskId} · ${TASK_STATUS_LABEL[row.status]}`
-                    : `${row.taskId} · ${TASK_STATUS_LABEL[row.status]} · `
-                      + `${formatClock(row.bar.start, utcOffset)}–${formatClock(row.bar.end, utcOffset)}`
-                      + ` · 活跃 ${formatMinutes(active)}`
-                      + ` · 前驱 ${predecessorsText} · 后继 ${successorsText}`
-                  const view = rowViewByTask.get(row.taskId)
-                  const isCritical = criticalSet.has(row.taskId)
-                  const running = taskRunning(row.status)
-                  const barStartMs = row.bar === null ? nowMs : Date.parse(row.bar.start)
-                  const barEndMs = row.bar === null ? nowMs : Date.parse(row.bar.end)
-                  const barSpan = Math.max(1, barEndMs - barStartMs)
-                  return (
-                    <div
-                      className="cwl-gantt-track"
-                      data-testid={`gantt-row-${row.taskId}`}
-                      data-note-below={view?.notePlacement === 'below' ? 'true' : undefined}
-                      data-running={running ? 'true' : undefined}
-                      key={row.taskId}
-                    >
-                      {row.bar === null || view === undefined ? null : (
-                        <span
-                          className="cwl-gantt-slot"
-                          style={borderStyle(barStartMs, barEndMs, window.fromMs, window.spanMs)}
-                        >
-                          <Tooltip label={tip}>
-                            <span
-                              className="cwl-gantt-bar"
-                              data-testid={`gantt-bar-${row.taskId}`}
-                              data-kind={row.bar.kind}
-                              data-start={row.bar.start}
-                              data-end={row.bar.end}
-                              data-expected-end={row.expectedEnd ?? undefined}
-                              data-blocked={row.status === 'blocked' ? 'true' : undefined}
-                              data-critical={isCritical ? 'true' : undefined}
-                            >
-                              {view.segments.map((segment, index) => (
-                                <span
-                                  className="cwl-gantt-seg"
-                                  data-tone={segment.tone}
-                                  data-critical={isCritical ? 'true' : undefined}
-                                  key={index}
-                                  style={{
-                                    left: `${((segment.fromMs - barStartMs) / barSpan) * 100}%`,
-                                    width: `${((segment.toMs - segment.fromMs) / barSpan) * 100}%`,
-                                  }}
-                                />
-                              ))}
-                            </span>
-                          </Tooltip>
-                        </span>
-                      )}
-                      {view === undefined || view.remainder === null ? null : (
-                        <span
-                          className="cwl-gantt-rem"
-                          data-critical={isCritical ? 'true' : undefined}
-                          style={borderStyle(view.remainder.fromMs, view.remainder.toMs, window.fromMs, window.spanMs)}
-                          aria-hidden="true"
-                        />
-                      )}
-                      {view === undefined || view.note === null || view.notePlacement === null ? null : (() => {
-                        const pendingInbox = data.pendingInboxByTask.get(row.taskId) ?? null
-                        const noteWidth = noteTextWidth(view.note.text)
-                        const style = noteStyle(
-                          view.notePlacement,
-                          percentOf(barStartMs, window.fromMs, window.spanMs),
-                          percentOf(view.note.endMs, window.fromMs, window.spanMs),
-                          noteWidth,
-                          timeWidth,
-                        )
-                        const className = `cwl-gantt-note cwl-gantt-note-${view.note.tone}`
-                        if (view.note.actionable && pendingInbox !== null && onFocusInbox !== undefined) {
-                          return (
-                            <button
-                              type="button"
-                              className={`${className} cwl-gantt-note-btn`}
-                              data-testid={`gantt-note-${row.taskId}`}
-                              data-placement={view.notePlacement}
-                              style={style}
-                              onClick={() => onFocusInbox(pendingInbox.itemId)}
-                            >
-                              {view.note.text}
-                            </button>
-                          )
-                        }
-                        return (
-                          <span
-                            className={className}
-                            data-testid={`gantt-note-${row.taskId}`}
-                            data-cancelled={view.note.cancelled ? 'true' : undefined}
-                            data-placement={view.notePlacement}
-                            style={style}
-                          >
-                            {view.note.text}
-                          </span>
-                        )
-                      })()}
-                    </div>
-                  )
-                })}
-              </Fragment>
-            ))}
-            <span
-              className="cwl-gantt-now-badge"
-              style={{
-                left: `${nowPercent}%`,
-                transform: nowPercent < 5 ? 'translateX(0)' : nowPercent > 95 ? 'translateX(-100%)' : 'translateX(-50%)',
-              }}
-              aria-hidden="true"
-            >
-              {nowText}
-            </span>
-            <span
-              className="cwl-gantt-now"
-              data-testid="gantt-now"
-              style={{ left: `${nowPercent}%` }}
-              aria-hidden="true"
-            />
+            {renderGanttAxis({
+              ticks,
+              fromMs: window.fromMs,
+              spanMs: window.spanMs,
+              activeScale,
+              utcOffset,
+              nowPercent,
+              timeWidth,
+              badgeLeft,
+              badgeRight,
+            })}
+            {renderGanttTracks(groups, trackModel)}
           </div>
         </div>
       </div>
-      <div className="cwl-gantt-legend" data-testid="gantt-legend">
-        {LEGEND.map((item) => (
-          <span className="cwl-gantt-legend-item" key={item.kind}>
-            <span className="cwl-gantt-legend-swatch" data-kind={item.kind} aria-hidden="true" />
-            {item.label}
-          </span>
-        ))}
-      </div>
+      {renderGanttLegend()}
     </div>
   )
 }
