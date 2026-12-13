@@ -84,7 +84,7 @@ export interface StudioAssetProjection {
 
 export const EMPTY_STUDIO_ASSETS: StudioAssetProjection = Object.freeze({ seq: 0, assets: new Map() })
 
-export const STUDIO_ERROR_CODES = ['empty_field', 'invalid_link', 'duplicate', 'unknown_asset', 'no_change'] as const
+const STUDIO_ERROR_CODES = ['empty_field', 'invalid_link', 'duplicate', 'unknown_asset', 'no_change'] as const
 export type StudioErrorCode = (typeof STUDIO_ERROR_CODES)[number]
 
 export class StudioError extends Error {

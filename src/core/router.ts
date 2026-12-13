@@ -34,9 +34,9 @@ import type {
 import { scopesOverlap } from './paths.ts'
 
 /** 与 dsh-cowork src/domains/routing/routing.ts 一致。 */
-export const ROUTE_THRESHOLD = 4
-export const ROUTE_MARGIN = 1
-export const TOPIC_TITLE_MAX_CODEPOINTS = 24
+const ROUTE_THRESHOLD = 4
+const ROUTE_MARGIN = 1
+const TOPIC_TITLE_MAX_CODEPOINTS = 24
 
 export interface RouteCandidateScore {
   readonly topicId: TopicId

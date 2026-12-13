@@ -58,7 +58,7 @@ import type { Ports } from '../ports/index.ts'
 import type { PlanStore } from './plan-store.ts'
 import { replanBrief } from './replan.ts'
 
-export const INTERJECTION_ERROR_CODES = ['unknown', 'already_revoked', 'not_revocable'] as const
+const INTERJECTION_ERROR_CODES = ['unknown', 'already_revoked', 'not_revocable'] as const
 export type InterjectionErrorCode = (typeof INTERJECTION_ERROR_CODES)[number]
 
 export class InterjectionError extends Error {

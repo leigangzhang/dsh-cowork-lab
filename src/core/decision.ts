@@ -81,7 +81,7 @@ export interface DecisionSkeleton {
   readonly forbidden: readonly string[]
 }
 
-export const DECISION_SECTIONS: Readonly<Record<DecisionStatus, DecisionSkeleton>> = {
+const DECISION_SECTIONS: Readonly<Record<DecisionStatus, DecisionSkeleton>> = {
   proposed: {
     required: ['问题', '方案', '不变量影响', '考虑过的替代方案', '验收标准', '风险'],
     optional: ['交付阶段'],
@@ -134,7 +134,7 @@ export function decisionTemplate(
 }
 
 /** `## ` 小节 → 内容（不含标题行）。同名小节只取第一个。 */
-export function decisionSections(markdown: string): ReadonlyMap<string, string> {
+function decisionSections(markdown: string): ReadonlyMap<string, string> {
   const sections = new Map<string, string>()
   let current: string | null = null
   let buffer: string[] = []

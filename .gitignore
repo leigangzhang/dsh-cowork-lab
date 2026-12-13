@@ -15,3 +15,4 @@ docs/**/*.png
 # 编辑器历史与设计稿原件（仓库是公开的）
 .design/
 .history/
+.dsh-cowork/

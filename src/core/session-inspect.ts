@@ -69,7 +69,7 @@ export const DEFAULT_SESSION_PATTERN_PARAMS: SessionPatternParams = {
   maxHintsPerHour: 3,
 }
 
-export const SESSION_RULE_NAMES: Readonly<Record<SessionRule, string>> = {
+const SESSION_RULE_NAMES: Readonly<Record<SessionRule, string>> = {
   R1: '轮询等待',
   R2: '盲目重试',
   R3: '环境阻塞反复',
@@ -80,7 +80,7 @@ export const SESSION_RULE_NAMES: Readonly<Record<SessionRule, string>> = {
   R10: '密钥外泄风险',
 }
 
-export const SESSION_HINT_TEXT: Readonly<Partial<Record<SessionRule, string>>> = {
+const SESSION_HINT_TEXT: Readonly<Partial<Record<SessionRule, string>>> = {
   R1: '不要用 sleep 或反复查询等结果：用 --watch / 后台作业，或先做别的事，结果出来再回来看。',
   R2: '同一条命令已经原样失败两次：先读错误、改点什么再试，或者用 cowork_task_report 报受阻。',
 }

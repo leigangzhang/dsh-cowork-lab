@@ -97,6 +97,16 @@ test('合并：锁被占用 → locked，不写事件；冲突 → blocked 并�
   assert.equal(host.holder, null)
 })
 
+test('合并：仓库状态不满足前提 → refused，不写事件，任务留在 merge_ready 并放锁', opts, async () => {
+  const { ports, store, host, flow, t1 } = await setup()
+  host.refusals.set('h1', '工作区不干净')
+  const head = await ports.events.head()
+  assert.deepEqual(await flow.merge(request(t1)), { status: 'refused', reason: '工作区不干净' })
+  assert.equal(await ports.events.head(), head)
+  assert.equal(host.holder, null)
+  assert.equal((await store.snapshot()).tasks.get('T1')?.status, 'merge_ready')
+})
+
 test('合并：门禁失败 → fix，blocked 带原因', opts, async () => {
   const { ports, flow, t1 } = await setup()
   const head = await ports.events.head()

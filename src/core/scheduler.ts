@@ -44,7 +44,7 @@ export interface SchedulerInput {
   readonly assignments: readonly Assignment[]
 }
 
-export const SKIP_REASONS = [
+const SKIP_REASONS = [
   'plan_inactive',
   'deps_unmet',
   'gate_pending',

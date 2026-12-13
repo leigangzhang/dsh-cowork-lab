@@ -22,6 +22,7 @@
  *      写 assignment.released { reason: 'done' }（没有就不写）；返回 { status: 'merged', commit }。
  *    - 冲突 → task.status_changed merge_ready → blocked（blocker，note `合并冲突：<conflicts 用「、」连接>`）；
  *      返回 { status: 'conflict', conflicts }。
+ *    - refused（仓库状态不满足前提，不是任务的问题）→ 不写事件，任务留在 merge_ready；返回 { status: 'refused', reason }。
  *    事件 actor 'plugin'。
  */
 import type { Assignment, InboxItem, InboxItemId, IsoTime, NewDomainEvent, ProjectId, RepoPath, Task, TaskId } from '../protocol/index.ts'
@@ -41,6 +42,7 @@ export interface MergeFlowDeps {
 export type MergeOutcome =
   | { readonly status: 'merged'; readonly commit: string }
   | { readonly status: 'locked' }
+  | { readonly status: 'refused'; readonly reason: string }
   | { readonly status: 'conflict'; readonly conflicts: readonly RepoPath[] }
   | { readonly status: 'fix'; readonly reasons: readonly MergeBlockReason[] }
   | {
@@ -153,6 +155,7 @@ export function createMergeFlow(deps: MergeFlowDeps): MergeFlow {
       } finally {
         await mergeHost.release(taskId)
       }
+      if (!result.ok && 'refused' in result) return { status: 'refused', reason: result.refused }
       if (!result.ok) {
         await append([blocked(taskId, `合并冲突：${result.conflicts.join('、')}`)])
         return { status: 'conflict', conflicts: result.conflicts }

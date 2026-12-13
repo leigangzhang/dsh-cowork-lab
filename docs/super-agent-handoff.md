@@ -115,6 +115,12 @@ Claude 与 DSH 之间的具体任务走交接队列：工单在 `docs/handoff/qu
 - 每次会话结束：在当前阶段文档里追加，并更新上表的「状态」一列（一行以内）。
 - 某个阶段的决定以后各阶段都要遵守时，提升到主文档的「已定的…决定」或「开发位置」里，阶段文档留一句「已提升」。
 
+## 冻结（`freeze/v0.7`，2026-12-13）
+
+lab 停止加新功能（V0.6 D5）。迁回以标签 `freeze/v0.7` 为唯一来源，协议 `2.0.0`。冻结后：已迁入 dsh-cowork 的模块只在 dsh-cowork 修改；未迁入的模块可修 bug，修后移动标签并在下一步 PR 写明增量（V0.7 §4.1）。
+
+迁回时要带的记录：[导出与消费者](handoff/exports.md)、[合并接口](handoff/merge-interface.md)（两项默认值待用户确认）、[宿主探针](handoff/probes.md)、变异的等价登记与独立复核 `handoff/mutation/`、本次执行记录 [x-run.md](handoff/x-run.md)。
+
 ## 约束
 
 - 不读取或回显凭据、DSH profile、.env；读 ~/.dsh 会话日志只按用户授权、只读，解压副本用完即删。

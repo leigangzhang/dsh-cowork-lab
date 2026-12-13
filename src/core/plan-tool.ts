@@ -200,8 +200,7 @@ async function changeStatus(store: PlanStore, params: ChangeStatusParams): Promi
 
 function comparePlans(left: Plan, right: Plan): number {
   if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? -1 : 1
-  if (left.planId !== right.planId) return left.planId < right.planId ? -1 : 1
-  return 0
+  return left.planId < right.planId ? -1 : 1 // planId 是 Map 的键，不会相等。
 }
 
 function taskCounts(tasks: readonly Task[], planId: PlanId): {
@@ -340,8 +339,6 @@ async function handleServiceAction(
       return decisionAction(services.decisions, params)
     case 'policy':
       return planResult({ ok: false, planId: null, rev: null, status: null, summary: `P1 还不支持 ${params.action}` })
-    default:
-      return unknownAction(params)
   }
 }
 

@@ -58,10 +58,10 @@
  * 四、elementDefinitionRange(source, map, elementId) → { start, end } | null：元素 defineLine 那一行去掉首尾空白后的
  *    范围（UTF-16 下标，end 不含；行尾 '\r' 不算）。元素不存在为 null。工作项用它给图上点出的批注生成文字锚点。
  */
-export const DIAGRAM_TYPES = ['flowchart', 'sequence', 'unsupported'] as const
+const DIAGRAM_TYPES = ['flowchart', 'sequence', 'unsupported'] as const
 export type DiagramType = (typeof DIAGRAM_TYPES)[number]
 
-export const DIAGRAM_ELEMENT_KINDS = ['node', 'cluster', 'edge', 'participant'] as const
+const DIAGRAM_ELEMENT_KINDS = ['node', 'cluster', 'edge', 'participant'] as const
 export type DiagramElementKind = (typeof DIAGRAM_ELEMENT_KINDS)[number]
 
 export interface DiagramElement {

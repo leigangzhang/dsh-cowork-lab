@@ -36,7 +36,7 @@
 import type { Feature, FeatureId, RepoPath, Task, TaskId } from '../protocol/index.ts'
 import { pathOverlaps, pathWithin } from './paths.ts'
 
-export const MERGE_BLOCK_REASONS = [
+const MERGE_BLOCK_REASONS = [
   'no_head',
   'gates_missing',
   'gates_failed',

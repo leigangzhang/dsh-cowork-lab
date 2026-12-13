@@ -179,7 +179,7 @@ export function documentView(projection: DocumentProjection, documentId: Documen
   return { item, threads, suggestions, elementSuggestions, confirmedRevision: projection.confirmations.get(documentId) ?? null }
 }
 
-export const DOCUMENT_ERROR_CODES = [
+const DOCUMENT_ERROR_CODES = [
   'unknown_item',
   'unknown_thread',
   'unknown_suggestion',

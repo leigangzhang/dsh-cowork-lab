@@ -64,11 +64,11 @@ import type { ObservedSession } from '../ports/index.ts'
 import { activeMinutes, type Suspension } from './plan-observe.ts'
 
 /** 审批挂起多久后进收件箱（分钟）；与设计稿 R4 对齐为 3（T-0015）。 */
-export const APPROVAL_ALERT_AFTER_MINUTES = 3
+const APPROVAL_ALERT_AFTER_MINUTES = 3
 /** 两次注入同一会话的最小间隔（分钟）。 */
-export const INJECTION_COOLDOWN_MINUTES = 10
+const INJECTION_COOLDOWN_MINUTES = 10
 /** 同一会话每 60 分钟最多注入次数；超过就不再注入，直接上报。 */
-export const INJECTIONS_PER_HOUR = 3
+const INJECTIONS_PER_HOUR = 3
 
 export interface WatchdogQuery {
   readonly assignmentId: AssignmentId
