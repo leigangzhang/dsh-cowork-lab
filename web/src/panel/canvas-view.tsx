@@ -29,7 +29,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
 } from 'react'
@@ -37,9 +36,9 @@ import type { AnnotationThread, CanvasElement, WorkItemAuthor, WorkItemView } fr
 import { canvasElementLabel, parseCanvasScene, WorkItemError, type CanvasScene } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { AttachmentList, AttachmentTray, useAttachments } from './comment-attachments.tsx'
+import { CommentInput } from './comment-input.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import { Input } from '../shared/ui/field.tsx'
 import { formatClock } from './plan-view-data.ts'
 import { CanvasMiniature, thumbnailModel, type ThumbnailModel } from './canvas-thumbnail.tsx'
 import { hitTestCanvasElement, numberField } from './canvas-geometry.ts'
@@ -1319,7 +1318,7 @@ export function CanvasView({
                     上写批注
                   </p>
                   <div className="cwl-att-compose" onPaste={annotationAtt.onPaste}>
-                  <Input
+                  <CommentInput
                     label="批注内容"
                     className="cwl-input"
                     testId="canvas-annotation-input"
@@ -1327,9 +1326,7 @@ export function CanvasView({
                     value={annotationBody}
                     disabled={annotationBusy}
                     onValue={setAnnotationBody}
-                    onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitAnnotation()
-                    }}
+                    onSubmit={submitAnnotation}
                   />
                   <AttachmentTray pending={annotationAtt} disabled={annotationBusy} testId="canvas-annotation" />
                   </div>
@@ -1611,7 +1608,7 @@ function CanvasThread({
       {actions === null || thread.resolved ? null : (
         <div className="cwl-anno-compose">
           <div className="cwl-att-compose" onPaste={att.onPaste}>
-          <Input
+          <CommentInput
             label="回复批注"
             className="cwl-input"
             testId={`canvas-reply-${thread.threadId}`}
@@ -1619,9 +1616,7 @@ function CanvasThread({
             value={reply}
             disabled={busy}
             onValue={setReply}
-            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
-            }}
+            onSubmit={sendReply}
           />
           <AttachmentTray pending={att} disabled={busy} testId={`canvas-reply-${thread.threadId}`} />
           </div>
@@ -1729,18 +1724,15 @@ function SidebarThreadCard({
       ) : actions === null ? null : (
         <div className="cwl-canvas-card-reply" onClick={(event) => event.stopPropagation()}>
           <div className="cwl-att-compose" onPaste={att.onPaste}>
-          <input
-            type="text"
+          <CommentInput
+            label="回复批注"
             className="cwl-canvas-reply-input"
-            aria-label="回复批注"
             placeholder="让主题修改，或回复…"
             value={reply}
             disabled={busy}
             onFocus={() => setExpanded(true)}
-            onChange={(event) => setReply(event.target.value)}
-            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
-            }}
+            onValue={setReply}
+            onSubmit={sendReply}
           />
           {expanded || att.list.length > 0 ? <AttachmentTray pending={att} disabled={busy} testId={`canvas-side-reply-${thread.threadId}`} /> : null}
           </div>

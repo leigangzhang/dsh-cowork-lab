@@ -605,6 +605,7 @@ export function PlanList({
           没有符合条件的任务。
         </p>
       ) : (
+        <div className="cwl-pl-scroll" data-testid="plan-list-scroll">
         <table className="cwl-pl-table">
           <thead>
             <tr data-testid="plan-list-head">
@@ -683,6 +684,7 @@ export function PlanList({
             )
           })}
         </table>
+        </div>
       )}
 
       <div className="cwl-pl-legend" data-testid="plan-list-legend">

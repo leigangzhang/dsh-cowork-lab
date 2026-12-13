@@ -53,9 +53,11 @@ export const ANNOTATION_CSS = `
 .cwl-anno-doc .cwl-md a.cwl-md-artifact-link,
 .cwl-edit-doc .cwl-md a.cwl-md-artifact-link {
   display: flex;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 16px;
   padding: 10px 12px;
   border: 1px solid var(--cwk-borderSoft);
   border-radius: var(--cwk-radius-md);
@@ -244,6 +246,29 @@ export const ANNOTATION_CSS = `
 .cwl-anno-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .cwl-anno-compose { margin-top: 8px; }
 .cwl-anno-compose .cwl-input, .cwl-anno-card > .cwl-input { width: 100%; box-sizing: border-box; margin-top: 6px; }
+textarea.cwl-comment-input {
+  display: block; width: 100%; box-sizing: border-box; min-height: 30px; max-height: 132px; overflow-y: auto; resize: none;
+  font: inherit; font-size: 13px; line-height: 1.5;
+}
+textarea.cwl-comment-input.cwl-input, textarea.cwl-comment-input.cwl-diagram-reply-input, textarea.cwl-comment-input.cwl-canvas-reply-input { height: auto; min-height: 32px; padding-top: 6px; padding-bottom: 6px; }
+.cwl-work-item-outline-slot { display: contents; }
+.cwl-thread-drawer {
+  width: 232px; flex: none; box-sizing: border-box; overflow-y: auto; padding: 10px;
+  display: flex; flex-direction: column; gap: 10px;
+  border-left: 1px solid var(--cwk-borderSoft); background: var(--cwl-panel-tint);
+}
+.cwl-thread-drawer-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px;
+  border-radius: var(--cwk-radius-lg); background: var(--cwk-surface); font-size: 12px; line-height: 1.5;
+}
+.cwl-thread-drawer-card p { margin: 0; overflow-wrap: anywhere; }
+.cwl-thread-drawer-quote { color: var(--cwk-soft); border-left: 3px solid var(--cwl-dot-warn); padding-left: 8px; }
+.cwl-thread-drawer-who { color: var(--cwk-soft); }
+.cwl-thread-drawer-body { color: var(--cwk-ink); white-space: pre-wrap; }
+.cwl-thread-drawer-resolve { align-self: flex-start; }
+.cwl-thread-drawer-note { margin: 0; color: var(--cwk-soft); font-size: 12px; }
+.cwl-work-item-split { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: stretch; }
+.cwl-work-item-split > .cwl-work-item-body { min-width: 0; }
 .cwl-anno-error { margin: 4px 0 0; color: var(--cwk-danger); font-size: 12px; }
 
 .cwl-anno-archive { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
@@ -254,23 +279,16 @@ export const ANNOTATION_CSS = `
 }
 .cwl-anno[data-layout="off"] .cwl-anno-grid { grid-template-columns: minmax(0, 1fr); }
 
-/* 文档目录：收起时只占正文左上角的空白；展开时宽处占一列、窄处盖在正文上。 */
+/* 文档目录：入口在标签头；展开后在正文左侧占一列（窄栏收窄），不盖正文。 */
 .cwl-anno-wrap { position: relative; display: flex; align-items: stretch; }
 .cwl-anno-wrap > .cwl-anno-grid { flex: 1; min-width: 0; }
-.cwl-toc { position: absolute; top: 0; bottom: 0; left: 8px; width: 0; z-index: 4; }
+.cwl-toc { flex: none; width: 148px; border-right: 1px solid var(--cwk-borderSoft); }
+.cwl-toc[data-docked] { width: 196px; }
 .cwl-toc-sticky {
-  position: sticky; top: 8px; margin-top: 8px; width: max-content; max-width: 240px;
+  position: sticky; top: 8px; padding: 8px 6px; box-sizing: border-box;
   display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
+  max-height: calc(100vh - 220px); overflow: auto;
 }
-.cwl-toc[data-open] .cwl-toc-sticky {
-  width: 220px; padding: 6px; border-radius: var(--cwk-radius-lg); background: var(--cwk-surface);
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--cwk-ink) 18%, transparent);
-}
-.cwl-toc[data-open][data-docked] { position: static; flex: none; width: 196px; }
-.cwl-toc[data-open][data-docked] .cwl-toc-sticky {
-  width: auto; box-shadow: none; background: transparent; max-height: calc(100vh - 220px); overflow: auto;
-}
-.cwl-toc-toggle { font-size: 12px; font-weight: 400; color: var(--cwk-soft); }
 .cwl-toc-list { list-style: none; margin: 0; padding: 0; width: 100%; }
 .cwl-toc-item {
   width: 100%; border: 0; background: transparent; padding: 4px 8px; text-align: left; cursor: pointer;
@@ -278,7 +296,6 @@ export const ANNOTATION_CSS = `
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cwl-toc-item:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
-.cwl-anno[data-outline][data-layout="rail"] .cwl-anno-doc { padding-top: 40px; }
 .cwl-anno-list-title { margin: 0; color: var(--cwk-muted); font-size: 12px; font-weight: 500; }
 .cwl-anno-list-toggle { align-self: flex-start; }
 

@@ -153,7 +153,7 @@ ${FLOW_BASE_CSS}
 
 /* 图例 */
 .cwl-dag-legend {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 10px; min-width: 0; overflow-x: auto;
   font-size: 12px; line-height: 1.5; color: var(--cwk-soft);
 }
 .cwl-dag-legend-item[data-tone="ok"] { color: var(--cwk-success); }
@@ -166,7 +166,8 @@ ${FLOW_BASE_CSS}
 .cwl-dag-legend-item > [data-tone="ok"] { color: var(--cwk-success); }
 .cwl-dag-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .cwl-dag-legend-svg { flex: none; width: 12px; height: 12px; display: block; }
-.cwl-dag-legend-note { margin-left: auto; color: var(--cwk-soft); }
+.cwl-dag-legend-item { flex: none; white-space: nowrap; }
+.cwl-dag-legend-note { margin-left: auto; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cwk-soft); }
 
 /* 右侧选中任务详情栏 */
 .cwl-dag-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--cwk-soft); }

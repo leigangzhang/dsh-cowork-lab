@@ -26,10 +26,11 @@ import { anchorFromRange, relocateAnchor } from '../../../src/core/index.ts'
 import { MarkdownText } from '../host/markdown-text.tsx'
 import { markdownOutline } from '../../../src/core/markdown-tools.ts'
 import { DocumentOutline } from './document-outline.tsx'
+import { createPortal } from 'react-dom'
 import { Button } from '../shared/ui/button.tsx'
 import { AttachmentList, AttachmentTray, useAttachments } from './comment-attachments.tsx'
+import { CommentInput } from './comment-input.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
-import { Input } from '../shared/ui/field.tsx'
 import { layoutCards, type CardSlot } from './annotation-map.ts'
 import { collectBlocks, pointToSource, rangeToSource, setHighlight, sourceToRanges, type LeafBlock } from './annotation-dom.ts'
 import { formatClock } from './plan-view-data.ts'
@@ -177,9 +178,11 @@ export interface AnnotatedDocumentProps {
   readonly showThreads?: boolean
   /** 批注栏关着时从选区新建批注，要先打开批注栏。 */
   readonly onShowThreads?: () => void
+  /** 标签头里放「目录」开关的位置。 */
+  readonly outlineSlot?: HTMLElement | null
 }
 
-export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath, showThreads = true, onShowThreads }: AnnotatedDocumentProps): ReactElement {
+export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath, showThreads = true, onShowThreads, outlineSlot = null }: AnnotatedDocumentProps): ReactElement {
   const { item } = view
   const gridRef = useRef<HTMLDivElement>(null)
   const docRef = useRef<HTMLDivElement>(null)
@@ -660,9 +663,22 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath,
     <div className="cwl-anno" data-testid="annotated-document" data-layout={layout} data-outline={hasOutline || undefined} ref={rootRef} onKeyDown={onKeyDown}>
       {layout === 'rail' ? summary : null}
       <div className="cwl-anno-wrap">
-      {hasOutline ? (
-        <DocumentOutline entries={outline} open={tocOpen} docked={docked} docRef={docRef} onToggle={() => setOutlineOpen(!tocOpen)} />
-      ) : null}
+      {hasOutline && outlineSlot !== null
+        ? createPortal(
+            <Button
+              variant="secondary"
+              className="cwl-btn cwl-work-item-threads"
+              testId="outline-toggle"
+              ariaExpanded={tocOpen}
+              ariaPressed={tocOpen}
+              onClick={() => setOutlineOpen(!tocOpen)}
+            >
+              目录
+            </Button>,
+            outlineSlot,
+          )
+        : null}
+      {hasOutline && tocOpen ? <DocumentOutline entries={outline} docked={docked} docRef={docRef} /> : null}
       <div className="cwl-anno-grid" ref={gridRef}>
         <div
           className="cwl-anno-doc"
@@ -948,7 +964,7 @@ function ThreadCard(
       {active && actions !== null ? (
         <div className="cwl-anno-compose">
           <div className="cwl-att-compose" onPaste={att.onPaste}>
-          <Input
+          <CommentInput
             label="回复"
             className="cwl-input"
             testId={`annotation-reply-${thread.threadId}`}
@@ -956,9 +972,7 @@ function ThreadCard(
             value={reply}
             disabled={busy}
             onValue={setReply}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
-            }}
+            onSubmit={sendReply}
           />
           <AttachmentTray pending={att} disabled={busy} testId={`annotation-reply-${thread.threadId}`} />
           </div>
@@ -1028,7 +1042,7 @@ function DraftCard(
   const { draft, quote, onCancel, onSubmit } = props
   const [text, setText] = useState(draft.kind === 'suggest' ? quote : '')
   const [busy, error, run] = useBusy()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     inputRef.current?.focus()
     if (draft.kind === 'suggest') inputRef.current?.select()
@@ -1045,7 +1059,7 @@ function DraftCard(
       </p>
       {draft.kind === 'suggest' ? <Quote text={quote} struck /> : null}
       <div className="cwl-att-compose" onPaste={draft.kind === 'comment' ? att.onPaste : undefined}>
-      <Input
+      <CommentInput
         label={draft.kind === 'comment' ? '批注内容' : '修改后的文字'}
         className="cwl-input"
         testId="annotation-draft-input"
@@ -1054,9 +1068,7 @@ function DraftCard(
         disabled={busy}
         inputRef={inputRef}
         onValue={setText}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit()
-        }}
+        onSubmit={submit}
       />
       {draft.kind === 'comment' ? <AttachmentTray pending={att} disabled={busy} testId="annotation-draft" /> : null}
       </div>

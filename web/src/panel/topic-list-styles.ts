@@ -8,6 +8,7 @@ export const TOPIC_LIST_CSS = `
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  container: cwl-topics-page / inline-size;
 }
 
 .cwl-topics-split {
@@ -22,9 +23,8 @@ export const TOPIC_LIST_CSS = `
 }
 
 .cwl-topics-pane {
-  width: 608px;
-  max-width: 100%;
-  flex: none;
+  flex: 0 1 608px;
+  min-width: 0;
   padding: 10px 14px;
   box-sizing: border-box;
   display: flex;
@@ -299,8 +299,8 @@ export const TOPIC_LIST_CSS = `
 
 /* 右侧收件箱栏（按主题筛选 / 全部待审核） */
 .cwl-topics-inbox {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 280px;
   border-left: 1px solid var(--cwk-borderSoft);
   background: var(--cwl-panel-tint);
   padding: 12px 14px;
@@ -514,16 +514,18 @@ export const TOPIC_LIST_CSS = `
   color: var(--cwk-soft);
 }
 
-@media (max-width: 820px) {
+@container cwl-topics-page (max-width: 640px) {
   .cwl-topics-split {
     flex-direction: column;
     overflow-y: auto;
   }
   .cwl-topics-pane {
-    width: auto;
+    flex: none;
     overflow-y: visible;
   }
   .cwl-topics-inbox {
+    flex: none;
+    min-width: 0;
     border-left: 0;
     border-top: 1px solid var(--cwk-borderSoft);
     overflow-y: visible;

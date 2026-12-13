@@ -1,7 +1,8 @@
-/** 编辑态批注栏的回复框：一行输入加附件；回车发送。 */
+/** 编辑态批注栏的回复框：输入框加附件；回车发送。 */
 import { useState, type ReactElement } from 'react'
 import type { CommentAttachmentInput } from '../../../src/protocol/index.ts'
 import { AttachmentTray, useAttachments } from './comment-attachments.tsx'
+import { CommentInput } from './comment-input.tsx'
 
 export function EditReplyBox({ disabled, onSend }: {
   readonly disabled: boolean
@@ -22,20 +23,14 @@ export function EditReplyBox({ disabled, onSend }: {
 
   return (
     <div className="cwl-att-compose" onPaste={att.onPaste} onClick={(event) => event.stopPropagation()}>
-      <input
-        type="text"
+      <CommentInput
+        label="回复批注"
         className="cwl-edit-reply-input"
         placeholder="让主题修改，或回复…"
-        aria-label="回复批注"
-        disabled={disabled}
         value={reply}
-        onChange={(event) => setReply(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault()
-            send()
-          }
-        }}
+        disabled={disabled}
+        onValue={setReply}
+        onSubmit={send}
       />
       <AttachmentTray pending={att} disabled={disabled} testId="edit-reply" />
     </div>

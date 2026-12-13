@@ -12,13 +12,14 @@
  * - 状态行：`实时 · r<revision>`。
  * 正文容器带 `data-testid="work-item-body"`。
  */
-import { useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import type { WorkItemView } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { AnnotatedDocument, RAIL_BELOW } from './annotation-layer.tsx'
 import { CanvasView } from './canvas-view.tsx'
 import { DiagramView } from './diagram-view.tsx'
-import { EditableDocument } from './editable-document.tsx'
+import { EditableDocument, WIDE_MIN_PX } from './editable-document.tsx'
+import { ThreadDrawer } from './thread-drawer.tsx'
 import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
 
 export const WORK_ITEM_MODES = [
@@ -64,6 +65,19 @@ export function WorkItemTab({
   const [mode, setMode] = useState<WorkItemMode>(initialMode)
   const [showThreads, setShowThreads] = useState(true)
   const [confirming, setConfirming] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [outlineSlot, setOutlineSlot] = useState<HTMLSpanElement | null>(null)
+  const sectionRef = useRef<HTMLElement>(null)
+  const [width, setWidth] = useState(0)
+  useEffect(() => {
+    const element = sectionRef.current
+    if (element === null) return undefined
+    const measure = (): void => setWidth(element.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   const [error, setError] = useState<string | null>(null)
   const pendingSuggestions = view.suggestions.filter((suggestion) => suggestion.status === 'open').length
     + view.elementSuggestions.filter((suggestion) => suggestion.status === 'open').length
@@ -74,6 +88,8 @@ export function WorkItemTab({
   const canvas = view.item.kind === 'canvas'
   const editDoc = !diagram && !canvas && mode === 'edit'
   const confirmed = view.confirmedRevision === view.item.revision
+  // 源码和窄栏编辑旁边没有批注栏：「批注」改为开关右侧的批注列。
+  const drawerMode = !diagram && !canvas && (mode === 'source' || (mode === 'edit' && width > 0 && width < WIDE_MIN_PX))
 
   const confirm = (): void => {
     if (actions === null || confirmed || confirming) return
@@ -117,6 +133,7 @@ export function WorkItemTab({
 
   return (
     <section
+      ref={sectionRef}
       className="cwl-work-item"
       data-testid="work-item-tab"
       data-mode={diagram ? 'diagram' : canvas ? 'canvas' : mode}
@@ -158,6 +175,7 @@ export function WorkItemTab({
             </p>
           )}
           <div className="cwl-work-item-tools">
+            {mode === 'read' ? <span className="cwl-work-item-outline-slot" ref={setOutlineSlot} /> : null}
             {canvas ? null : (
               <div className="cwl-work-item-modes" role="tablist" aria-label="文档视图">
                 {WORK_ITEM_MODES.map((entry) => (
@@ -179,8 +197,11 @@ export function WorkItemTab({
               variant="secondary"
               className="cwl-btn cwl-work-item-threads"
               testId="work-item-thread-count"
-              ariaPressed={showThreads}
-              onClick={() => setShowThreads((value) => !value)}
+              ariaPressed={drawerMode ? drawerOpen : showThreads}
+              onClick={() => {
+                if (drawerMode) setDrawerOpen((value) => !value)
+                else setShowThreads((value) => !value)
+              }}
             >
               批注 {openThreads + (groupedSuggestions > 1 ? groupedSuggestions : 0)}
             </Button>
@@ -213,6 +234,7 @@ export function WorkItemTab({
           <CanvasView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
         </div>
       ) : (
+        <div className="cwl-work-item-split">
         <div className={editDoc ? 'cwl-work-item-body cwl-work-item-body-edit' : 'cwl-work-item-body'} data-testid="work-item-body">
           {mode === 'read' ? (
             <AnnotatedDocument
@@ -222,6 +244,7 @@ export function WorkItemTab({
               onOpenPath={onOpenPath}
               showThreads={showThreads}
               onShowThreads={() => setShowThreads(true)}
+              outlineSlot={outlineSlot}
             />
           ) : mode === 'source' ? (
             <SourceView text={view.item.text} />
@@ -235,6 +258,8 @@ export function WorkItemTab({
               onOpenPath={onOpenPath}
             />
           )}
+        </div>
+        {drawerMode && drawerOpen ? <ThreadDrawer view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} /> : null}
         </div>
       )}
       {diagram ? null : (

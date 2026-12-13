@@ -40,7 +40,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type ReactElement,
@@ -57,9 +56,9 @@ import {
 } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { AttachmentList, AttachmentTray, useAttachments } from './comment-attachments.tsx'
+import { CommentInput } from './comment-input.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import { Input } from '../shared/ui/field.tsx'
 import { formatClock } from './plan-view-data.ts'
 import { mermaidToCanvasScene } from './diagram-to-canvas.ts'
 import { openWorkItem } from '../host/host-sim.ts'
@@ -1190,7 +1189,7 @@ export function DiagramView({
                   在元素 {draftElement.elementId}「{draftElement.label}」上写批注
                 </p>
                 <div className="cwl-att-compose" onPaste={draftAtt.onPaste}>
-                <Input
+                <CommentInput
                   label="批注内容"
                   className="cwl-input"
                   testId="diagram-annotation-input"
@@ -1198,9 +1197,7 @@ export function DiagramView({
                   value={draftBody}
                   disabled={busy}
                   onValue={setDraftBody}
-                  onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitAnnotation()
-                  }}
+                  onSubmit={submitAnnotation}
                 />
                 <AttachmentTray pending={draftAtt} disabled={busy} testId="diagram-annotation" />
                 </div>
@@ -1350,7 +1347,7 @@ function DiagramThread({
           }}
         >
           <div className="cwl-att-compose" onPaste={att.onPaste}>
-          <Input
+          <CommentInput
             label="回复批注"
             className="cwl-diagram-reply-input"
             testId={`diagram-reply-${thread.threadId}`}
@@ -1358,9 +1355,7 @@ function DiagramThread({
             value={reply}
             disabled={busy}
             onValue={setReply}
-            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
-            }}
+            onSubmit={sendReply}
           />
           <AttachmentTray pending={att} disabled={busy} testId={`diagram-reply-${thread.threadId}`} />
           </div>

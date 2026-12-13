@@ -99,7 +99,7 @@ export const PROJECT_MEMORY_CSS = `
 .cwl-mem-dialog-title { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.5; }
 .cwl-mem-dialog-field { display: flex; flex-direction: column; gap: 6px; color: var(--cwk-muted); font-size: 12px; }
 .cwl-mem-dialog-input {
-  height: 32px; padding: 0 10px; box-sizing: border-box;
+  min-height: 84px; padding: 8px 10px; box-sizing: border-box; resize: vertical; line-height: 1.5;
   border: 1px solid var(--cwk-border); border-radius: var(--cwk-radius-md);
   background: var(--cwk-surface); color: var(--cwk-ink); font: inherit; font-size: 13px;
 }

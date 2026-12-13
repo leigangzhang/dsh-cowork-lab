@@ -600,7 +600,7 @@ export function PlanDag({
           aria-pressed={previewOn}
           onClick={() => setPreviewOn((on) => !on)}
         >
-          补丁 v{proposal.patch.baseRev + 1} 预览
+          补丁 v{proposal.patch.baseRev + 1}<span className="cwl-dag-patch-more"> 预览</span>
         </button>
       )}
       <div className="cwl-dag-zoom" role="group" aria-label="画布缩放">
@@ -789,7 +789,7 @@ export function PlanDag({
               </>
             )}
             <span className="cwl-dag-legend-note">
-              {compact ? '行 = Feature，列 = 依赖层级' : '行 = Feature（一个主题），列 = 依赖层级'}
+              {compact ? '行 = Feature，列 = 依赖层级' : <>行 = Feature<span className="cwl-dag-legend-more">（一个主题）</span>，列 = 依赖层级</>}
             </span>
           </div>
         </div>
@@ -931,48 +931,30 @@ export function PlanDag({
                 <span className="cwl-dag-kv-val">{current.attempts} 次</span>
               </div>
             </div>
-            <div className="cwl-dag-footer-links">
-              <button
-                type="button"
-                className="cwl-dag-footer-link"
-                data-testid="dag-open-session"
-                disabled={current.sessionId === null}
-                title={current.sessionId === null ? '该任务尚未分配会话' : '前往主题页查看会话'}
-                onClick={() => openCoworkPanel('topics')}
-              >
-                打开会话
-              </button>
-              {currentWorkItem === null ? null : (
-                <button
-                  type="button"
-                  className="cwl-dag-footer-link"
-                  data-testid="dag-open-work-item"
-                  onClick={() => openWorkItem(currentWorkItem, current.title)}
-                >
-                  契约（工作项）
-                </button>
-              )}
-              {current.status === 'done' || current.status === 'merge_ready' ? (
-                <button
-                  type="button"
-                  className="cwl-dag-footer-link"
-                  disabled
-                  title="交接查看器尚未接入"
-                >
-                  交接
-                </button>
-              ) : null}
-              {currentInbox !== null && onFocusInbox !== undefined ? (
-                <button
-                  type="button"
-                  className="cwl-dag-footer-link"
-                  data-testid="dag-open-inbox"
-                  onClick={() => onFocusInbox(currentInbox.itemId)}
-                >
-                  去收件箱
-                </button>
-              ) : null}
-            </div>
+            {currentWorkItem === null && (currentInbox === null || onFocusInbox === undefined) ? null : (
+              <div className="cwl-dag-footer-links">
+                {currentWorkItem === null ? null : (
+                  <button
+                    type="button"
+                    className="cwl-dag-footer-link"
+                    data-testid="dag-open-work-item"
+                    onClick={() => openWorkItem(currentWorkItem, current.title)}
+                  >
+                    契约（工作项）
+                  </button>
+                )}
+                {currentInbox !== null && onFocusInbox !== undefined ? (
+                  <button
+                    type="button"
+                    className="cwl-dag-footer-link"
+                    data-testid="dag-open-inbox"
+                    onClick={() => onFocusInbox(currentInbox.itemId)}
+                  >
+                    去收件箱
+                  </button>
+                ) : null}
+              </div>
+            )}
           </aside>
         )}
       </div>

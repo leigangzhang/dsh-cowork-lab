@@ -465,6 +465,31 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-dag-crit-detail { display: none; }
 .cwl-plan-quad[data-overview="true"] .cwl-dag-crit-detail { display: inline; color: var(--cwk-muted); }
 
+/* 计划列（非总览）：切换和工具与标题同一行；控件收紧，标题放不下时省略。 */
+@container (max-width: 599px) {
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-head { flex-wrap: nowrap; gap: 8px; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-title { flex: none; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-seg-btn { padding: 5px 8px; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-dag-crit-bar { display: none; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-head-extra { display: flex; flex: 1 1 auto; justify-content: flex-end; min-width: max-content; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-head-extra > * { flex: 1 1 auto; justify-content: flex-end; flex-wrap: nowrap; margin-left: 0; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-dag-controls { gap: 6px; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-dag-chip { padding: 0 8px; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-dag-zoom-btn,
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-dag-zoom-pct { padding: 5px 7px; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-dag-patch-more,
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-dag-zoom-pct,
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-dag-legend-more { display: none; }
+}
+/* 再窄就分两行：标题和切换在上，工具在下铺满整行。 */
+@container (max-width: 504px) {
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-head { flex-wrap: wrap; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-title { flex: 0 1 auto; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-seg { margin-left: auto; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-head-extra { flex: 0 0 100%; min-width: 0; justify-content: flex-start; }
+  .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-head-extra > * { justify-content: flex-start; flex-wrap: wrap; }
+}
+
 /* 左下：运行观测区（四卡 + 按 Feature 时间线 + 指标明细） */
 .cwl-obs-section { display: flex; flex-direction: column; gap: 14px; }
 .cwl-obs-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
