@@ -154,8 +154,14 @@ export const PLAN_LIST_CSS = `
   color: var(--cwk-soft); font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.cwl-pl-time-cell { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
-.cwl-pl-time-text { overflow: visible; text-overflow: clip; }
+.cwl-pl-time-cell { display: contents; }
+/* 表格窄到时间列放不下时：先压进度条，再截数字，不盖到旁边的上下文列。 */
+@container (max-width: 1040px) {
+  .cwl-pl-time-cell { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
+  .cwl-pl-time-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .cwl-pl-time-cell .cwl-pl-meter { flex: 0 999 56px; min-width: 0; }
+}
+.cwl-pl-meter { flex: 0 999 56px; min-width: 0; }
 .cwl-pl-meter {
   display: inline-block; flex: 0 0 auto; width: 56px; height: 4px;
   border-radius: 2px; background: var(--cwk-borderSoft);

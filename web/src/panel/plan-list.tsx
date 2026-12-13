@@ -413,26 +413,32 @@ export function PlanList({
             {dependencyText}
           </td>
           <td className="cwl-pl-col-time">
-            {showMeter ? (
-              <span className="cwl-pl-meter" aria-hidden="true">
-                <span
-                  className="cwl-pl-meter-fill"
-                  data-tone={meterTone}
-                  style={{ width: `${meterPct}%` }}
-                />
-              </span>
-            ) : null}
-            <span className="cwl-pl-sub cwl-pl-time-text" data-over={overEstimate ? 'true' : undefined}>
+            <span className="cwl-pl-time-cell">
+              {showMeter ? (
+                <span className="cwl-pl-meter" aria-hidden="true">
+                  <span
+                    className="cwl-pl-meter-fill"
+                    data-tone={meterTone}
+                    style={{ width: `${meterPct}%` }}
+                  />
+                </span>
+              ) : null}
               <span
-                className="cwl-pl-time"
+                className="cwl-pl-sub cwl-pl-time-text"
                 data-over={overEstimate ? 'true' : undefined}
-                data-testid={`plan-list-time-${task.taskId}`}
+                title={`${formatMinutes(observation.activeMinutes)} / ${formatMinutes(estimateMinutes)}`}
               >
-                {formatMinutes(observation.activeMinutes)}
-              </span>
-              <span className="cwl-pl-time-sep"> / </span>
-              <span className="cwl-pl-estimate" data-testid={`plan-list-estimate-${task.taskId}`}>
-                {formatMinutes(estimateMinutes)}
+                <span
+                  className="cwl-pl-time"
+                  data-over={overEstimate ? 'true' : undefined}
+                  data-testid={`plan-list-time-${task.taskId}`}
+                >
+                  {formatMinutes(observation.activeMinutes)}
+                </span>
+                <span className="cwl-pl-time-sep"> / </span>
+                <span className="cwl-pl-estimate" data-testid={`plan-list-estimate-${task.taskId}`}>
+                  {formatMinutes(estimateMinutes)}
+                </span>
               </span>
             </span>
           </td>

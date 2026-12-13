@@ -1,9 +1,7 @@
 /**
- * 运行参数卡片（T-0023）：计划页收件箱下方，项目默认 / 本计划覆盖。
+ * 运行参数弹窗（T-0023）：入口是面板页头的设置图标与项目记忆的「打开运行参数」。计划页不再放只读卡片（2026-12-13 用户定）。
  *
- * - 只读：逐行显示 effectiveRunParams(DEFAULT_RUN_PARAMS, plan) 的值；被本计划覆盖的行带「本计划」，
- *   其余带「项目默认」。
- * - 编辑（P7，1.6.0，严格按设计稿 docs/design/p7/run-params.png）：「编辑」打开弹窗，顶部分段切换「项目默认 /
+ * - 编辑（P7，1.6.0，严格按设计稿 docs/design/p7/run-params.png）：打开弹窗后顶部分段切换「项目默认 /
  *   计划 v<rev> 覆盖」，计划覆盖下与项目默认不同的项标蓝点。五个区块：并发与时段、模型、自治与合并、预算、看门狗与上下文
  *   （看门狗 tick 用户定保留，放在最后一个区块第一行）。token 预算按「万」、墙钟按「小时」、轮换线按「k」输入。
  *   子代理模型被项目记忆里 enforcedBy = 'subagentModel' 的规则锁定时只读，并显示规则号。
@@ -29,88 +27,18 @@ import {
   effectiveRunParams,
   type RunParamField,
   type RunParamIssue,
-  type RunParamKey,
   type SetRunParamsResult,
 } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
-import { Card } from '../shared/ui/card.tsx'
-import { Chip } from '../shared/ui/chip.tsx'
 import { Input } from '../shared/ui/field.tsx'
 import { IconButton } from '../shared/ui/icon-button.tsx'
-
-const AUTONOMY_LABEL: Readonly<Record<Autonomy, string>> = {
-  manual: '手动',
-  'auto-low': '低风险自动',
-  auto: '全自动',
-}
 
 /** 字段 → 人读标签，用于错误行（字段表之外的父键单列）。 */
 const FIELD_LABEL: Readonly<Record<string, string>> = { ...RUN_PARAM_FIELD_NAMES, rotation: '轮换线' }
 
-function formatTokens(tokens: number): string {
-  return `${Math.round(tokens / 1000)}k`
-}
-
 function issueText(issue: RunParamIssue): string {
   const label = FIELD_LABEL[issue.field.replace(/\[\d+\]$/, '')] ?? issue.field
   return issue.code === 'out_of_range' ? `${label}超出允许范围` : `${label}不是有效值`
-}
-
-/** 覆盖是顶层键：deadlines / rotation 整对象替换，所以子字段共用父键的标记。 */
-function overrideKey(field: string): string {
-  if (field.startsWith('deadlines.')) return 'deadlines'
-  if (field.startsWith('rotation.')) return 'rotation'
-  return field
-}
-
-function ReadOnlyParams({
-  plan,
-  params,
-  overridden,
-  onEdit,
-  summaryOnly = false,
-}: {
-  readonly plan: Plan
-  readonly params: RunParams
-  readonly overridden: readonly RunParamKey[]
-  readonly onEdit: () => void
-  readonly summaryOnly?: boolean
-}): ReactElement {
-  const overriddenKeys = new Set<string>(overridden)
-  const rows = [
-    { field: 'maxActiveTopics', label: '并发', value: `${params.maxActiveTopics} 个在途任务` },
-    { field: 'autonomy', label: '自治', value: AUTONOMY_LABEL[params.autonomy] },
-    { field: 'watchdogTickSeconds', label: '看门狗 tick', value: `${params.watchdogTickSeconds} 秒` },
-    { field: 'deadlines.dispatchToStartMinutes', label: '开工时限', value: `${params.deadlines.dispatchToStartMinutes} 分钟` },
-    { field: 'deadlines.heartbeatMinutes', label: '心跳时限', value: `${params.deadlines.heartbeatMinutes} 分钟` },
-    { field: 'deadlines.reportGraceMinutes', label: '汇报宽限', value: `${params.deadlines.reportGraceMinutes} 分钟` },
-    { field: 'rotation.softTokens', label: '轮换软线', value: `${formatTokens(params.rotation.softTokens)} tokens` },
-    { field: 'rotation.hardTokens', label: '轮换强制线', value: `${formatTokens(params.rotation.hardTokens)} tokens` },
-  ] as const
-
-  return (
-    <Card as="article" className="cwl-card cwl-params" testId="run-params" data={summaryOnly ? { 'data-collapsed': 'true' } : undefined}>
-      <div className="cwl-params-h">
-        <span className="cwl-params-title">运行参数</span>
-        <span className="cwl-params-plan" data-testid="run-params-plan" title={plan.goal}>{plan.goal}</span>
-        <Button className="cwl-btn" variant="ghost" testId="run-params-edit" onClick={onEdit}>编辑</Button>
-      </div>
-      <ul className="cwl-params-rows">
-        {rows.map((row) => {
-          const local = overriddenKeys.has(overrideKey(row.field))
-          return (
-            <li className="cwl-params-row" data-testid={`run-params-row-${row.field}`} key={row.field}>
-              <span className="cwl-params-label">{row.label}</span>
-              <span className="cwl-params-value">{row.value}</span>
-              <Chip className="cwl-chip" tone={local ? 'accent' : 'neutral'} testId={`run-params-source-${row.field}`}>
-                {local ? '本计划' : '项目默认'}
-              </Chip>
-            </li>
-          )
-        })}
-      </ul>
-    </Card>
-  )
 }
 
 type Scope = 'project' | 'plan'
@@ -562,56 +490,41 @@ function RunParamsDialog({
   )
 }
 
-export interface RunParamsCardProps {
+export interface RunParamsSettingsProps {
   readonly plan: Plan
   readonly onSave: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>
   /** P7：项目级默认（缺省 DEFAULT_RUN_PARAMS）。 */
   readonly defaults?: RunParams
   /** P7：「存为项目默认」；不给就不显示这个按钮。 */
   readonly onSaveDefaults?: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>
-  /** 项目记忆「打开运行参数」：递增的请求编号，变化时打开编辑弹窗。 */
+  /** 页头图标或项目记忆「打开运行参数」：递增的请求编号，变化时打开编辑弹窗。 */
   readonly openRequest?: number
   /** 请求已处理：调用方把 openRequest 归零，避免下次挂载再弹。 */
   readonly onOpenRequestHandled?: () => void
-  /** 面板头部的设置按钮：数字变化时打开弹窗（运行总览把设置入口放在页头）。 */
-  readonly openSignal?: number
-  /** 运行总览把设置入口放在页头：页内只留标题行，明细在「编辑」弹窗里。 */
-  readonly summaryOnly?: boolean
 }
 
-export function RunParamsCard({
+export function RunParamsSettings({
   plan,
   onSave,
   defaults = DEFAULT_RUN_PARAMS,
   onSaveDefaults,
   openRequest = 0,
   onOpenRequestHandled,
-  openSignal = 0,
-  summaryOnly = false,
-}: RunParamsCardProps): ReactElement {
-  const { params, overridden } = effectiveRunParams(defaults, plan)
+}: RunParamsSettingsProps): ReactElement | null {
   const [editing, setEditing] = useState(false)
   const close = useCallback(() => setEditing(false), [])
-  useEffect(() => {
-    if (openSignal > 0) setEditing(true)
-  }, [openSignal])
   useEffect(() => {
     if (openRequest <= 0) return
     setEditing(true)
     onOpenRequestHandled?.()
   }, [openRequest, onOpenRequestHandled])
-  return (
-    <>
-      <ReadOnlyParams plan={plan} params={params} overridden={overridden} onEdit={() => setEditing(true)} summaryOnly={summaryOnly} />
-      {editing ? (
-        <RunParamsDialog
-          plan={plan}
-          defaults={defaults}
-          onSave={onSave}
-          {...(onSaveDefaults === undefined ? {} : { onSaveDefaults })}
-          onClose={close}
-        />
-      ) : null}
-    </>
-  )
+  return editing ? (
+    <RunParamsDialog
+      plan={plan}
+      defaults={defaults}
+      onSave={onSave}
+      {...(onSaveDefaults === undefined ? {} : { onSaveDefaults })}
+      onClose={close}
+    />
+  ) : null
 }

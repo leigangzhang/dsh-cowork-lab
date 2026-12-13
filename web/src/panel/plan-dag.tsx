@@ -81,6 +81,10 @@ const SUBROW_GAP = 12
 const LANE_GAP = 8
 const MIN_LANE_W = 756
 
+/** 紧凑模式右侧详情栏的宽度与间距（同 plan-dag-styles.ts）。 */
+const DETAIL_W = 260
+const DETAIL_GAP = 16
+
 /** 运行总览（Main 画板）的紧凑尺寸：120×60 节点、164 列距、96 高泳道、4px 泳道间距。 */
 const COMPACT = {
   nodeW: 120,
@@ -330,6 +334,26 @@ export function PlanDag({
     return set
   }, [drawnEdges, selected])
 
+  // 紧凑模式随容器变宽：列距与泳道拉开（节点与字号不变）；点了任务且放得下时，详情放右侧，否则放下方。
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const [bodyWidth, setBodyWidth] = useState(0)
+  useEffect(() => {
+    const element = bodyRef.current
+    if (element === null || !compact) return
+    const observer = new ResizeObserver(() => setBodyWidth(element.clientWidth))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [compact])
+  const baseGraphW = Math.max(minLaneW, layout.layers * colStride - (colStride - nodeW - xOffset * 2))
+  const sideDetail = compact && selected !== null && bodyWidth >= baseGraphW + DETAIL_W + DETAIL_GAP
+  const availableW = compact ? (sideDetail ? bodyWidth - DETAIL_W - DETAIL_GAP : bodyWidth) : 0
+  // 只多出一点点（设计稿那个尺寸）时保持原样，空白超过 8% 才拉开。
+  const roomW = availableW > baseGraphW * 1.08 ? availableW : baseGraphW
+  const fitLaneW = Math.max(minLaneW, roomW)
+  const fitColStride = !compact || layout.layers < 2
+    ? colStride
+    : Math.min(colStride * 1.8, Math.max(colStride, (roomW - nodeW - xOffset * 2) / (layout.layers - 1)))
+
   // 按 Feature 建泳道，每条泳道内按层级排布；同泳道同层级有多个任务时纵向展开。
   const { laneNodes, taskPositions, graphW, graphH } = useMemo(() => {
     const orderedFeatureIds: FeatureId[] = features.map((f) => f.featureId)
@@ -365,7 +389,7 @@ export function PlanDag({
       byCol.set(col, list)
     }
 
-    const width = Math.max(minLaneW, layout.layers * colStride - (colStride - nodeW - xOffset * 2))
+    const width = Math.max(fitLaneW, layout.layers * fitColStride - (fitColStride - nodeW - xOffset * 2))
     const lanes: LaneNode[] = []
     const positions = new Map<string, { x: number; y: number }>()
     let cursorY = 0
@@ -400,7 +424,7 @@ export function PlanDag({
       for (const [col, taskIds] of byCol.entries()) {
         taskIds.forEach((taskId, rowIndex) => {
           positions.set(taskId, {
-            x: xOffset + col * colStride,
+            x: xOffset + col * fitColStride,
             y: cursorY + laneTop + rowIndex * (nodeH + subrowGap),
           })
         })
@@ -410,7 +434,7 @@ export function PlanDag({
 
     const totalH = Math.max(160, cursorY > 0 ? cursorY - laneGap : 0)
     return { laneNodes: lanes, taskPositions: positions, graphW: width, graphH: totalH }
-  }, [features, layout.nodes, layout.layers, succs, data.topicByFeature, compact, minLaneW, colStride, nodeW, nodeH, xOffset, laneTop, laneBottom, subrowGap, laneGap])
+  }, [features, layout.nodes, layout.layers, succs, data.topicByFeature, compact, fitLaneW, fitColStride, nodeW, nodeH, xOffset, laneTop, laneBottom, subrowGap, laneGap])
 
   const taskNodes: TaskNode[] = layout.nodes.flatMap((node) => {
     const obs = observations.get(node.taskId)
@@ -687,7 +711,7 @@ export function PlanDag({
     <div className="cwl-dag" data-testid="plan-dag" data-compact={compact ? 'true' : undefined} onKeyDown={onKeyDown}>
       {headerSlot !== null ? createPortal(headerControls, headerSlot) : headerControls}
       {patchBar}
-      <div className="cwl-dag-body">
+      <div className="cwl-dag-body" ref={bodyRef} data-side={sideDetail ? 'true' : undefined}>
         <div className="cwl-dag-main">
           <div
             className="cwl-dag-canvas"
@@ -769,7 +793,7 @@ export function PlanDag({
             </span>
           </div>
         </div>
-        {compact && current !== null && currentDisplay !== null ? (
+        {compact && selected === null && current !== null && currentDisplay !== null ? (
           <div className="cwl-dag-summary" data-testid="dag-summary" aria-label="选中任务">
             <span className="cwl-dag-summary-title">{current.taskId} {current.title}</span>
             <span className="cwl-dag-summary-meta">

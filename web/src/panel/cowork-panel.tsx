@@ -17,7 +17,7 @@ import { PlanObserveBar } from './plan-observe-bar.tsx'
 import { formatClock, planViewData } from './plan-view-data.ts'
 import { PlanViews } from './plan-views.tsx'
 import { ProjectMemory } from './project-memory.tsx'
-import { RunParamsCard } from './run-params.tsx'
+import { RunParamsSettings } from './run-params.tsx'
 import { LiveTopicList, TopicList } from './topic-list.tsx'
 import { WorkItemList } from './work-item-list.tsx'
 import { ActivityStream } from './activity-stream.tsx'
@@ -48,7 +48,6 @@ export function CoworkPanel({
   readonly live?: LiveCore | null
 }): ReactElement {
   const [active, setActiveState] = useState<PanelTabId>(rememberedTab)
-  const [runParamsSignal, setRunParamsSignal] = useState(0)
   const setActive = (id: PanelTabId): void => {
     rememberedTab = id
     setActiveState(id)
@@ -88,7 +87,7 @@ export function CoworkPanel({
     taskId: '',
     nonce: 0,
   })
-  /** 项目记忆的「打开运行参数」：切到计划页，并让 RunParamsCard 打开编辑弹窗。 */
+  /** 页头图标与项目记忆的「打开运行参数」（后者先切到计划页），并让 RunParamsSettings 打开编辑弹窗。 */
   const [runParamsOpen, setRunParamsOpen] = useState(0)
   const focusInboxItem = (itemId: string): void => {
     setActive('plan')
@@ -168,7 +167,7 @@ export function CoworkPanel({
             data-testid="panel-run-params"
             aria-label="运行参数"
             title="运行参数"
-            onClick={() => setRunParamsSignal((value) => value + 1)}
+            onClick={() => setRunParamsOpen((value) => value + 1)}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
@@ -224,15 +223,13 @@ export function CoworkPanel({
                     />
                   </>
                 )}
-                <RunParamsCard
+                <RunParamsSettings
                   plan={livePlan}
                   defaults={defaults}
                   openRequest={runParamsOpen}
                   onOpenRequestHandled={() => setRunParamsOpen(0)}
                   onSave={(patch) => live.setRunParams(livePlan.planId, patch)}
                   onSaveDefaults={(patch) => live.setProjectRunParams(patch)}
-                  openSignal={runParamsSignal}
-                  summaryOnly
                 />
               </div>
               <aside className="cwl-plan-layout-side" aria-label="收件箱与通知">

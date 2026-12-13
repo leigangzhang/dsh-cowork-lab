@@ -277,16 +277,7 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 
 /* 运行参数：计划页收件箱下方的只读卡片与编辑表单；窄面板两列自适应，不撑宽。 */
 .cwl-params { margin-top: 0; padding: 14px 16px; }
-.cwl-params-h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
-.cwl-params-title { font-size: 12px; font-weight: 500; color: var(--cwk-muted); }
-.cwl-params-plan { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cwk-ink); font-size: 12px; }
 .cwl-params-editing { color: var(--cwk-accent); font-size: 11px; }
-.cwl-params[data-collapsed="true"] .cwl-params-rows { display: none; }
-.cwl-params-rows { list-style: none; margin: 0; padding: 0; }
-.cwl-params-row { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; }
-.cwl-params-label { flex: 0 0 84px; color: var(--cwk-muted); }
-.cwl-params-value { flex: 1 1 auto; min-width: 0; color: var(--cwk-ink); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cwl-params-row .cwl-chip { flex-shrink: 0; }
 .cwl-params-form { display: flex; flex-direction: column; gap: 10px; }
 .cwl-params-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
 .cwl-params-field { min-width: 0; }

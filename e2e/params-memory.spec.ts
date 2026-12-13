@@ -24,7 +24,6 @@ const MEMORY_SCENARIOS = [
 ] as const
 
 const SHOT_NAME = {
-  read: 'run-params-read',
   edit: 'run-params-edit',
   memory: 'project-memory',
 } as const
@@ -32,22 +31,34 @@ const SHOT_NAME = {
 async function openLive(page: Page): Promise<void> {
   await page.goto('/?hb=0&demo=live')
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
-  await expect(page.getByTestId('run-params')).toBeVisible()
+  await expect(page.getByTestId('panel-run-params')).toBeVisible()
 }
 
-test('运行参数：覆盖行带「本计划」，其余带「项目默认」', async ({ page }) => {
+test('运行参数弹窗：只从页头图标打开；本计划覆盖的项带蓝点', async ({ page }) => {
   await openLive(page)
-  await expect(page.getByTestId('run-params-row-maxActiveTopics')).toContainText('2 个在途任务')
-  await expect(page.getByTestId('run-params-source-maxActiveTopics')).toHaveText('本计划')
-  await expect(page.getByTestId('run-params-source-watchdogTickSeconds')).toHaveText('项目默认')
-  await expect(page.getByTestId('run-params-source-rotation.softTokens')).toHaveText('项目默认')
+  await expect(page.getByTestId('run-params')).toHaveCount(0)
+  await page.getByTestId('panel-run-params').click()
+  await expect(page.getByTestId('run-params-maxActiveTopics')).toHaveText('2')
+  await expect(page.getByTestId('run-params-dot-maxActiveTopics')).toBeVisible()
+  await expect(page.getByTestId('run-params-dot-watchdogTickSeconds')).toHaveCount(0)
+})
+
+test('运行参数弹窗：关掉后切走再回到计划页，不会自己弹出', async ({ page }) => {
+  await openLive(page)
+  await page.getByTestId('panel-run-params').click()
+  await page.getByTestId('run-params-cancel').click()
+  await expect(page.getByTestId('run-params-dialog')).toHaveCount(0)
+  await page.getByTestId('panel-tab-activity').click()
+  await page.getByTestId('panel-tab-plan').click()
+  await expect(page.getByTestId('panel-run-params')).toBeVisible()
+  await expect(page.getByTestId('run-params-dialog')).toHaveCount(0)
 })
 
 test('运行参数弹窗：非法值保存后行下报错且不关弹窗，改对后保存关闭并由投影事件更新', async ({ page }) => {
   await openLive(page)
   const before = Number(await page.getByTestId('cowork-panel').getAttribute('data-projection-seq'))
 
-  await page.getByTestId('run-params-edit').click()
+  await page.getByTestId('panel-run-params').click()
   await expect(page.getByTestId('run-params-dialog')).toBeVisible()
   await expect(page.getByTestId('run-params-scope-plan')).toHaveAttribute('aria-selected', 'true')
   await page.getByTestId('run-params-deadlines.heartbeatMinutes').fill('0')
@@ -62,14 +73,16 @@ test('运行参数弹窗：非法值保存后行下报错且不关弹窗，改�
   await expect(page.getByTestId('run-params-maxActiveTopics')).toHaveText('3')
   await page.getByTestId('run-params-save').click()
   await expect(page.getByTestId('run-params-dialog')).toHaveCount(0)
-  await expect(page.getByTestId('run-params-row-maxActiveTopics')).toContainText('3 个在途任务')
+  await page.getByTestId('panel-run-params').click()
+  await expect(page.getByTestId('run-params-maxActiveTopics')).toHaveText('3')
+  await page.keyboard.press('Escape')
   const after = Number(await page.getByTestId('cowork-panel').getAttribute('data-projection-seq'))
   expect(after).toBeGreaterThan(before)
 })
 
 test('运行参数弹窗：计划覆盖与项目默认不同的项标蓝点；取消和 Esc 放弃修改', async ({ page }) => {
   await openLive(page)
-  await page.getByTestId('run-params-edit').click()
+  await page.getByTestId('panel-run-params').click()
   await expect(page.getByTestId('run-params-dot-maxActiveTopics')).toBeVisible()
   await expect(page.getByTestId('run-params-dot-lowRiskSelfMerge')).toHaveCount(0)
   await page.getByTestId('run-params-lowRiskSelfMerge').click()
@@ -78,7 +91,7 @@ test('运行参数弹窗：计划覆盖与项目默认不同的项标蓝点；�
   await expect(page.getByTestId('run-params-dot-maxActiveTopics')).toHaveCount(0)
   await page.getByTestId('run-params-cancel').click()
   await expect(page.getByTestId('run-params-dialog')).toHaveCount(0)
-  await page.getByTestId('run-params-edit').click()
+  await page.getByTestId('panel-run-params').click()
   await expect(page.getByTestId('run-params-lowRiskSelfMerge')).toHaveAttribute('aria-checked', 'false')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('run-params-dialog')).toHaveCount(0)
@@ -86,14 +99,15 @@ test('运行参数弹窗：计划覆盖与项目默认不同的项标蓝点；�
 
 test('运行参数弹窗：项目默认（P7），未被本计划覆盖的行跟着变，项目记忆留变更记录', async ({ page }) => {
   await openLive(page)
-  await page.getByTestId('run-params-edit').click()
+  await page.getByTestId('panel-run-params').click()
   await page.getByTestId('run-params-scope-project').click()
   await page.getByTestId('run-params-watchdogTickSeconds').fill('120')
   await page.getByTestId('run-params-save').click()
   await expect(page.getByTestId('run-params-dialog')).toHaveCount(0)
-  await expect(page.getByTestId('run-params-row-watchdogTickSeconds')).toContainText('120 秒')
-  await expect(page.getByTestId('run-params-source-watchdogTickSeconds')).toHaveText('项目默认')
-  await expect(page.getByTestId('run-params-source-maxActiveTopics')).toHaveText('本计划')
+  await page.getByTestId('panel-run-params').click()
+  await expect(page.getByTestId('run-params-watchdogTickSeconds')).toHaveValue('120')
+  await expect(page.getByTestId('run-params-dot-watchdogTickSeconds')).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await page.getByTestId('panel-tab-activity').click()
   await expect(page.locator('.cwl-act-row', { hasText: '运行参数 · 项目默认' }).first()).toContainText('项目默认运行参数已更新')
   await page.getByTestId('panel-tab-memory').click()
@@ -104,7 +118,7 @@ test('运行参数弹窗：项目默认（P7），未被本计划覆盖的行跟
 test('运行参数弹窗（?runparams=1）：子代理模型被规则 r2 锁定，只读', async ({ page }) => {
   await page.goto('/?hb=0&demo=live&runparams=1')
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
-  await page.getByTestId('run-params-edit').click()
+  await page.getByTestId('panel-run-params').click()
   await expect(page.getByTestId('run-params-lock')).toHaveText('规则 r2')
   await expect(page.getByTestId('run-params-subagentModel')).toBeDisabled()
   await expect(page.getByTestId('run-params-subagentModel')).toHaveValue('deepseek-flash')
@@ -176,19 +190,13 @@ test('项目记忆（?decisions=1）：决策计数与打开正文工作项', as
 
 for (const theme of ['light', 'dark'] as const) {
   for (const [size, viewport] of Object.entries(VIEWPORTS)) {
-    for (const state of ['read', 'edit'] as const) {
+    for (const state of ['edit'] as const) {
       test(`截图基线：${state} / ${theme} / ${size}`, async ({ page }) => {
         await page.setViewportSize(viewport)
-        await page.goto(`/?hb=0&demo=live&theme=${theme}`)
+        await page.goto(`/?hb=0&demo=live&runparams=1&theme=${theme}`)
         await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
-        if (state === 'read') {
-          await expect(page.getByTestId('run-params')).toBeVisible()
-        } else {
-          await page.goto(`/?hb=0&demo=live&runparams=1&theme=${theme}`)
-          await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
-          await page.getByTestId('run-params-edit').click()
-          await expect(page.getByTestId('run-params-save')).toBeVisible()
-        }
+        await page.getByTestId('panel-run-params').click()
+        await expect(page.getByTestId('run-params-save')).toBeVisible()
         await expect(page).toHaveScreenshot(`${SHOT_NAME[state]}-${theme}-${size}.png`, { fullPage: true })
       })
     }
