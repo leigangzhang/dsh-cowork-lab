@@ -53,6 +53,87 @@ export function dayLabel(at: IsoTime, now: IsoTime, offsetMinutes: number): stri
   return day.label
 }
 
+interface DayGroup {
+  readonly label: string
+  readonly rows: ActivityEntry[]
+}
+
+interface RevokeError {
+  readonly seq: number
+  readonly text: string
+}
+
+/** 按天统计全部筛选结果，组头右侧显示的是全量条数而不是当前显示的条数。 */
+function countByDay(
+  entries: readonly ActivityEntry[],
+  now: IsoTime,
+  offsetMinutes: number,
+): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const entry of entries) {
+    const label = dayLabel(entry.at, now, offsetMinutes)
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  return counts
+}
+
+/** 把当前显示的条目按天分组；相邻同一天的条目进同一组。 */
+function groupByDay(
+  entries: readonly ActivityEntry[],
+  now: IsoTime,
+  offsetMinutes: number,
+): DayGroup[] {
+  const groups: DayGroup[] = []
+  for (const entry of entries) {
+    const label = dayLabel(entry.at, now, offsetMinutes)
+    const last = groups[groups.length - 1]
+    if (last !== undefined && last.label === label) last.rows.push(entry)
+    else groups.push({ label, rows: [entry] })
+  }
+  return groups
+}
+
+/** 跳到条目指向的位置；主题以当前工作项标题打开，读不到时退回 id。 */
+function followEntry(live: LiveCore | null, entry: ActivityEntry): void {
+  const target = entry.target
+  if (target === null) return
+  switch (target.kind) {
+    case 'inbox':
+      openCoworkPanel('topics', target.itemId)
+      return
+    case 'plan':
+      openCoworkPanel('plan')
+      return
+    case 'asset':
+      mainAreaNavigation.open('cowork')
+      return
+    case 'work-item':
+      if (live === null) return
+      void live.workItem(target.workItemId).then((view) => {
+        openWorkItem(target.workItemId, view?.item.title ?? target.workItemId)
+      })
+  }
+}
+
+/** 撤回插话；失败时把原因交给调用方显示在该条目下。 */
+function revokeEntry(
+  live: LiveCore | null,
+  entry: ActivityEntry,
+  onError: (error: RevokeError | null) => void,
+): void {
+  if (live === null || entry.revoke === undefined) return
+  onError(null)
+  void live.revokeInterjection(entry.revoke.interjectionId).then(
+    (problem) => {
+      if (problem !== null) onError({ seq: entry.seq, text: problem })
+    },
+    (reason: unknown) => {
+      console.error('撤回插话失败', reason)
+      onError({ seq: entry.seq, text: '撤回失败，请稍后再试' })
+    },
+  )
+}
+
 export function ActivityStream({
   live,
   seq,
@@ -101,148 +182,34 @@ export function ActivityStream({
   const filtered = filter === 'all' ? all : all.filter((entry) => entry.category === filter)
   const shown = expanded ? filtered : filtered.slice(0, ACTIVITY_RECENT)
   const hidden = filtered.length - shown.length
+  const dayCounts = countByDay(filtered, now, offset)
+  const groups = groupByDay(shown, now, offset)
 
-  const dayCounts = new Map<string, number>()
-  for (const entry of filtered) {
-    const label = dayLabel(entry.at, now, offset)
-    dayCounts.set(label, (dayCounts.get(label) ?? 0) + 1)
-  }
-  const groups: Array<{ readonly label: string; readonly rows: ActivityEntry[] }> = []
-  for (const entry of shown) {
-    const label = dayLabel(entry.at, now, offset)
-    const last = groups[groups.length - 1]
-    if (last !== undefined && last.label === label) last.rows.push(entry)
-    else groups.push({ label, rows: [entry] })
+  const selectFilter = (id: CategoryFilter): void => {
+    setFilter(id)
+    setExpanded(false)
   }
 
-  const revoke = (entry: ActivityEntry): void => {
-    if (live === null || entry.revoke === undefined) return
-    setRevokeError(null)
-    void live.revokeInterjection(entry.revoke.interjectionId).then(
-      (problem) => {
-        if (problem !== null) setRevokeError({ seq: entry.seq, text: problem })
-      },
-      (reason: unknown) => {
-        console.error('撤回插话失败', reason)
-        setRevokeError({ seq: entry.seq, text: '撤回失败，请稍后再试' })
-      },
-    )
-  }
+  const revoke = (entry: ActivityEntry): void => revokeEntry(live, entry, setRevokeError)
 
-  const follow = (entry: ActivityEntry): void => {
-    const target = entry.target
-    if (target === null) return
-    switch (target.kind) {
-      case 'inbox':
-        openCoworkPanel('topics', target.itemId)
-        return
-      case 'plan':
-        openCoworkPanel('plan')
-        return
-      case 'asset':
-        mainAreaNavigation.open('cowork')
-        return
-      case 'work-item':
-        if (live === null) return
-        void live.workItem(target.workItemId).then((view) => {
-          openWorkItem(target.workItemId, view?.item.title ?? target.workItemId)
-        })
-    }
-  }
+  const follow = (entry: ActivityEntry): void => followEntry(live, entry)
 
   return (
     <div className="cwl-act" data-testid="activity-stream" data-loaded={entries === null ? 'false' : 'true'}>
-      <div className="cwl-act-head">
-        <h3 className="cwl-act-title">
-          活动流
-          <span className="cwl-act-live"><span className="cwl-wil-live" aria-hidden="true" />实时</span>
-        </h3>
-        <Button
-          variant="ghost"
-          className="cwl-btn cwl-act-link cwl-act-studio"
-          testId="activity-open-studio"
-          onClick={() => mainAreaNavigation.open('cowork')}
-        >
-          Artifact 工作室
-        </Button>
-      </div>
-      <div className="cwl-act-chips" role="group" aria-label="类别">
-        {CATEGORY_FILTERS.map((entry) => (
-          <Button
-            key={entry.id}
-            variant="ghost"
-            className="cwl-studio-chip"
-            testId={`activity-filter-${entry.id}`}
-            ariaPressed={filter === entry.id}
-            onClick={() => {
-              setFilter(entry.id)
-              setExpanded(false)
-            }}
-          >
-            {entry.label}
-          </Button>
-        ))}
-      </div>
+      <ActivityHead />
+      <ActivityChips filter={filter} onSelect={selectFilter} />
 
       <div className="cwl-act-groups">
         {groups.map((group) => (
-          <section key={group.label} className="cwl-act-group" data-testid="activity-day">
-            <h4 className="cwl-act-day">
-              <span>{group.label}</span>
-              <span className="cwl-act-day-count">{dayCounts.get(group.label) ?? group.rows.length} 条</span>
-            </h4>
-            <ol className="cwl-act-rows">
-              {group.rows.map((entry) => (
-                <li
-                  key={entry.seq}
-                  className="cwl-act-row"
-                  data-testid={`activity-row-${entry.seq}`}
-                  data-category={entry.category}
-                >
-                  <span className="cwl-act-dot" data-category={entry.category} aria-hidden="true" />
-                  <span className="cwl-act-time">{formatClock(entry.at, offset)}</span>
-                  <span className="cwl-act-body">
-                    <span className="cwl-act-label">{entry.label}</span>
-                    <span className="cwl-act-text">{entry.text}</span>
-                    <span className="cwl-act-detail">
-                      {entry.detail}
-                      {entry.target === null ? null : (
-                        <>
-                          {' · '}
-                          <Button
-                            variant="ghost"
-                            className="cwl-btn cwl-act-link"
-                            testId={`activity-link-${entry.seq}`}
-                            onClick={() => follow(entry)}
-                          >
-                            {TARGET_LABEL[entry.target.kind]}
-                          </Button>
-                        </>
-                      )}
-                      {entry.revoke === undefined ? null : (
-                        <>
-                          {' · '}
-                          <Button
-                            variant="ghost"
-                            className="cwl-btn cwl-act-link"
-                            testId={`activity-revoke-${entry.seq}`}
-                            onClick={() => revoke(entry)}
-                          >
-                            撤回
-                          </Button>
-                        </>
-                      )}
-                    </span>
-                    {revokeError !== null && revokeError.seq === entry.seq ? (
-                      <span className="cwl-act-error" role="alert" data-testid={`activity-revoke-error-${entry.seq}`}>
-                        {revokeError.text}
-                      </span>
-                    ) : null}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          </section>
+          <ActivityDay
+            key={group.label}
+            group={group}
+            count={dayCounts.get(group.label) ?? group.rows.length}
+            offset={offset}
+            revokeError={revokeError}
+            onFollow={follow}
+            onRevoke={revoke}
+          />
         ))}
         {entries !== null && filtered.length === 0 ? (
           <p className="cwl-wil-none" data-testid="activity-none">这一类还没有活动。</p>
@@ -262,5 +229,150 @@ export function ActivityStream({
 
       <footer className="cwl-wil-foot">活动流只追加、只读；收件箱只取其中需要你处理的项。</footer>
     </div>
+  )
+}
+
+function ActivityHead(): ReactElement {
+  return (
+    <div className="cwl-act-head">
+      <h3 className="cwl-act-title">
+        活动流
+        <span className="cwl-act-live"><span className="cwl-wil-live" aria-hidden="true" />实时</span>
+      </h3>
+      <Button
+        variant="ghost"
+        className="cwl-btn cwl-act-link cwl-act-studio"
+        testId="activity-open-studio"
+        onClick={() => mainAreaNavigation.open('cowork')}
+      >
+        Artifact 工作室
+      </Button>
+    </div>
+  )
+}
+
+function ActivityChips({
+  filter,
+  onSelect,
+}: {
+  readonly filter: CategoryFilter
+  readonly onSelect: (id: CategoryFilter) => void
+}): ReactElement {
+  return (
+    <div className="cwl-act-chips" role="group" aria-label="类别">
+      {CATEGORY_FILTERS.map((entry) => (
+        <Button
+          key={entry.id}
+          variant="ghost"
+          className="cwl-studio-chip"
+          testId={`activity-filter-${entry.id}`}
+          ariaPressed={filter === entry.id}
+          onClick={() => onSelect(entry.id)}
+        >
+          {entry.label}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+function ActivityDay({
+  group,
+  count,
+  offset,
+  revokeError,
+  onFollow,
+  onRevoke,
+}: {
+  readonly group: DayGroup
+  readonly count: number
+  readonly offset: number
+  readonly revokeError: RevokeError | null
+  readonly onFollow: (entry: ActivityEntry) => void
+  readonly onRevoke: (entry: ActivityEntry) => void
+}): ReactElement {
+  return (
+    <section className="cwl-act-group" data-testid="activity-day">
+      <h4 className="cwl-act-day">
+        <span>{group.label}</span>
+        <span className="cwl-act-day-count">{count} 条</span>
+      </h4>
+      <ol className="cwl-act-rows">
+        {group.rows.map((entry) => (
+          <ActivityRow
+            key={entry.seq}
+            entry={entry}
+            offset={offset}
+            revokeError={revokeError}
+            onFollow={onFollow}
+            onRevoke={onRevoke}
+          />
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+function ActivityRow({
+  entry,
+  offset,
+  revokeError,
+  onFollow,
+  onRevoke,
+}: {
+  readonly entry: ActivityEntry
+  readonly offset: number
+  readonly revokeError: RevokeError | null
+  readonly onFollow: (entry: ActivityEntry) => void
+  readonly onRevoke: (entry: ActivityEntry) => void
+}): ReactElement {
+  return (
+    <li
+      key={entry.seq}
+      className="cwl-act-row"
+      data-testid={`activity-row-${entry.seq}`}
+      data-category={entry.category}
+    >
+      <span className="cwl-act-dot" data-category={entry.category} aria-hidden="true" />
+      <span className="cwl-act-time">{formatClock(entry.at, offset)}</span>
+      <span className="cwl-act-body">
+        <span className="cwl-act-label">{entry.label}</span>
+        <span className="cwl-act-text">{entry.text}</span>
+        <span className="cwl-act-detail">
+          {entry.detail}
+          {entry.target === null ? null : (
+            <>
+              {' · '}
+              <Button
+                variant="ghost"
+                className="cwl-btn cwl-act-link"
+                testId={`activity-link-${entry.seq}`}
+                onClick={() => onFollow(entry)}
+              >
+                {TARGET_LABEL[entry.target.kind]}
+              </Button>
+            </>
+          )}
+          {entry.revoke === undefined ? null : (
+            <>
+              {' · '}
+              <Button
+                variant="ghost"
+                className="cwl-btn cwl-act-link"
+                testId={`activity-revoke-${entry.seq}`}
+                onClick={() => onRevoke(entry)}
+              >
+                撤回
+              </Button>
+            </>
+          )}
+        </span>
+        {revokeError !== null && revokeError.seq === entry.seq ? (
+          <span className="cwl-act-error" role="alert" data-testid={`activity-revoke-error-${entry.seq}`}>
+            {revokeError.text}
+          </span>
+        ) : null}
+      </span>
+    </li>
   )
 }

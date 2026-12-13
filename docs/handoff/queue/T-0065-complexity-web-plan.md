@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: delivered
 writeSet: [web/src/host, web/src/kit, web/src/panel/activity-stream.tsx, web/src/panel/add-asset-dialog.tsx, web/src/panel/artifact-studio.tsx, web/src/panel/cowork-panel.tsx, web/src/panel/demo-design.ts, web/src/panel/inbox.tsx, web/src/panel/live.ts, web/src/panel/patch-preview.ts, web/src/panel/plan-dag.tsx, web/src/panel/plan-gantt.tsx, web/src/panel/plan-list.tsx, web/src/panel/plan-observe-bar.tsx, web/src/panel/plan-view-data.ts, web/src/panel/project-memory.tsx, web/src/panel/run-params.tsx, web/src/panel/topic-inbox.tsx, web/src/panel/topic-list.tsx]
 accept: [npm run check]
 dependsOn: []
@@ -41,5 +41,94 @@ created: 2026-12-12
 - `CI=1 npm run e2e` 全绿，包含截图比对（基线已放在本工作区）。端口 4173 固定，被另外两张单占用时等一会儿重试，不要结束别人的进程。沙箱里起不了浏览器就写明，由 Claude 跑。
 
 ## 交付
+
+2026-12-12 完成，改动留在工作区，未提交 git；没有改截图基线。
+
+### 度量前后对比
+
+命令：
+
+```bash
+/Users/ray/Workspace/dsh-cowork/node_modules/.bin/fallow health --no-cache --format json -c /Users/ray/Workspace/dsh-cowork/.fallowrc.jsonc
+```
+
+按 `findings[].cyclomatic > 20 || findings[].cognitive > 15` 过滤本单写集合：
+
+| 文件 | 改前超阈值函数数 | 改后超阈值函数数 |
+|---|---:|---:|
+| `web/src/host/markdown-text.tsx` | 2 | 0 |
+| `web/src/host/shell.tsx` | 1 | 0 |
+| `web/src/host/work-item-tab-view.tsx` | 1 | 0 |
+| `web/src/panel/activity-stream.tsx` | 1 | 0 |
+| `web/src/panel/add-asset-dialog.tsx` | 1 | 0 |
+| `web/src/panel/artifact-studio.tsx` | 2 | 0 |
+| `web/src/panel/cowork-panel.tsx` | 1 | 0 |
+| `web/src/panel/demo-design.ts` | 2 | 0 |
+| `web/src/panel/inbox.tsx` | 3 | 0 |
+| `web/src/panel/live.ts` | 2 | 0 |
+| `web/src/panel/patch-preview.ts` | 1 | 0 |
+| `web/src/panel/plan-dag.tsx` | 4 | 0 |
+| `web/src/panel/plan-gantt.tsx` | 4 | 0 |
+| `web/src/panel/plan-list.tsx` | 2 | 0 |
+| `web/src/panel/plan-observe-bar.tsx` | 1 | 0 |
+| `web/src/panel/plan-view-data.ts` | 1 | 0 |
+| `web/src/panel/project-memory.tsx` | 2 | 0 |
+| `web/src/panel/run-params.tsx` | 1 | 0 |
+| `web/src/panel/topic-inbox.tsx` | 2 | 0 |
+| `web/src/panel/topic-list.tsx` | 3 | 0 |
+| **合计** | **37** | **0** |
+
+代表性函数的前后值（cyc / cog）：`demo-design.ts` 的 `runSeed` 90/109 → 7/6，`resolveInbox` 14/32 → 4/4；`live.ts` 的 `runSeed` 63/83 → 1/0，`resolveInbox` 9/16 → 4/4；`cowork-panel.tsx` 的 `CoworkPanel` 46/44 → 5/6；`inbox.tsx` 的 `Inbox` 21/39 → 10/14，`onKeyDown` 29/31 → 6/5，条目 map 箭头 30/43 → 拆成 `InboxRow` / `InboxBody` 等；`plan-list.tsx` 的 `renderTaskRow` 51/44 → 3/2；`plan-gantt.tsx` 的 `PlanGantt` 16/24 → 5/10；`artifact-studio.tsx` 的 `ArtifactStudio` 19/38 → 10/11；`plan-observe-bar.tsx` 的 `PlanObserveBar` 26/25 → 10/6；`plan-dag.tsx` 的 `PlanDag` 101/163 → 不再出现在 findings（拆成 `useDagSelection` / `useDagInputs` / `useDagCanvasState` / `useDagRender` / `useDagFit` 等，原 `TaskNodeView`、`taskNodes`、泳道布局箭头也各自达标）。
+
+说明：fallow 命令仍以 exit 1 结束，这是全仓 gate 对写集合外既有函数（以及无覆盖率产生的 CRAP-only finding）的正常结果；本单只按 `cyclomatic` / `cognitive` 判定，写集合内超阈值函数为 0。
+
+### `npm run check` 输出尾部
+
+exit 0：
+
+```text
+1..725
+# tests 725
+# suites 0
+# pass 725
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1668.801375
+```
+
+### `CI=1 npm run e2e` 输出尾部
+
+exit 0，299 个用例全部通过（含 21 个 spec 文件的截图比对）：
+
+```text
+  ✓  299 e2e/work-item-tab.spec.ts:68:5 › 截图基线：工作项标签 / dark / narrow (354ms)
+
+  299 passed (28.5s)
+```
+
+首次尝试时 4173 被 `dsh-web-doc` 工作区占用，按工单要求等待其释放后重试，没有结束别人的进程。
+
+### 改动与验证
+
+- 只改了上面 20 个文件，均在 writeSet 内；没有新建文件，没有改 `src/protocol/`、`src/ports/`、`web/src/shared/`、`tests/`、`e2e/` 或截图基线。
+- 纯重构：导出名/签名不变，新增辅助函数均不导出；没有抑制注释，没有改 fallow 配置或阈值。所有拆分后的组件保持原 DOM 结构和 hook 顺序。
+- 额外行为等价核对：`demo-design.ts` / `live.ts` 的改前改后版本在 15 个场景（live 的 default/merge/interject/decisions/inspect/runparams/demoPatch/studio/diagramError；design 的 default/main-overview/topics/studio/work-item-edit/topics+approvalGone）下对比已发布事件、`headSeq`、`now`、snapshot、runtime、notifications、activity、memory、decisions、runParamChanges、workItemViews、studioSnapshot、planTimeline、progressCounts，全部相等；临时对照文件已删除。
+- `git diff --check` 通过；`git status --short` 只有上述 20 个文件。
+- 协议缺口与规则用例异议：无。
+
+### 回滚
+
+未提交 git。回滚只需把上述 20 个文件恢复到 HEAD：
+
+```bash
+git checkout -- web/src/host/markdown-text.tsx web/src/host/shell.tsx web/src/host/work-item-tab-view.tsx \
+  web/src/panel/activity-stream.tsx web/src/panel/add-asset-dialog.tsx web/src/panel/artifact-studio.tsx \
+  web/src/panel/cowork-panel.tsx web/src/panel/demo-design.ts web/src/panel/inbox.tsx web/src/panel/live.ts \
+  web/src/panel/patch-preview.ts web/src/panel/plan-dag.tsx web/src/panel/plan-gantt.tsx web/src/panel/plan-list.tsx \
+  web/src/panel/plan-observe-bar.tsx web/src/panel/plan-view-data.ts web/src/panel/project-memory.tsx \
+  web/src/panel/run-params.tsx web/src/panel/topic-inbox.tsx web/src/panel/topic-list.tsx
+```
 
 ## 评审

@@ -3,8 +3,8 @@
  * 放在 host/ 是因为它是模拟宿主的部分；面板侧的 WorkItemTab 保持纯展示、只吃 WorkItemView。
  */
 import { useCallback, useMemo, type ReactElement } from 'react'
-import { DEFAULT_RUN_PARAMS, type WorkItemId } from '../../../src/protocol/index.ts'
-import { useLivePanel, type LiveCore } from '../panel/live.ts'
+import { DEFAULT_RUN_PARAMS, type Feature, type Task, type TopicView, type WorkItemId } from '../../../src/protocol/index.ts'
+import { useLivePanel, type LiveCore, type LiveProjectionState } from '../panel/live.ts'
 import { useWorkItem } from '../panel/work-item-data.ts'
 import { WorkItemTab } from '../panel/work-item-tab.tsx'
 import { workItemActions } from '../panel/work-item-actions.ts'
@@ -16,6 +16,34 @@ export interface WorkItemTabHostProps {
   readonly live: LiveCore
   readonly stream: SimulatedEventStream
   readonly workItemId: WorkItemId
+}
+
+type PanelProjection = LiveProjectionState['projection']
+type PanelRuntime = LiveProjectionState['runtime']
+
+function findTask(projection: PanelProjection, taskId: Task['taskId'] | null): Task | null {
+  if (taskId === null) return null
+  return projection.tasks.get(taskId) ?? null
+}
+
+function findFeature(projection: PanelProjection, task: Task | null): Feature | null {
+  if (task === null) return null
+  return projection.features.get(task.featureId) ?? null
+}
+
+function findTopic(runtime: PanelRuntime, feature: Feature | null): TopicView | null {
+  const topicId = feature?.topicId
+  if (topicId === null || topicId === undefined) return null
+  return runtime?.topics.find((candidate) => candidate.topicId === topicId) ?? null
+}
+
+function isTopicActive(topic: TopicView | null, task: Task | null): boolean {
+  if (topic === null || task === null) return false
+  return task.status !== 'done' && task.status !== 'cancelled'
+}
+
+function taskRefOf(task: Task | null): { readonly taskId: string; readonly title: string } | null {
+  return task === null ? null : { taskId: task.taskId, title: task.title }
 }
 
 export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostProps): ReactElement {
@@ -38,21 +66,17 @@ export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostPro
       </EmptyState>
     )
   }
-  const taskId = state.view.item.taskId
-  const task = taskId === null ? null : panel.projection.tasks.get(taskId) ?? null
-  const feature = task === null ? null : panel.projection.features.get(task.featureId) ?? null
-  const topic = feature?.topicId === null || feature?.topicId === undefined
-    ? null
-    : panel.runtime?.topics.find((candidate) => candidate.topicId === feature.topicId) ?? null
+  const task = findTask(panel.projection, state.view.item.taskId)
+  const feature = findFeature(panel.projection, task)
+  const topic = findTopic(panel.runtime, feature)
   const topicName = topic?.title ?? null
-  const topicActive = topic !== null && task !== null && task.status !== 'done' && task.status !== 'cancelled'
   return (
     <WorkItemTab
       view={state.view}
       actions={actions}
-      task={task === null ? null : { taskId: task.taskId, title: task.title }}
+      task={taskRefOf(task)}
       topicName={topicName}
-      topicActive={topicActive}
+      topicActive={isTopicActive(topic, task)}
       topicTitle={topicName}
       onBack={() => openCoworkPanel('work-items')}
       utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes}

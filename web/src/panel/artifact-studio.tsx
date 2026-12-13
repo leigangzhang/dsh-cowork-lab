@@ -13,7 +13,16 @@
  *   （原型不存文件内容）。
  * - 工作项标签复用 host-sim 的 openWorkItem；报告切到右侧 Cowork 面板的计划 / 收件箱。
  */
-import { useEffect, useMemo, useState, type DragEvent, type FormEvent, type ReactElement } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type DragEvent,
+  type FormEvent,
+  type ReactElement,
+  type SetStateAction,
+} from 'react'
 import { render as renderDiagram } from 'pele'
 import type {
   StudioAsset,
@@ -252,22 +261,437 @@ function fileNameOf(view: WorkItemView | undefined, asset: StudioAsset | undefin
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
-export interface ArtifactStudioProps {
-  /** null：没有 live 核心（?demo=p1 / p2 或空壳）。 */
-  readonly live: LiveCore | null
-  /** live 投影的 seq；任意项目事件后变化，用来重读工作室。 */
-  readonly seq: number
-  /** 演示 / 截图用：强制空状态。 */
-  readonly forceEmpty?: boolean
-  readonly utcOffsetMinutes?: number
+interface StudioHeaderModel {
+  readonly view: StudioView
+  readonly formOpen: boolean
+  readonly entryCount: number
+  readonly linkedCount: number
+  readonly onView: (view: StudioView) => void
+  readonly onOpenForm: () => void
 }
 
-export function ArtifactStudio({
-  live,
-  seq,
-  forceEmpty = false,
-  utcOffsetMinutes = DEFAULT_RUN_PARAMS.utcOffsetMinutes,
-}: ArtifactStudioProps): ReactElement {
+function renderStudioHeader(model: StudioHeaderModel): ReactElement {
+  return (
+    <header className="cwl-studio-head">
+      <div className="cwl-studio-heading">
+        <h2 className="cwl-studio-title">Artifact 工作室</h2>
+        <span className="cwl-studio-count" data-testid="studio-count">
+          {model.entryCount} 项 · {model.linkedCount} 项关联会话
+        </span>
+      </div>
+      <div className="cwl-studio-tools">
+        <div className="cwl-studio-viewtoggle" role="group" aria-label="视图">
+          {VIEWS.map((entry) => (
+            <Button
+              key={entry.id}
+              variant="ghost"
+              className="cwl-studio-viewbtn"
+              testId={`studio-view-${entry.id}`}
+              ariaPressed={model.view === entry.id}
+              onClick={() => model.onView(entry.id)}
+            >
+              {entry.label}
+            </Button>
+          ))}
+        </div>
+        <Button
+          variant="primary"
+          className="cwl-btn cwl-studio-add"
+          testId="studio-add-open"
+          ariaExpanded={model.formOpen}
+          onClick={model.onOpenForm}
+        >
+          + 添加资料
+        </Button>
+      </div>
+    </header>
+  )
+}
+
+interface StudioFilterBarModel {
+  readonly category: CategoryFilter
+  readonly counts: ReadonlyMap<string, number>
+  readonly entryCount: number
+  readonly query: string
+  readonly onCategory: (category: CategoryFilter) => void
+  readonly onQuery: (query: string) => void
+}
+
+function renderStudioFilterBar(model: StudioFilterBarModel): ReactElement {
+  return (
+    <div className="cwl-studio-filterbar">
+      <div className="cwl-studio-chips" role="group" aria-label="类别" data-testid="studio-category-filter">
+        {CATEGORY_FILTERS.map((entry) => (
+          <Button
+            key={entry.id}
+            variant="ghost"
+            className="cwl-studio-chip"
+            testId={`studio-category-${entry.id}`}
+            ariaPressed={model.category === entry.id}
+            onClick={() => model.onCategory(entry.id)}
+          >
+            <span>
+              {entry.label}{' '}
+              <span className="cwl-studio-chip-count">
+                {entry.id === 'all' ? model.entryCount : model.counts.get(entry.id) ?? 0}
+              </span>
+            </span>
+          </Button>
+        ))}
+      </div>
+      <Input
+        label="按名称或文件名搜索"
+        value={model.query}
+        onValue={model.onQuery}
+        className="cwl-studio-search"
+        testId="studio-search"
+        placeholder="搜索文件名"
+      />
+    </div>
+  )
+}
+
+interface StudioCardModel {
+  readonly assets: LiveStudioSnapshot['assets']
+  readonly viewById: ReadonlyMap<string, WorkItemView>
+  readonly view: StudioView
+  readonly utcOffsetMinutes: number
+  readonly editId: string | null
+  readonly editRole: 'input' | 'output'
+  readonly editTitle: string
+  readonly editLocation: string
+  readonly editError: string | null
+  readonly deleteId: string | null
+  readonly busy: boolean
+  readonly onSaveEdit: (event: FormEvent<HTMLFormElement>) => void
+  readonly onEditRole: (role: 'input' | 'output') => void
+  readonly onEditTitle: (value: string) => void
+  readonly onEditLocation: (value: string) => void
+  readonly onCancelEdit: () => void
+  readonly onOpenEntry: (entry: StudioEntry) => void
+  readonly onStartEdit: (asset: StudioAsset) => void
+  readonly onRemoveAsset: (assetId: string) => void
+  readonly onDelete: (entryId: string) => void
+  readonly onDeleteCancel: () => void
+}
+
+function renderStudioCard(entry: StudioEntry, model: StudioCardModel): ReactElement {
+  const asset = entry.target.kind === 'asset' ? model.assets.assets.get(entry.target.assetId) : undefined
+  const itemView = entry.target.kind === 'work-item' ? model.viewById.get(entry.target.workItemId) : undefined
+  const isDeleting = model.deleteId === entry.entryId
+  const chipTone: ChipTone = entry.category === 'report' && entry.subtype === '重规划'
+    ? 'warn'
+    : CATEGORY_TONE[entry.category]
+  return (
+    <article
+      className="cwl-studio-card"
+      key={entry.entryId}
+      data-testid={`studio-card-${entry.entryId}`}
+      data-category={entry.category}
+    >
+      <div className="cwl-studio-thumb" data-category={entry.category} data-subtype={entry.subtype}>
+        {model.view === 'grid'
+          ? <Thumbnail entry={entry} view={itemView} asset={asset} />
+          : <TypeIcon entry={entry} view={itemView} asset={asset} />}
+      </div>
+      <div className="cwl-studio-card-body">
+        <div className="cwl-studio-card-meta">
+          <Chip className="cwl-chip" tone={chipTone}>
+            {CATEGORY_LABEL[entry.category]} · {entry.subtype}
+          </Chip>
+          <time className="cwl-studio-time" dateTime={entry.at}>
+            {formatClock(entry.at, model.utcOffsetMinutes)}
+          </time>
+        </div>
+        {asset !== undefined && model.editId === asset.assetId ? (
+          renderStudioEditForm(entry, model)
+        ) : (
+          renderStudioCardSummary(entry, asset, itemView, model, isDeleting)
+        )}
+      </div>
+    </article>
+  )
+}
+
+function renderStudioEditForm(entry: StudioEntry, model: StudioCardModel): ReactElement {
+  return (
+    <form
+      className="cwl-studio-form cwl-studio-edit"
+      data-testid={`studio-edit-${entry.entryId}`}
+      onSubmit={model.onSaveEdit}
+    >
+      <div className="cwl-studio-segments" role="group" aria-label="资料角色">
+        {(['input', 'output'] as const).map((role) => (
+          <Button
+            key={role}
+            variant="ghost"
+            className="cwl-studio-segment"
+            testId={`studio-edit-role-${role}`}
+            ariaPressed={model.editRole === role}
+            onClick={() => model.onEditRole(role)}
+          >
+            {role === 'input' ? '输入' : '输出'}
+          </Button>
+        ))}
+      </div>
+      <label className="cwl-studio-field">
+        <span>标题</span>
+        <Input
+          label="资料标题"
+          value={model.editTitle}
+          onValue={model.onEditTitle}
+          className="cwl-input"
+          testId="studio-edit-title"
+        />
+      </label>
+      <label className="cwl-studio-field">
+        <span>地址</span>
+        <Input
+          label="资料地址"
+          value={model.editLocation}
+          onValue={model.onEditLocation}
+          className="cwl-input"
+          testId="studio-edit-location"
+        />
+      </label>
+      {model.editError === null ? null : (
+        <p className="cwl-studio-error" role="alert" data-testid="studio-edit-error">{model.editError}</p>
+      )}
+      <div className="cwl-studio-form-actions">
+        <Button variant="primary" className="cwl-btn" type="submit" testId="studio-edit-save" disabled={model.busy}>
+          保存
+        </Button>
+        <Button variant="ghost" className="cwl-btn" testId="studio-edit-cancel" onClick={model.onCancelEdit}>
+          取消
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function renderStudioCardSummary(
+  entry: StudioEntry,
+  asset: StudioAsset | undefined,
+  itemView: WorkItemView | undefined,
+  model: StudioCardModel,
+  isDeleting: boolean,
+): ReactElement {
+  return (
+    <>
+      <h3 className="cwl-studio-card-title" title={entry.title}>{entry.title}</h3>
+      <p className="cwl-studio-card-subtitle" title={entry.subtitle}>{entry.subtitle}</p>
+      <div className="cwl-studio-actions">
+        {renderStudioPrimaryActions(entry, itemView, model)}
+        {renderStudioRemovableActions(entry, asset, model, isDeleting)}
+      </div>
+    </>
+  )
+}
+
+function openReportSource(entry: StudioEntry, openEntry: (entry: StudioEntry) => void): void {
+  if (entry.subtype === '评审' && entry.sessionId !== null) {
+    openCoworkPanel('topics')
+    return
+  }
+  openEntry(entry)
+}
+
+function renderStudioPrimaryActions(
+  entry: StudioEntry,
+  itemView: WorkItemView | undefined,
+  model: StudioCardModel,
+): ReactElement {
+  return (
+    <>
+      {entry.category === 'work-item' || entry.category === 'report' || entry.category === 'decision' ? (
+        <Button
+          variant="ghost"
+          className="cwl-studio-action"
+          testId={`studio-open-${entry.entryId}`}
+          onClick={() => model.onOpenEntry(entry)}
+        >
+          查看
+        </Button>
+      ) : null}
+      {entry.category === 'work-item' && itemView?.item.taskId != null ? (
+        <Button
+          variant="ghost"
+          className="cwl-studio-action"
+          testId={`studio-source-${entry.entryId}`}
+          onClick={() => openCoworkPanel('plan', null, itemView.item.taskId)}
+        >
+          打开来源
+        </Button>
+      ) : null}
+      {entry.category === 'report' ? (
+        <Button
+          variant="ghost"
+          className="cwl-studio-action"
+          testId={`studio-source-${entry.entryId}`}
+          onClick={() => openReportSource(entry, model.onOpenEntry)}
+        >
+          {entry.subtype === '评审' ? '打开来源' : entry.target.kind === 'plan' ? '打开计划' : '打开来源'}
+        </Button>
+      ) : null}
+      {entry.category === 'decision' ? (
+        <Button
+          variant="ghost"
+          className="cwl-studio-action"
+          testId={`studio-memory-${entry.entryId}`}
+          onClick={() => openCoworkPanel('memory')}
+        >
+          项目记忆
+        </Button>
+      ) : null}
+    </>
+  )
+}
+
+function renderStudioRemovableActions(
+  entry: StudioEntry,
+  asset: StudioAsset | undefined,
+  model: StudioCardModel,
+  isDeleting: boolean,
+): ReactElement | null {
+  if (!entry.removable || asset === undefined) return null
+  return (
+    <>
+      <Button
+        variant="ghost"
+        className="cwl-studio-action"
+        testId={`studio-open-${entry.entryId}`}
+        onClick={() => model.onOpenEntry(entry)}
+      >
+        {entry.category === 'output'
+          ? '预览'
+          : asset.source === 'link' ? '打开' : '查看'}
+      </Button>
+      {entry.category === 'output' ? (
+        <Button
+          variant="ghost"
+          className="cwl-studio-action"
+          testId={`studio-download-${entry.entryId}`}
+          onClick={() => window.open(asset.location, '_blank', 'noopener,noreferrer')}
+        >
+          下载
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          className="cwl-studio-action"
+          testId={`studio-edit-open-${entry.entryId}`}
+          onClick={() => model.onStartEdit(asset)}
+        >
+          编辑
+        </Button>
+      )}
+      {isDeleting ? (
+        <>
+          <Button
+            variant="ghost"
+            className="cwl-studio-action cwl-studio-danger"
+            testId={`studio-delete-confirm-${entry.entryId}`}
+            disabled={model.busy}
+            onClick={() => model.onRemoveAsset(asset.assetId)}
+          >
+            确认删除
+          </Button>
+          <Button
+            variant="ghost"
+            className="cwl-studio-action"
+            testId={`studio-delete-cancel-${entry.entryId}`}
+            onClick={model.onDeleteCancel}
+          >
+            取消
+          </Button>
+        </>
+      ) : (
+        <Button
+          variant="ghost"
+          className="cwl-studio-action cwl-studio-danger"
+          testId={`studio-delete-${entry.entryId}`}
+          onClick={() => model.onDelete(entry.entryId)}
+        >
+          删除
+        </Button>
+      )}
+    </>
+  )
+}
+
+interface StudioStageModel {
+  readonly loading: boolean
+  readonly filtered: readonly StudioEntry[]
+  readonly emptyText: string
+  readonly view: StudioView
+  readonly card: StudioCardModel
+}
+
+function renderStudioStage(model: StudioStageModel): ReactElement {
+  if (model.loading) {
+    return (
+      <div className="cwl-studio-stage">
+        <EmptyState className="cwl-empty" role="status" testId="studio-loading">
+          正在读取工作室…
+        </EmptyState>
+      </div>
+    )
+  }
+  if (model.filtered.length === 0) {
+    return (
+      <div className="cwl-studio-stage">
+        <EmptyState className="cwl-empty" role="status" testId="studio-empty">
+          <span className="cwl-studio-empty-text">{model.emptyText}</span>
+        </EmptyState>
+      </div>
+    )
+  }
+  return (
+    <div className={model.view === 'grid' ? 'cwl-studio-grid' : 'cwl-studio-list'} data-testid="studio-entries">
+      {model.filtered.map((entry) => renderStudioCard(entry, model.card))}
+    </div>
+  )
+}
+
+function renderStudioPreview(preview: StudioAsset | null, onClose: () => void): ReactElement | null {
+  if (preview === null) return null
+  return (
+    <div className="cwl-studio-preview" role="dialog" aria-label="资料预览" data-testid="studio-preview">
+      <div className="cwl-studio-preview-head">
+        <span className="cwl-studio-preview-title">{preview.title}</span>
+        <Button
+          variant="ghost"
+          className="cwl-studio-action"
+          testId="studio-preview-close"
+          onClick={onClose}
+        >
+          关闭
+        </Button>
+      </div>
+      <p className="cwl-studio-preview-location">{preview.location}</p>
+      <p className="cwl-studio-preview-note">原型不读取文件内容；迁回宿主后在这里打开源文件。</p>
+    </div>
+  )
+}
+
+interface StudioShellState {
+  readonly snapshot: LiveStudioSnapshot | null
+  readonly setSnapshot: Dispatch<SetStateAction<LiveStudioSnapshot | null>>
+  readonly category: CategoryFilter
+  readonly setCategory: Dispatch<SetStateAction<CategoryFilter>>
+  readonly view: StudioView
+  readonly setView: Dispatch<SetStateAction<StudioView>>
+  readonly query: string
+  readonly setQuery: Dispatch<SetStateAction<string>>
+  readonly refresh: number
+  readonly setRefresh: Dispatch<SetStateAction<number>>
+  readonly formOpen: boolean
+  readonly setFormOpen: Dispatch<SetStateAction<boolean>>
+  readonly actionError: string | null
+  readonly setActionError: Dispatch<SetStateAction<string | null>>
+}
+
+function useStudioShellState(): StudioShellState {
   const [snapshot, setSnapshot] = useState<LiveStudioSnapshot | null>(null)
   const [category, setCategory] = useState<CategoryFilter>('all')
   const [view, setView] = useState<StudioView>('grid')
@@ -275,6 +699,46 @@ export function ArtifactStudio({
   const [refresh, setRefresh] = useState(0)
   const [formOpen, setFormOpen] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  return {
+    snapshot,
+    setSnapshot,
+    category,
+    setCategory,
+    view,
+    setView,
+    query,
+    setQuery,
+    refresh,
+    setRefresh,
+    formOpen,
+    setFormOpen,
+    actionError,
+    setActionError,
+  }
+}
+
+interface StudioEditState {
+  readonly busy: boolean
+  readonly setBusy: Dispatch<SetStateAction<boolean>>
+  readonly dragging: boolean
+  readonly setDragging: Dispatch<SetStateAction<boolean>>
+  readonly deleteId: string | null
+  readonly setDeleteId: Dispatch<SetStateAction<string | null>>
+  readonly editId: string | null
+  readonly setEditId: Dispatch<SetStateAction<string | null>>
+  readonly editRole: 'input' | 'output'
+  readonly setEditRole: Dispatch<SetStateAction<'input' | 'output'>>
+  readonly editTitle: string
+  readonly setEditTitle: Dispatch<SetStateAction<string>>
+  readonly editLocation: string
+  readonly setEditLocation: Dispatch<SetStateAction<string>>
+  readonly editError: string | null
+  readonly setEditError: Dispatch<SetStateAction<string | null>>
+  readonly previewId: string | null
+  readonly setPreviewId: Dispatch<SetStateAction<string | null>>
+}
+
+function useStudioEditState(): StudioEditState {
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [deleteId, setDeleteId] = useState<string | null>(null)
@@ -285,7 +749,46 @@ export function ArtifactStudio({
   const [editLocation, setEditLocation] = useState('')
   const [editError, setEditError] = useState<string | null>(null)
   const [previewId, setPreviewId] = useState<string | null>(null)
+  return {
+    busy,
+    setBusy,
+    dragging,
+    setDragging,
+    deleteId,
+    setDeleteId,
+    editId,
+    setEditId,
+    editRole,
+    setEditRole,
+    editTitle,
+    setEditTitle,
+    editLocation,
+    setEditLocation,
+    editError,
+    setEditError,
+    previewId,
+    setPreviewId,
+  }
+}
 
+interface StudioSnapshotView {
+  readonly entries: readonly StudioEntry[]
+  readonly assets: LiveStudioSnapshot['assets']
+  readonly viewById: ReadonlyMap<string, WorkItemView>
+  readonly counts: ReadonlyMap<string, number>
+  readonly filtered: readonly StudioEntry[]
+}
+
+function useStudioSnapshotView(
+  live: LiveCore | null,
+  seq: number,
+  forceEmpty: boolean,
+  snapshot: LiveStudioSnapshot | null,
+  setSnapshot: Dispatch<SetStateAction<LiveStudioSnapshot | null>>,
+  refresh: number,
+  category: CategoryFilter,
+  query: string,
+): StudioSnapshotView {
   useEffect(() => {
     if (live === null) {
       setSnapshot({ assets: EMPTY_STUDIO_ASSETS, entries: [], views: [] })
@@ -331,8 +834,74 @@ export function ArtifactStudio({
     })
   }, [entries, category, query, assets, viewById])
 
+  return { entries, assets, viewById, counts, filtered }
+}
+
+export interface ArtifactStudioProps {
+  /** null：没有 live 核心（?demo=p1 / p2 或空壳）。 */
+  readonly live: LiveCore | null
+  /** live 投影的 seq；任意项目事件后变化，用来重读工作室。 */
+  readonly seq: number
+  /** 演示 / 截图用：强制空状态。 */
+  readonly forceEmpty?: boolean
+  readonly utcOffsetMinutes?: number
+}
+
+export function ArtifactStudio({
+  live,
+  seq,
+  forceEmpty = false,
+  utcOffsetMinutes = DEFAULT_RUN_PARAMS.utcOffsetMinutes,
+}: ArtifactStudioProps): ReactElement {
+  const shell = useStudioShellState()
+  const editor = useStudioEditState()
+  const snapshotView = useStudioSnapshotView(
+    live,
+    seq,
+    forceEmpty,
+    shell.snapshot,
+    shell.setSnapshot,
+    shell.refresh,
+    shell.category,
+    shell.query,
+  )
+  const {
+    category,
+    view,
+    query,
+    formOpen,
+    actionError,
+    setCategory,
+    setView,
+    setQuery,
+    setRefresh,
+    setFormOpen,
+    setActionError,
+  } = shell
+  const {
+    busy,
+    dragging,
+    deleteId,
+    editId,
+    editRole,
+    editTitle,
+    editLocation,
+    editError,
+    previewId,
+    setBusy,
+    setDragging,
+    setDeleteId,
+    setEditId,
+    setEditRole,
+    setEditTitle,
+    setEditLocation,
+    setEditError,
+    setPreviewId,
+  } = editor
+  const { entries, assets, viewById, counts, filtered } = snapshotView
+
   const linkedCount = entries.filter((entry) => entry.linked).length
-  const loading = live !== null && snapshot === null && !forceEmpty
+  const loading = live !== null && shell.snapshot === null && !forceEmpty
 
   const reload = (): void => setRefresh((value) => value + 1)
 
@@ -433,6 +1002,30 @@ export function ArtifactStudio({
 
   const preview = previewId === null ? null : assets.assets.get(previewId) ?? null
 
+  const cardModel: StudioCardModel = {
+    assets,
+    viewById,
+    view,
+    utcOffsetMinutes,
+    editId,
+    editRole,
+    editTitle,
+    editLocation,
+    editError,
+    deleteId,
+    busy,
+    onSaveEdit: saveEdit,
+    onEditRole: setEditRole,
+    onEditTitle: setEditTitle,
+    onEditLocation: setEditLocation,
+    onCancelEdit: () => setEditId(null),
+    onOpenEntry: openEntry,
+    onStartEdit: startEdit,
+    onRemoveAsset: removeAsset,
+    onDelete: setDeleteId,
+    onDeleteCancel: () => setDeleteId(null),
+  }
+
   return (
     <section
       className="cwl-studio"
@@ -448,39 +1041,14 @@ export function ArtifactStudio({
       onDragLeave={() => setDragging(false)}
       onDrop={dropFiles}
     >
-      <header className="cwl-studio-head">
-        <div className="cwl-studio-heading">
-          <h2 className="cwl-studio-title">Artifact 工作室</h2>
-          <span className="cwl-studio-count" data-testid="studio-count">
-            {entries.length} 项 · {linkedCount} 项关联会话
-          </span>
-        </div>
-        <div className="cwl-studio-tools">
-          <div className="cwl-studio-viewtoggle" role="group" aria-label="视图">
-            {VIEWS.map((entry) => (
-              <Button
-                key={entry.id}
-                variant="ghost"
-                className="cwl-studio-viewbtn"
-                testId={`studio-view-${entry.id}`}
-                ariaPressed={view === entry.id}
-                onClick={() => setView(entry.id)}
-              >
-                {entry.label}
-              </Button>
-            ))}
-          </div>
-          <Button
-            variant="primary"
-            className="cwl-btn cwl-studio-add"
-            testId="studio-add-open"
-            ariaExpanded={formOpen}
-            onClick={() => setFormOpen(true)}
-          >
-            + 添加资料
-          </Button>
-        </div>
-      </header>
+      {renderStudioHeader({
+        view,
+        formOpen,
+        entryCount: entries.length,
+        linkedCount,
+        onView: setView,
+        onOpenForm: () => setFormOpen(true),
+      })}
 
       {formOpen && live !== null ? (
         <AddAssetDialog
@@ -497,271 +1065,18 @@ export function ArtifactStudio({
         <p className="cwl-studio-error" data-testid="studio-alert" role="alert">{actionError}</p>
       )}
 
-      <div className="cwl-studio-filterbar">
-        <div className="cwl-studio-chips" role="group" aria-label="类别" data-testid="studio-category-filter">
-          {CATEGORY_FILTERS.map((entry) => (
-            <Button
-              key={entry.id}
-              variant="ghost"
-              className="cwl-studio-chip"
-              testId={`studio-category-${entry.id}`}
-              ariaPressed={category === entry.id}
-              onClick={() => setCategory(entry.id)}
-            >
-              <span>
-                {entry.label}{' '}
-                <span className="cwl-studio-chip-count">
-                  {entry.id === 'all' ? entries.length : counts.get(entry.id) ?? 0}
-                </span>
-              </span>
-            </Button>
-          ))}
-        </div>
-        <Input
-          label="按名称或文件名搜索"
-          value={query}
-          onValue={setQuery}
-          className="cwl-studio-search"
-          testId="studio-search"
-          placeholder="搜索文件名"
-        />
-      </div>
+      {renderStudioFilterBar({
+        category,
+        counts,
+        entryCount: entries.length,
+        query,
+        onCategory: setCategory,
+        onQuery: setQuery,
+      })}
 
-      {loading ? (
-        <div className="cwl-studio-stage">
-          <EmptyState className="cwl-empty" role="status" testId="studio-loading">
-            正在读取工作室…
-          </EmptyState>
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="cwl-studio-stage">
-          <EmptyState className="cwl-empty" role="status" testId="studio-empty">
-            <span className="cwl-studio-empty-text">{emptyText}</span>
-          </EmptyState>
-        </div>
-      ) : (
-        <div className={view === 'grid' ? 'cwl-studio-grid' : 'cwl-studio-list'} data-testid="studio-entries">
-          {filtered.map((entry) => {
-            const asset = entry.target.kind === 'asset' ? assets.assets.get(entry.target.assetId) : undefined
-            const itemView = entry.target.kind === 'work-item' ? viewById.get(entry.target.workItemId) : undefined
-            const isDeleting = deleteId === entry.entryId
-            const chipTone: ChipTone = entry.category === 'report' && entry.subtype === '重规划'
-              ? 'warn'
-              : CATEGORY_TONE[entry.category]
-            return (
-              <article
-                className="cwl-studio-card"
-                key={entry.entryId}
-                data-testid={`studio-card-${entry.entryId}`}
-                data-category={entry.category}
-              >
-                <div className="cwl-studio-thumb" data-category={entry.category} data-subtype={entry.subtype}>
-                  {view === 'grid'
-                    ? <Thumbnail entry={entry} view={itemView} asset={asset} />
-                    : <TypeIcon entry={entry} view={itemView} asset={asset} />}
-                </div>
-                <div className="cwl-studio-card-body">
-                  <div className="cwl-studio-card-meta">
-                    <Chip className="cwl-chip" tone={chipTone}>
-                      {CATEGORY_LABEL[entry.category]} · {entry.subtype}
-                    </Chip>
-                    <time className="cwl-studio-time" dateTime={entry.at}>
-                      {formatClock(entry.at, utcOffsetMinutes)}
-                    </time>
-                  </div>
-                  {asset !== undefined && editId === asset.assetId ? (
-                    <form
-                      className="cwl-studio-form cwl-studio-edit"
-                      data-testid={`studio-edit-${entry.entryId}`}
-                      onSubmit={saveEdit}
-                    >
-                      <div className="cwl-studio-segments" role="group" aria-label="资料角色">
-                        {(['input', 'output'] as const).map((role) => (
-                          <Button
-                            key={role}
-                            variant="ghost"
-                            className="cwl-studio-segment"
-                            testId={`studio-edit-role-${role}`}
-                            ariaPressed={editRole === role}
-                            onClick={() => setEditRole(role)}
-                          >
-                            {role === 'input' ? '输入' : '输出'}
-                          </Button>
-                        ))}
-                      </div>
-                      <label className="cwl-studio-field">
-                        <span>标题</span>
-                        <Input
-                          label="资料标题"
-                          value={editTitle}
-                          onValue={setEditTitle}
-                          className="cwl-input"
-                          testId="studio-edit-title"
-                        />
-                      </label>
-                      <label className="cwl-studio-field">
-                        <span>地址</span>
-                        <Input
-                          label="资料地址"
-                          value={editLocation}
-                          onValue={setEditLocation}
-                          className="cwl-input"
-                          testId="studio-edit-location"
-                        />
-                      </label>
-                      {editError === null ? null : (
-                        <p className="cwl-studio-error" role="alert" data-testid="studio-edit-error">{editError}</p>
-                      )}
-                      <div className="cwl-studio-form-actions">
-                        <Button variant="primary" className="cwl-btn" type="submit" testId="studio-edit-save" disabled={busy}>
-                          保存
-                        </Button>
-                        <Button variant="ghost" className="cwl-btn" testId="studio-edit-cancel" onClick={() => setEditId(null)}>
-                          取消
-                        </Button>
-                      </div>
-                    </form>
-                  ) : (
-                    <>
-                  <h3 className="cwl-studio-card-title" title={entry.title}>{entry.title}</h3>
-                  <p className="cwl-studio-card-subtitle" title={entry.subtitle}>{entry.subtitle}</p>
-                  <div className="cwl-studio-actions">
-                    {entry.category === 'work-item' || entry.category === 'report' || entry.category === 'decision' ? (
-                      <Button
-                        variant="ghost"
-                        className="cwl-studio-action"
-                        testId={`studio-open-${entry.entryId}`}
-                        onClick={() => openEntry(entry)}
-                      >
-                        查看
-                      </Button>
-                    ) : null}
-                    {entry.category === 'work-item' && itemView?.item.taskId != null ? (
-                      <Button
-                        variant="ghost"
-                        className="cwl-studio-action"
-                        testId={`studio-source-${entry.entryId}`}
-                        onClick={() => openCoworkPanel('plan', null, itemView.item.taskId)}
-                      >
-                        打开来源
-                      </Button>
-                    ) : null}
-                    {entry.category === 'report' ? (
-                      <Button
-                        variant="ghost"
-                        className="cwl-studio-action"
-                        testId={`studio-source-${entry.entryId}`}
-                        onClick={() => {
-                          if (entry.subtype === '评审' && entry.sessionId !== null) {
-                            openCoworkPanel('topics')
-                          } else {
-                            openEntry(entry)
-                          }
-                        }}
-                      >
-                        {entry.subtype === '评审' ? '打开来源' : entry.target.kind === 'plan' ? '打开计划' : '打开来源'}
-                      </Button>
-                    ) : null}
-                    {entry.category === 'decision' ? (
-                      <Button
-                        variant="ghost"
-                        className="cwl-studio-action"
-                        testId={`studio-memory-${entry.entryId}`}
-                        onClick={() => openCoworkPanel('memory')}
-                      >
-                        项目记忆
-                      </Button>
-                    ) : null}
-                    {entry.removable && asset !== undefined ? (
-                      <>
-                        <Button
-                          variant="ghost"
-                          className="cwl-studio-action"
-                          testId={`studio-open-${entry.entryId}`}
-                          onClick={() => openEntry(entry)}
-                        >
-                          {entry.category === 'output'
-                            ? '预览'
-                            : asset.source === 'link' ? '打开' : '查看'}
-                        </Button>
-                        {entry.category === 'output' ? (
-                          <Button
-                            variant="ghost"
-                            className="cwl-studio-action"
-                            testId={`studio-download-${entry.entryId}`}
-                            onClick={() => window.open(asset.location, '_blank', 'noopener,noreferrer')}
-                          >
-                            下载
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="ghost"
-                            className="cwl-studio-action"
-                            testId={`studio-edit-open-${entry.entryId}`}
-                            onClick={() => startEdit(asset)}
-                          >
-                            编辑
-                          </Button>
-                        )}
-                        {isDeleting ? (
-                          <>
-                            <Button
-                              variant="ghost"
-                              className="cwl-studio-action cwl-studio-danger"
-                              testId={`studio-delete-confirm-${entry.entryId}`}
-                              disabled={busy}
-                              onClick={() => removeAsset(asset.assetId)}
-                            >
-                              确认删除
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              className="cwl-studio-action"
-                              testId={`studio-delete-cancel-${entry.entryId}`}
-                              onClick={() => setDeleteId(null)}
-                            >
-                              取消
-                            </Button>
-                          </>
-                        ) : (
-                          <Button
-                            variant="ghost"
-                            className="cwl-studio-action cwl-studio-danger"
-                            testId={`studio-delete-${entry.entryId}`}
-                            onClick={() => setDeleteId(entry.entryId)}
-                          >
-                            删除
-                          </Button>
-                        )}
-                      </>
-                    ) : null}
-                  </div>
-                    </>
-                  )}
-                </div>
-              </article>
-            )
-          })}
-        </div>
-      )}
+      {renderStudioStage({ loading, filtered, emptyText, view, card: cardModel })}
 
-      {preview === null ? null : (
-        <div className="cwl-studio-preview" role="dialog" aria-label="资料预览" data-testid="studio-preview">
-          <div className="cwl-studio-preview-head">
-            <span className="cwl-studio-preview-title">{preview.title}</span>
-            <Button
-              variant="ghost"
-              className="cwl-studio-action"
-              testId="studio-preview-close"
-              onClick={() => setPreviewId(null)}
-            >
-              关闭
-            </Button>
-          </div>
-          <p className="cwl-studio-preview-location">{preview.location}</p>
-          <p className="cwl-studio-preview-note">原型不读取文件内容；迁回宿主后在这里打开源文件。</p>
-        </div>
-      )}
+      {renderStudioPreview(preview, () => setPreviewId(null))}
 
       <footer className="cwl-studio-foot" data-testid="studio-dropzone">
         拖文件到这里即可上传为未绑定资料；规划器拆任务时可把它列入任务契约的输入。

@@ -103,33 +103,51 @@ function tagOf(token: Token): string {
   }
 }
 
+/** 图稿链接的附加属性：类名、data-artifact，以及宿主提供的打开方式。 */
+function artifactLinkAttrs(href: string, onOpenPath?: (path: string) => void): ElementAttrs {
+  const attrs: ElementAttrs = {
+    className: 'cwl-md-artifact-link',
+    'data-artifact': href.endsWith('.excalidraw') ? 'canvas' : 'diagram',
+  }
+  if (onOpenPath !== undefined) {
+    attrs.onClick = (event) => {
+      event.preventDefault()
+      onOpenPath(href)
+    }
+  }
+  return attrs
+}
+
+/** 链接 token 的属性：安全地址按图稿 / 外链分别处理，标题原样带上。 */
+function linkAttrs(token: Token, onOpenPath?: (path: string) => void): ElementAttrs {
+  const attrs: ElementAttrs = {}
+  const href = safeHref(attrText(token, 'href'))
+  if (href !== null) {
+    attrs.href = href
+    if (ARTIFACT_HREF.test(href)) {
+      Object.assign(attrs, artifactLinkAttrs(href, onOpenPath))
+    } else {
+      attrs.target = '_blank'
+      attrs.rel = 'noopener noreferrer'
+    }
+  }
+  const title = attrText(token, 'title')
+  if (title !== null && title !== '') attrs.title = title
+  return attrs
+}
+
+/** 表格单元格的对齐属性。 */
+function alignAttrs(token: Token): ElementAttrs {
+  const attrs: ElementAttrs = {}
+  const align = tableAlign(attrText(token, 'style'))
+  if (align !== null) attrs.style = { textAlign: align }
+  return attrs
+}
+
 function attrsOf(token: Token, onOpenPath?: (path: string) => void): ElementAttrs {
   const attrs = sourceAttrs(token)
-  if (token.type === 'link_open') {
-    const href = safeHref(attrText(token, 'href'))
-    if (href !== null) {
-      attrs.href = href
-      if (ARTIFACT_HREF.test(href)) {
-        ;(attrs as Record<string, unknown>).className = 'cwl-md-artifact-link'
-        ;(attrs as Record<string, unknown>)['data-artifact'] = href.endsWith('.excalidraw') ? 'canvas' : 'diagram'
-        if (onOpenPath !== undefined) {
-          attrs.onClick = (event) => {
-            event.preventDefault()
-            onOpenPath(href)
-          }
-        }
-      } else {
-        attrs.target = '_blank'
-        attrs.rel = 'noopener noreferrer'
-      }
-    }
-    const title = attrText(token, 'title')
-    if (title !== null && title !== '') attrs.title = title
-  }
-  if (token.type === 'th_open' || token.type === 'td_open') {
-    const align = tableAlign(attrText(token, 'style'))
-    if (align !== null) attrs.style = { textAlign: align }
-  }
+  if (token.type === 'link_open') return { ...attrs, ...linkAttrs(token, onOpenPath) }
+  if (token.type === 'th_open' || token.type === 'td_open') return { ...attrs, ...alignAttrs(token) }
   return attrs
 }
 
@@ -218,7 +236,12 @@ interface Frame {
 
 const TASK_PREFIX = /^\[([ xX])\]\s+/
 
-function extractTaskItem(children: readonly ReactNode[]): { readonly checked: boolean; readonly rest: readonly ReactNode[] } | null {
+interface ExtractedTaskItem {
+  readonly checked: boolean
+  readonly rest: readonly ReactNode[]
+}
+
+function extractTaskItem(children: readonly ReactNode[]): ExtractedTaskItem | null {
   if (children.length === 0) return null
   const first = children[0]
   if (typeof first === 'string') {
@@ -263,72 +286,109 @@ function artifactPreview(): ReactElement {
   )
 }
 
+/** 渲染 token 流时共享的游标：根节点、开标签栈与递归用的前缀。 */
+interface RenderState {
+  readonly root: ReactNode[]
+  readonly stack: Frame[]
+  readonly prefix: string
+  readonly highlights: readonly MarkdownHighlight[]
+  readonly onOpenPath?: (path: string) => void
+}
+
+function appendNode(state: RenderState, node: ReactNode): void {
+  const frame = state.stack[state.stack.length - 1]
+  if (frame === undefined) state.root.push(node)
+  else frame.children.push(node)
+}
+
+/** inline token 的子 token 是行内内容：递归渲染后逐个交给当前栈顶。 */
+function renderInline(state: RenderState, token: Token, index: number): void {
+  const key = `${state.prefix}-${index}`
+  for (const child of renderTokens(token.children ?? [], key, state.highlights, state.onOpenPath)) {
+    appendNode(state, child)
+  }
+}
+
+/** 列表项是否已经带上任务清单的类名。 */
+function isTaskItem(node: ReactNode): boolean {
+  return node !== null && typeof node === 'object' && 'props' in node
+    && (node as ReactElement<{ readonly className?: string }>).props.className === 'cwl-md-task-item'
+}
+
+/** 任务清单项：复选框 + 余下内容，包在 label 里。 */
+function taskListItem(attrs: ElementAttrs, task: ExtractedTaskItem): ReactElement {
+  const check = createElement('input', {
+    key: 'check',
+    type: 'checkbox',
+    checked: task.checked,
+    readOnly: true,
+    className: 'cwl-md-check',
+    tabIndex: -1,
+  })
+  const text = createElement(
+    'span',
+    { key: 'text', className: task.checked ? 'cwl-md-check-done' : undefined },
+    ...task.rest,
+  )
+  const label = createElement('label', { key: 'label', className: 'cwl-md-task' }, check, text)
+  return element('li', { ...attrs, className: 'cwl-md-task-item' }, [label])
+}
+
+/** 关闭标签时生成元素：图稿链接在子节点前插入缩略图。 */
+function listElement(frame: Frame, tag: string, attrs: ElementAttrs): ReactElement {
+  const href = frame.token.type === 'link_open' ? safeHref(attrText(frame.token, 'href')) : null
+  const children = href !== null && ARTIFACT_HREF.test(href) ? [artifactPreview(), ...frame.children] : frame.children
+  return element(tag, attrs, children)
+}
+
+/** 关闭一个开标签：普通元素、任务清单项、任务清单列表分别处理。 */
+function closeFrame(state: RenderState): void {
+  const frame = state.stack.pop()
+  if (frame === undefined) return
+  const tag = tagOf(frame.token)
+  const attrs = { key: `${state.prefix}-${frame.index}`, ...attrsOf(frame.token, state.onOpenPath) }
+  if (tag === 'li') {
+    const task = extractTaskItem(frame.children)
+    if (task !== null) {
+      appendNode(state, taskListItem(attrs, task))
+      return
+    }
+  }
+  if (tag === 'ul' && frame.children.some(isTaskItem)) {
+    appendNode(state, element('ul', { ...attrs, className: 'cwl-md-task-list' }, frame.children))
+    return
+  }
+  appendNode(state, listElement(frame, tag, attrs))
+}
+
+/** 处理一个 token：inline 递归、开标签入栈、闭标签出栈，其余是叶子节点。 */
+function renderToken(state: RenderState, token: Token, index: number): void {
+  if (token.type === 'inline') {
+    renderInline(state, token, index)
+    return
+  }
+  if (token.nesting === 1) {
+    state.stack.push({ token, index, children: [] })
+    return
+  }
+  if (token.nesting === -1) {
+    closeFrame(state)
+    return
+  }
+  const node = leafOf(token, `${state.prefix}-${index}`, state.highlights)
+  if (node === null) return
+  appendNode(state, node)
+}
+
 function renderTokens(
   tokens: readonly Token[],
   prefix: string,
   highlights: readonly MarkdownHighlight[],
   onOpenPath?: (path: string) => void,
 ): ReactNode[] {
-  const root: ReactNode[] = []
-  const stack: Frame[] = []
-  const append = (node: ReactNode): void => {
-    const frame = stack[stack.length - 1]
-    if (frame === undefined) root.push(node)
-    else frame.children.push(node)
-  }
-
-  tokens.forEach((token, index) => {
-    if (token.type === 'inline') {
-      for (const child of renderTokens(token.children ?? [], `${prefix}-${index}`, highlights, onOpenPath)) append(child)
-      return
-    }
-    if (token.nesting === 1) {
-      stack.push({ token, index, children: [] })
-      return
-    }
-    if (token.nesting === -1) {
-      const frame = stack.pop()
-      if (frame === undefined) return
-      const tag = tagOf(frame.token)
-      const attrs = { key: `${prefix}-${frame.index}`, ...attrsOf(frame.token, onOpenPath) }
-      if (tag === 'li') {
-        const task = extractTaskItem(frame.children)
-        if (task !== null) {
-          const check = createElement('input', {
-            key: 'check',
-            type: 'checkbox',
-            checked: task.checked,
-            readOnly: true,
-            className: 'cwl-md-check',
-            tabIndex: -1,
-          })
-          const text = createElement(
-            'span',
-            { key: 'text', className: task.checked ? 'cwl-md-check-done' : undefined },
-            ...task.rest,
-          )
-          const label = createElement('label', { key: 'label', className: 'cwl-md-task' }, check, text)
-          append(element('li', { ...attrs, className: 'cwl-md-task-item' }, [label]))
-          return
-        }
-      }
-      if (tag === 'ul' && frame.children.some((child) => (
-        child !== null && typeof child === 'object' && 'props' in child
-        && (child as ReactElement<{ readonly className?: string }>).props.className === 'cwl-md-task-item'
-      ))) {
-        append(element('ul', { ...attrs, className: 'cwl-md-task-list' }, frame.children))
-        return
-      }
-      const href = frame.token.type === 'link_open' ? safeHref(attrText(frame.token, 'href')) : null
-      const children = href !== null && ARTIFACT_HREF.test(href) ? [artifactPreview(), ...frame.children] : frame.children
-      append(element(tag, attrs, children))
-      return
-    }
-    const node = leafOf(token, `${prefix}-${index}`, highlights)
-    if (node !== null) append(node)
-  })
-
-  return root
+  const state: RenderState = { root: [], stack: [], prefix, highlights, onOpenPath }
+  tokens.forEach((token, index) => renderToken(state, token, index))
+  return state.root
 }
 
 export interface MarkdownTextProps {

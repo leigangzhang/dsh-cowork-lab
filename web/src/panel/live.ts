@@ -644,6 +644,30 @@ export function createLiveCore(
     }
   }
 
+  /**
+   * 补丁提案的批准 / 驳回走 plan-submit，不走通用收件箱处置器。
+   * 返回 true 表示动作已在这里处理完；其余情况仍交给 resolver。
+   */
+  const resolvePatchInbox = async (itemId: string, actionId: string, note: string): Promise<boolean> => {
+    const projection = await store.snapshot()
+    const item = projection.inbox.get(itemId)
+    if (item?.kind !== 'replan') return false
+    const proposal = [...projection.proposals.values()].find(
+      (candidate) => candidate.inboxItemId === itemId,
+    )
+    if (proposal === undefined) return false
+    const sinceSeq = await ports.events.head()
+    const resolved = await patches.resolveProposal(
+      proposal.proposalId,
+      actionId === 'apply_patch' ? 'apply' : 'reject',
+      note,
+    )
+    if (resolved.status === 'applied' && resolved.rev !== null) {
+      await notifyCancelled(proposal.patch, resolved.rev, sinceSeq)
+    }
+    return true
+  }
+
   let threadSeq = 0
   let commentSeq = 0
   let suggestionSeq = 0
@@ -688,7 +712,10 @@ export function createLiveCore(
     if (event.type === 'event') stream.emit(event)
   })
 
-  const runSeed = async (): Promise<number> => {
+  /** runSeed 各阶段共享的派发结果（RoundReport.dispatched 的条目）。 */
+  type SeedDispatch = { readonly taskId: string; readonly topicId: string; readonly sessionId: string }
+
+  const seedPlanImport = async (): Promise<number> => {
     const imported = await handleCoworkPlan(store, MASTER, { action: 'import', draft: seedDraft(), sourceRef: 'docs/handoff/P2.md' })
     if (!imported.ok || imported.planId === null) throw new Error(`live 种子导入失败：${imported.summary}`)
     const approved = await handleCoworkPlan(store, MASTER, {
@@ -697,7 +724,10 @@ export function createLiveCore(
       rev: imported.rev ?? 1,
     })
     if (approved.status !== 'active') throw new Error(`live 种子批准失败：${approved.summary}`)
+    return imported.rev ?? 1
+  }
 
+  const seedInitialRound = async (): Promise<{ blocked: SeedDispatch; board: SeedDispatch }> => {
     const round = await orchestrator.runRound()
     const blocked = round.dispatched.find((dispatch) => dispatch.taskId === BLOCKED_TASK)
     const stale = round.dispatched.find((dispatch) => dispatch.taskId === STALE_TASK)
@@ -705,12 +735,17 @@ export function createLiveCore(
     if (blocked === undefined || stale === undefined || board === undefined) {
       throw new Error(`live 种子派发不完整：${round.dispatched.map((dispatch) => dispatch.taskId).join(',') || '无'}`)
     }
+    return { blocked, board }
+  }
 
+  const seedBlockedReport = async (blocked: SeedDispatch, planRev: number): Promise<void> => {
     await orchestrator.taskReport(
       { topicId: blocked.topicId, sessionId: blocked.sessionId },
-      { kind: 'blocked', taskId: BLOCKED_TASK, planRev: imported.rev ?? 1, body: BLOCKED_BODY },
+      { kind: 'blocked', taskId: BLOCKED_TASK, planRev, body: BLOCKED_BODY },
     )
+  }
 
+  const seedBoardProgress = async (board: SeedDispatch, planRev: number): Promise<void> => {
     // T4：会话用量增长，几分钟后完成（reviewPolicy none：reported → done 并释放）——给观测视图时间和 token。
     const setSessionTokens = (sessionId: string, tokens: number): void => {
       const session = ports.sessions.sessions.get(sessionId)
@@ -721,7 +756,7 @@ export function createLiveCore(
     setSessionTokens(board.sessionId, 12_000)
     await orchestrator.taskReport(
       { topicId: board.topicId, sessionId: board.sessionId },
-      { kind: 'progress', taskId: BOARD_TASK, planRev: imported.rev ?? 1, body: '列表视图骨架完成' },
+      { kind: 'progress', taskId: BOARD_TASK, planRev, body: '列表视图骨架完成' },
     )
     ports.clock.advance(2 * 60)
     setSessionTokens(board.sessionId, 18_000)
@@ -730,7 +765,7 @@ export function createLiveCore(
       {
         kind: 'done',
         taskId: BOARD_TASK,
-        planRev: imported.rev ?? 1,
+        planRev,
         body: '列表视图完成',
         handoff: {
           summary: '列表视图与运行观测条',
@@ -742,13 +777,17 @@ export function createLiveCore(
         },
       },
     )
+  }
 
+  const seedReconcile = async (): Promise<void> => {
     // T3 的会话一直不在跑：6 分钟时 stale_dispatch 询问，16 分钟时升级为疑似停滞。
     ports.clock.advance(1 * 60)
     await reconciler.reconcile({ dryRun: false })
     ports.clock.advance(10 * 60)
     await reconciler.reconcile({ dryRun: false })
+  }
 
+  const seedPlanPolicy = async (): Promise<void> => {
     // T-0023 的种子：一条长期规则。policy 没有对应的核心命令，直接追加后推送。
     const plan = (await store.snapshot()).plans.get(PLAN_ID)
     if (plan === undefined) throw new Error(`live 种子计划不存在：${PLAN_ID}`)
@@ -768,12 +807,13 @@ export function createLiveCore(
       },
     }])
     for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedDocWorkItem = async (itemNow: IsoTime): Promise<void> => {
     // T-0030 的种子：T4 产出一份工作项，并把它挂到任务的 workItemId 上。
     // 没有「改任务」的核心命令，关联走 plan.patched 的 tasks 快照（投影按 id 覆盖）。
     const boardTask = (await store.snapshot()).tasks.get(BOARD_TASK)
     if (boardTask === undefined) throw new Error(`live 种子任务不存在：${BOARD_TASK}`)
-    const itemNow = ports.clock.now()
     const workItem: WorkItem = {
       workItemId: BOARD_WORK_ITEM,
       planId: PLAN_ID,
@@ -818,7 +858,9 @@ export function createLiveCore(
       },
     }])
     for (const event of linkEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedDiagramWorkItem = async (itemNow: IsoTime): Promise<void> => {
     // T-0039 的种子：T3 产出一份图表工作项，并挂到任务的 workItemId 上。
     const diagramTask = (await store.snapshot()).tasks.get(STALE_TASK)
     if (diagramTask === undefined) throw new Error(`live 种子任务不存在：${STALE_TASK}`)
@@ -870,7 +912,9 @@ export function createLiveCore(
       },
     }])
     for (const event of diagramLinkEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedDocAnnotations = async (): Promise<void> => {
     // 一条用户批注 + 主题回复 + 主题建议（回应批注）；第二处是主题主动建议。
     const annotatedAt = BOARD_DOC.indexOf(ANNOTATED_SENTENCE)
     const independentAt = BOARD_DOC.indexOf(INDEPENDENT_SENTENCE)
@@ -882,7 +926,7 @@ export function createLiveCore(
       1,
     )
     const { threadId } = await workItems.addAnnotation({
-      workItemId: workItem.workItemId,
+      workItemId: BOARD_WORK_ITEM,
       anchor: annotatedAnchor(),
       body: '这句话有点长，拆开更好读。',
       author: 'user',
@@ -893,7 +937,7 @@ export function createLiveCore(
       author: 'topic',
     })
     await workItems.propose({
-      workItemId: workItem.workItemId,
+      workItemId: BOARD_WORK_ITEM,
       anchor: annotatedAnchor(),
       replacement: '让用户一眼看清任务在跑还是在等依赖',
       author: 'topic',
@@ -901,14 +945,16 @@ export function createLiveCore(
       rationale: '回应批注：缩短句子。',
     })
     await workItems.propose({
-      workItemId: workItem.workItemId,
+      workItemId: BOARD_WORK_ITEM,
       anchor: anchorFromRange(BOARD_DOC, independentAt, independentAt + INDEPENDENT_SENTENCE.length, 1),
       replacement: '默认展示当前计划，不额外选择视图',
       author: 'topic',
       threadId: null,
       rationale: '把「选择视图」说清楚，避免和切换计划混淆。',
     })
+  }
 
+  const seedDiagramSuggestion = async (itemNow: IsoTime): Promise<void> => {
     // 图表上的一条文字建议：接受后源码缺右括号，用来演示错误条与旧预览保留。
     // diagramError=1 直接给错误源码（没有上一次成功的预览）。
     // 固定 suggestionId，不占 newSuggestionId 的序号（W1 的运行时建议从 SG3 开始）。
@@ -917,7 +963,7 @@ export function createLiveCore(
       if (suggestedAt < 0) throw new Error('live 图表种子句子不在正文里')
       const diagramSuggestion: Suggestion = {
         suggestionId: 'SG-diagram-demo',
-        workItemId: diagramItem.workItemId,
+        workItemId: DIAGRAM_WORK_ITEM,
         threadId: null,
         anchor: anchorFromRange(
           DIAGRAM_TEXT,
@@ -941,7 +987,9 @@ export function createLiveCore(
       }])
       for (const event of suggestionEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     }
+  }
 
+  const seedCanvasWorkItem = async (itemNow: IsoTime): Promise<void> => {
     // T-0040 的种子：T2 产出一份画布工作项，并挂到任务的 workItemId 上。
     const canvasTask = (await store.snapshot()).tasks.get('T2')
     if (canvasTask === undefined) throw new Error('live 种子任务不存在：T2')
@@ -993,11 +1041,13 @@ export function createLiveCore(
       },
     }])
     for (const event of canvasLinkEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedCanvasAnnotations = async (itemNow: IsoTime): Promise<void> => {
     // 固定建议 / 批注 id，不占 newSuggestionId / newThreadId 的序号（W1 的运行时建议从 SG3 开始，批注从 TH2 开始）。
     const canvasSuggestion: ElementSuggestion = {
       suggestionId: 'SG-canvas-demo',
-      workItemId: canvasItem.workItemId,
+      workItemId: CANVAS_WORK_ITEM,
       threadId: null,
       changes: [
         { elementId: 'box-a', baseVersion: 1, element: { ...CANVAS_BOX_A, x: 60 } },
@@ -1020,7 +1070,7 @@ export function createLiveCore(
 
     const canvasThread: AnnotationThread = {
       threadId: 'TH-canvas-demo',
-      workItemId: canvasItem.workItemId,
+      workItemId: CANVAS_WORK_ITEM,
       anchor: null,
       element: { elementId: 'box-b', label: '统一收件箱', revision: 1 },
       anchorStatus: 'exact',
@@ -1043,7 +1093,9 @@ export function createLiveCore(
       payload: { thread: canvasThread },
     }])
     for (const event of canvasThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedNotesWorkItem = async (itemNow: IsoTime): Promise<void> => {
     // 工作室的第二张文档卡：没有批注与建议，用来验证「只看有待处理的」筛选。
     const notesItem: WorkItem = {
       workItemId: 'W4',
@@ -1072,7 +1124,9 @@ export function createLiveCore(
       payload: { item: notesItem },
     }])
     for (const event of notesEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+  }
 
+  const seedStudioDemo = async (board: SeedDispatch): Promise<void> => {
     // T-0044 的种子（仅左侧主区工作室演示）：一份输出、一份上传、一份链接资料；
     // 再提交一份重规划提案，让报告卡也有内容。其他演示不开工作室，避免多出收件箱条目。
     if (options.studio === true) {
@@ -1110,7 +1164,9 @@ export function createLiveCore(
         throw new Error(`live 工作室重规划未成为提案：${submitted.status}`)
       }
     }
+  }
 
+  const seedMergeDemo = async (blocked: SeedDispatch, planRev: number): Promise<void> => {
     // P7 合并演示（?merge=1）：T1 收到回答后完成、评审通过、经合并锁合并。
     if (mergeDemo) {
       const before = await store.snapshot()
@@ -1124,7 +1180,7 @@ export function createLiveCore(
         {
           kind: 'done',
           taskId: BLOCKED_TASK,
-          planRev: imported.rev ?? 1,
+          planRev,
           body: '收件箱统一来源完成',
           handoff: {
             summary: '三种来源合进同一个收件箱',
@@ -1155,7 +1211,9 @@ export function createLiveCore(
       })
       if (merged.status !== 'merged') throw new Error(`live 合并演示未合并：${merged.status}`)
     }
+  }
 
+  const seedInterjectDemo = async (): Promise<void> => {
     // P7 插话演示（?interject=1）：用户插一条规则、一条新需求，都直接执行。
     if (interjectDemo) {
       ports.clock.advance(60)
@@ -1165,7 +1223,9 @@ export function createLiveCore(
       const request = await interjections.interject({ planId: PLAN_ID, kind: 'request', text: '收件箱再加一个按来源筛选' })
       if (!request.ok) throw new Error(`live 插话演示（新需求）失败：${request.summary}`)
     }
+  }
 
+  const seedInspectDemo = async (): Promise<void> => {
     // P7 会话巡检演示（?inspect=1）：R1 提醒会话，R7 进收件箱。
     if (inspectDemo) {
       const running = [...(await store.snapshot()).assignments.values()]
@@ -1181,7 +1241,9 @@ export function createLiveCore(
       })
       await createSessionInspector({ projectId: PROJECT_ID, ports, store, newInboxItemId }).inspect()
     }
+  }
 
+  const seedRunParamsDemo = async (): Promise<void> => {
     // P7 运行参数演示（?runparams=1）：设计稿 docs/design/p7/run-params.png 的值。
     if (runParamsDemo) {
       ports.clock.advance(60)
@@ -1213,7 +1275,9 @@ export function createLiveCore(
       }])
       for (const event of locked) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
     }
+  }
 
+  const seedDecisionsDemo = async (): Promise<void> => {
     // P7 决策记录演示（?decisions=1）。
     if (decisionsDemo) {
       // 正文里的日期换成核心时钟的本地日期，与记录的 date 一致。
@@ -1228,7 +1292,9 @@ export function createLiveCore(
         if (!resolved.ok) throw new Error(`live 决策演示失败：${resolved.summary}`)
       }
     }
+  }
 
+  const seedDemoPatch = async (): Promise<void> => {
     // T-0034 的演示补丁：种子跑完后提交，计划是 manual，因此成为待批准的提案。
     if (options.demoPatch === true) {
       const current = (await store.snapshot()).plans.get(PLAN_ID)
@@ -1238,7 +1304,30 @@ export function createLiveCore(
         throw new Error(`live 演示补丁未成为提案：${submitted.status}`)
       }
     }
+  }
 
+  const runSeed = async (): Promise<number> => {
+    const planRev = await seedPlanImport()
+    const { blocked, board } = await seedInitialRound()
+    await seedBlockedReport(blocked, planRev)
+    await seedBoardProgress(board, planRev)
+    await seedReconcile()
+    await seedPlanPolicy()
+    const itemNow = ports.clock.now()
+    await seedDocWorkItem(itemNow)
+    await seedDiagramWorkItem(itemNow)
+    await seedDocAnnotations()
+    await seedDiagramSuggestion(itemNow)
+    await seedCanvasWorkItem(itemNow)
+    await seedCanvasAnnotations(itemNow)
+    await seedNotesWorkItem(itemNow)
+    await seedStudioDemo(board)
+    await seedMergeDemo(blocked, planRev)
+    await seedInterjectDemo()
+    await seedInspectDemo()
+    await seedRunParamsDemo()
+    await seedDecisionsDemo()
+    await seedDemoPatch()
     return ports.events.head()
   }
 
@@ -1324,27 +1413,8 @@ export function createLiveCore(
     },
 
     async resolveInbox(itemId, actionId, note) {
-      // 补丁提案的批准 / 驳回走 plan-submit，不走通用收件箱处置器。
       if (actionId === 'apply_patch' || actionId === 'reject_patch') {
-        const projection = await store.snapshot()
-        const item = projection.inbox.get(itemId)
-        if (item?.kind === 'replan') {
-          const proposal = [...projection.proposals.values()].find(
-            (candidate) => candidate.inboxItemId === itemId,
-          )
-          if (proposal !== undefined) {
-            const sinceSeq = await ports.events.head()
-            const resolved = await patches.resolveProposal(
-              proposal.proposalId,
-              actionId === 'apply_patch' ? 'apply' : 'reject',
-              note,
-            )
-            if (resolved.status === 'applied' && resolved.rev !== null) {
-              await notifyCancelled(proposal.patch, resolved.rev, sinceSeq)
-            }
-            return
-          }
-        }
+        if (await resolvePatchInbox(itemId, actionId, note)) return
       }
       await resolver.resolve({ itemId, actionId, note })
     },
