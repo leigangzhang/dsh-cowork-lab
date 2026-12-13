@@ -231,9 +231,6 @@ function acceptTask(context: ActionContext): ActionEffect {
   if (task === undefined || task.status !== 'suspect') illegal('接受复核结果要求任务是 suspect')
   const review = task.contract.reviewPolicy
   const final: TaskStatus = review === 'none' ? 'done' : 'in_review'
-  if (!canTransition('suspect', 'running') || !canTransition('running', 'reported') || !canTransition('reported', final)) {
-    illegal('任务状态不能走完接受复核的转换')
-  }
   const events: NewDomainEvent[] = [
     taskTransition(projectId, at, task.taskId, 'suspect', 'running', 'answered', null),
     taskTransition(projectId, at, task.taskId, 'running', 'reported', 'reported_done', null),

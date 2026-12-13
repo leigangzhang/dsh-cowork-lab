@@ -75,8 +75,8 @@ function isJsonValue(value: unknown): value is JsonValue {
   if (kind === 'string' || kind === 'boolean') return true
   if (kind === 'number') return Number.isFinite(value)
   if (Array.isArray(value)) return value.every(isJsonValue)
-  if (isRecord(value)) return Object.values(value).every(isJsonValue)
-  return false
+  // 其余非对象的值（function / symbol / bigint / undefined）不是 JSON 值。
+  return isRecord(value) && Object.values(value).every(isJsonValue)
 }
 
 function toJsonObject(value: unknown): { readonly [key: string]: JsonValue } | null {
