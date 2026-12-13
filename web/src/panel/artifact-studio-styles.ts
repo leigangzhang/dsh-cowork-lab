@@ -50,9 +50,7 @@ export const ARTIFACT_STUDIO_CSS = `
   display: flex; align-items: center; justify-content: flex-start;
   gap: 6px; padding: 8px 20px 0; flex-wrap: wrap;
 }
-.cwl-studio-chips, .cwl-studio-sources { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.cwl-studio-filter-sep { width: 1px; height: 20px; background: var(--cwk-borderSoft); margin: 0 6px; flex-shrink: 0; }
-.cwl-studio-source-label { color: var(--cwk-soft); font-size: 12px; line-height: 1.5; }
+.cwl-studio-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 /* 未加 .cwl-studio 前缀的规则保留给 activity-stream 与 work-item-list 复用。 */
 .cwl-studio-chip {
@@ -315,7 +313,6 @@ export const ARTIFACT_STUDIO_CSS = `
   .cwl-studio-list .cwl-studio-time { grid-column: 4; }
   .cwl-studio-list .cwl-studio-actions { grid-column: 5; }
   .cwl-studio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cwl-studio-filter-sep { display: none; }
 }
 @container (max-width: 480px) {
   .cwl-studio-search { width: 140px; }
@@ -324,4 +321,39 @@ export const ARTIFACT_STUDIO_CSS = `
   .cwl-studio-list .cwl-studio-actions { grid-column: 3; gap: 8px; }
   .cwl-studio-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 搜索框在筛选行右侧空白处；行里放不下时换行靠右。 */
+.cwl-studio-filterbar { flex-wrap: wrap; row-gap: 8px; }
+.cwl-studio-filterbar .cwl-studio-search { margin-left: auto; }
+
+/* 添加资料弹窗（版式参照 Office 插入本地文件）。 */
+.cwl-add-dialog {
+  border: 0; padding: 0; width: min(620px, 92vw); border-radius: var(--cwk-radius-lg);
+  background: var(--cwk-surface); color: var(--cwk-ink); font-size: 13px;
+  box-shadow: 0 8px 32px color-mix(in srgb, var(--cwk-ink) 30%, transparent);
+}
+.cwl-add-dialog::backdrop { background: color-mix(in srgb, var(--cwk-ink) 40%, transparent); }
+.cwl-add-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--cwk-borderSoft); }
+.cwl-add-head h3 { margin: 0; font-size: 15px; font-weight: 500; }
+.cwl-add-x { border: 0; background: transparent; color: var(--cwk-soft); cursor: pointer; font: inherit; padding: 2px 6px; border-radius: var(--cwk-radius-sm); }
+.cwl-add-x:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+.cwl-add-body { display: grid; grid-template-columns: 120px minmax(0, 1fr); min-height: 260px; }
+.cwl-add-nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; background: var(--cwl-panel-tint); }
+.cwl-add-navbtn { border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: var(--cwk-radius-sm); font: inherit; color: var(--cwk-ink); cursor: pointer; }
+.cwl-add-navbtn[aria-pressed="true"] { background: var(--cwk-accentSoft); color: var(--cwk-accent); }
+.cwl-add-pane { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; min-width: 0; }
+.cwl-add-drop {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 12px; color: var(--cwk-soft);
+  border: 1px dashed var(--cwk-border); border-radius: var(--cwk-radius-md);
+}
+.cwl-add-drop[data-over] { border-color: var(--cwk-accent); background: var(--cwk-accentSoft); }
+.cwl-add-files { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+.cwl-add-files th { text-align: left; font-weight: 500; color: var(--cwk-soft); padding: 4px 6px; border-bottom: 1px solid var(--cwk-borderSoft); }
+.cwl-add-files th:nth-child(2) { width: 64px; }
+.cwl-add-files th:nth-child(3) { width: 76px; }
+.cwl-add-files th:nth-child(4) { width: 34px; }
+.cwl-add-files td { padding: 5px 6px; border-bottom: 1px solid var(--cwk-borderSoft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cwl-add-files td.cwl-add-none { color: var(--cwk-soft); text-align: center; }
+.cwl-add-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--cwk-borderSoft); }
+.cwl-add-spacer { margin-left: auto; }
 `

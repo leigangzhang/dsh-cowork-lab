@@ -262,6 +262,12 @@ export const PLAN_LIST_CSS = `
   .cwl-pl-detail { padding: 8px 10px; }
   .cwl-pl-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
 }
+.cwl-btn.cwl-plan-open-inbox { position: relative; overflow: visible; padding-right: 10px; }
+.cwl-pl-inbox-badge {
+  position: absolute; top: -6px; right: -6px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: var(--cwk-radius-md);
+  background: var(--cwk-danger); color: var(--cwk-surface); font-size: 10px; font-weight: 500; line-height: 1;
+}
 `
 
 /** 挂一次样式（T-0049 同款做法）；用 data 标记避免热重载 / 重复 import 时重复挂。 */

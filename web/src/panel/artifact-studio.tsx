@@ -30,6 +30,7 @@ import {
   StudioError,
 } from '../../../src/core/index.ts'
 import { openCoworkPanel, openWorkItem } from '../host/host-sim.ts'
+import { AddAssetDialog } from './add-asset-dialog.tsx'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip, type ChipTone } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
@@ -66,12 +67,6 @@ const CATEGORY_FILTERS = [
 ] as const
 type CategoryFilter = (typeof CATEGORY_FILTERS)[number]['id']
 
-const SOURCE_FILTERS = [
-  { id: 'all', label: '全部' },
-  { id: 'linked', label: '已关联会话' },
-  { id: 'unlinked', label: '未绑定' },
-] as const
-type SourceFilter = (typeof SOURCE_FILTERS)[number]['id']
 
 const VIEWS = [
   { id: 'grid', label: '网格' },
@@ -275,16 +270,10 @@ export function ArtifactStudio({
 }: ArtifactStudioProps): ReactElement {
   const [snapshot, setSnapshot] = useState<LiveStudioSnapshot | null>(null)
   const [category, setCategory] = useState<CategoryFilter>('all')
-  const [source, setSource] = useState<SourceFilter>('all')
   const [view, setView] = useState<StudioView>('grid')
   const [query, setQuery] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [formOpen, setFormOpen] = useState(false)
-  const [formRole, setFormRole] = useState<'input' | 'output'>('input')
-  const [formSource, setFormSource] = useState<'link' | 'file'>('link')
-  const [formTitle, setFormTitle] = useState('')
-  const [formLocation, setFormLocation] = useState('')
-  const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -335,13 +324,12 @@ export function ArtifactStudio({
     const needle = query.trim().toLowerCase()
     return entries.filter((entry) => {
       if (category !== 'all' && entry.category !== category) return false
-      if (source !== 'all' && (source === 'linked') !== entry.linked) return false
       if (needle === '') return true
       const asset = entry.target.kind === 'asset' ? assets.assets.get(entry.target.assetId) : undefined
       const itemView = entry.target.kind === 'work-item' ? viewById.get(entry.target.workItemId) : undefined
       return `${entry.title}\n${fileNameOf(itemView, asset)}`.toLowerCase().includes(needle)
     })
-  }, [entries, category, source, query, assets, viewById])
+  }, [entries, category, query, assets, viewById])
 
   const linkedCount = entries.filter((entry) => entry.linked).length
   const loading = live !== null && snapshot === null && !forceEmpty
@@ -356,31 +344,6 @@ export function ArtifactStudio({
       reload()
     } catch (error) {
       setActionError(studioErrorMessage(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const submitForm = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    if (live === null || busy) return
-    setFormError(null)
-    setBusy(true)
-    try {
-      await live.studioCommands.addAsset({
-        role: formRole,
-        source: formSource,
-        title: formTitle,
-        location: formLocation,
-        sessionId: null,
-        taskId: null,
-      })
-      setFormOpen(false)
-      setFormTitle('')
-      setFormLocation('')
-      reload()
-    } catch (error) {
-      setFormError(studioErrorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -466,7 +429,7 @@ export function ArtifactStudio({
 
   const emptyText = entries.length === 0
     ? '工作室里还没有条目。添加资料，或等工作项产出。'
-    : '没有符合筛选条件的条目。换个类别、来源或搜索词试试。'
+    : '没有符合筛选条件的条目。换个类别或搜索词试试。'
 
   const preview = previewId === null ? null : assets.assets.get(previewId) ?? null
 
@@ -477,7 +440,6 @@ export function ArtifactStudio({
       aria-label="Artifact 工作室"
       data-view={view}
       data-category={category}
-      data-source={source}
       data-dragging={dragging ? 'true' : 'false'}
       onDragOver={(event) => {
         event.preventDefault()
@@ -494,14 +456,6 @@ export function ArtifactStudio({
           </span>
         </div>
         <div className="cwl-studio-tools">
-          <Input
-            label="按名称或文件名搜索"
-            value={query}
-            onValue={setQuery}
-            className="cwl-studio-search"
-            testId="studio-search"
-            placeholder="搜索文件名"
-          />
           <div className="cwl-studio-viewtoggle" role="group" aria-label="视图">
             {VIEWS.map((entry) => (
               <Button
@@ -521,102 +475,22 @@ export function ArtifactStudio({
             className="cwl-btn cwl-studio-add"
             testId="studio-add-open"
             ariaExpanded={formOpen}
-            onClick={() => {
-              setFormOpen((open) => !open)
-              setFormError(null)
-            }}
+            onClick={() => setFormOpen(true)}
           >
             + 添加资料
           </Button>
         </div>
       </header>
 
-      {formOpen ? (
-        <form
-          className="cwl-studio-form"
-          data-testid="studio-form"
-          onSubmit={submitForm}
-        >
-          <div className="cwl-studio-form-row">
-            <span className="cwl-studio-form-label">角色</span>
-            <div className="cwl-studio-segments" role="group" aria-label="资料角色">
-              {(['input', 'output'] as const).map((role) => (
-                <Button
-                  key={role}
-                  variant="ghost"
-                  className="cwl-studio-segment"
-                  testId={`studio-form-role-${role}`}
-                  ariaPressed={formRole === role}
-                  onClick={() => setFormRole(role)}
-                >
-                  {role === 'input' ? '输入' : '输出'}
-                </Button>
-              ))}
-            </div>
-            <span className="cwl-studio-form-label">来源</span>
-            <div className="cwl-studio-segments" role="group" aria-label="资料来源">
-              {(['link', 'file'] as const).map((kind) => (
-                <Button
-                  key={kind}
-                  variant="ghost"
-                  className="cwl-studio-segment"
-                  testId={`studio-form-source-${kind}`}
-                  ariaPressed={formSource === kind}
-                  onClick={() => setFormSource(kind)}
-                >
-                  {kind === 'link' ? '链接' : '文件'}
-                </Button>
-              ))}
-            </div>
-          </div>
-          <label className="cwl-studio-field">
-            <span>标题</span>
-            <Input
-              label="资料标题"
-              value={formTitle}
-              onValue={setFormTitle}
-              className="cwl-input"
-              testId="studio-form-title"
-              placeholder="例如：竞品导出流程"
-            />
-          </label>
-          <label className="cwl-studio-field">
-            <span>地址</span>
-            <Input
-              label="资料地址"
-              value={formLocation}
-              onValue={setFormLocation}
-              className="cwl-input"
-              testId="studio-form-location"
-              placeholder={formSource === 'link' ? 'https://…' : 'uploads/…'}
-            />
-          </label>
-          <div className="cwl-studio-form-actions">
-            <Button
-              variant="primary"
-              className="cwl-btn"
-              type="submit"
-              testId="studio-form-submit"
-              disabled={busy}
-            >
-              添加
-            </Button>
-            <Button
-              variant="ghost"
-              className="cwl-btn"
-              testId="studio-form-cancel"
-              onClick={() => {
-                setFormOpen(false)
-                setFormError(null)
-              }}
-            >
-              取消
-            </Button>
-          </div>
-          {formError === null ? null : (
-            <p className="cwl-studio-error" data-testid="studio-form-error" role="alert">{formError}</p>
-          )}
-        </form>
+      {formOpen && live !== null ? (
+        <AddAssetDialog
+          onClose={() => setFormOpen(false)}
+          errorText={studioErrorMessage}
+          onAdd={async (asset) => {
+            await live.studioCommands.addAsset({ ...asset, sessionId: null, taskId: null })
+            reload()
+          }}
+        />
       ) : null}
 
       {actionError === null ? null : (
@@ -643,22 +517,14 @@ export function ArtifactStudio({
             </Button>
           ))}
         </div>
-        <div className="cwl-studio-filter-sep" aria-hidden="true" />
-        <div className="cwl-studio-sources" role="group" aria-label="来源" data-testid="studio-source-filter">
-          <span className="cwl-studio-source-label">来源</span>
-          {SOURCE_FILTERS.map((entry) => (
-            <Button
-              key={entry.id}
-              variant="ghost"
-              className="cwl-studio-chip"
-              testId={`studio-source-${entry.id}`}
-              ariaPressed={source === entry.id}
-              onClick={() => setSource(entry.id)}
-            >
-              {entry.label}
-            </Button>
-          ))}
-        </div>
+        <Input
+          label="按名称或文件名搜索"
+          value={query}
+          onValue={setQuery}
+          className="cwl-studio-search"
+          testId="studio-search"
+          placeholder="搜索文件名"
+        />
       </div>
 
       {loading ? (

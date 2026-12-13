@@ -57,6 +57,8 @@ export interface PlanViewData {
   readonly proposal: PatchProposal | null
   /** P7：按 taskId 索引的未处理收件箱条目（取优先级最高、最早的一条），供列表/甘特/DAG 跳转。 */
   readonly pendingInboxByTask: ReadonlyMap<TaskId, InboxItem>
+  /** 每个任务未处理的收件箱条数（列表「收件箱」入口的数字角标）。 */
+  readonly pendingInboxCountByTask: ReadonlyMap<TaskId, number>
   /** P7：关键路径上的任务 ID（按依赖顺序，总耗时最长的非取消链）。 */
   readonly criticalPath: readonly TaskId[]
   /** P7：预计完成时间（来自 ganttLayout.to，没有任务条时为 null）。 */
@@ -156,7 +158,9 @@ export function planViewData(
         PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
         || Date.parse(a.createdAt) - Date.parse(b.createdAt),
     )
+  const pendingInboxCountByTask = new Map<TaskId, number>()
   for (const item of openInbox) {
+    if (item.taskId !== null) pendingInboxCountByTask.set(item.taskId, (pendingInboxCountByTask.get(item.taskId) ?? 0) + 1)
     if (item.taskId !== null && !pendingInboxByTask.has(item.taskId)) {
       pendingInboxByTask.set(item.taskId, item)
     }
@@ -186,6 +190,7 @@ export function planViewData(
     observation,
     proposal,
     pendingInboxByTask,
+    pendingInboxCountByTask,
     criticalPath,
     estimatedFinishAt,
     topicByFeature,

@@ -42,7 +42,7 @@ test('工作室：类别齐全、计数与代表卡片', async ({ page }) => {
   await expect(page.getByTestId('studio-card-input:SA3')).toContainText('输入 · 链接')
 })
 
-test('工作室：类别筛选与来源筛选', async ({ page }) => {
+test('工作室：类别筛选', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
   const cards = page.locator('[data-testid^="studio-card-"]')
@@ -62,14 +62,7 @@ test('工作室：类别筛选与来源筛选', async ({ page }) => {
   await expect(cards).toHaveCount(2)
 
   await page.getByTestId('studio-category-all').click()
-  await page.getByTestId('studio-source-linked').click()
-  await expect(cards).toHaveCount(5)
-
-  await page.getByTestId('studio-source-unlinked').click()
-  await expect(cards).toHaveCount(3)
-  await expect(page.getByTestId('studio-card-work-item:W4')).toBeVisible()
-  await expect(page.getByTestId('studio-card-input:SA2')).toBeVisible()
-  await expect(page.getByTestId('studio-card-input:SA3')).toBeVisible()
+  await expect(page.getByTestId('studio-source-filter')).toHaveCount(0)
 })
 
 test('工作室：网格 / 列表切换', async ({ page }) => {
@@ -118,6 +111,7 @@ test('工作室：添加链接资料；地址不合法时显示中文错误', as
 
   await page.getByTestId('studio-add-open').click()
   await expect(page.getByTestId('studio-form')).toBeVisible()
+  await page.getByTestId('studio-form-source-link').click()
 
   await page.getByTestId('studio-form-title').fill(' 新链接资料 ')
   await page.getByTestId('studio-form-location').fill('ftp://example.com/rfc')
@@ -383,3 +377,19 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('工作室：添加资料弹窗里选本地文件，逐个登记为上传资料', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await page.getByTestId('studio-add-open').click()
+  await expect(page.getByTestId('studio-form-submit')).toBeDisabled()
+  await page.getByTestId('studio-form-file').setInputFiles([
+    { name: '需求.md', mimeType: 'text/markdown', buffer: Buffer.from('# a') },
+    { name: '数据.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b') },
+  ])
+  await expect(page.getByTestId('studio-form-picked')).toHaveCount(2)
+  await page.getByTestId('studio-form-submit').click()
+  await expect(page.getByTestId('studio-form')).toHaveCount(0)
+  await expect(page.getByTestId('artifact-studio')).toContainText('需求.md')
+  await expect(page.getByTestId('artifact-studio')).toContainText('数据.csv')
+})

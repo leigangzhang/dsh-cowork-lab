@@ -3,7 +3,7 @@
  * 数据来自核心 ganttLayout 与 planTimeline。
  *
  * - 头部：左「预计完成 <layout.to> · 截止 <plan.deadline>」，右侧「小时 / 天」刻度与「适应」按钮；
- *   天刻度在跨度不足一天时禁用，适应把时间轴缩到面板宽度、不横向滚动（窄屏不再用 520px 最小宽度）。
+ *   跨度不足一天时天刻度显示整一天，适应把时间轴缩到面板宽度、不横向滚动（窄屏不再用 520px 最小宽度）。
  * - 左侧任务列按 Feature 分组（Feature · 主题），右侧时间轴从 layout.from 到 layout.to；
  *   小时刻度按跨度取 15 分钟 / 30 分钟 / 1 小时 / 2 小时，天刻度落在本地午夜并显示 M/D。
  *   小时刻度的窗口向外取整（起点到整点，终点到下一个半点），与设计稿的 18:00–21:30 对齐。
@@ -189,6 +189,11 @@ function borderStyle(start: number, end: number, fromMs: number, span: number): 
 function displayWindow(fromMs: number, toMs: number, scale: GanttScale, utcOffsetMinutes: number): DisplayWindow {
   const offset = utcOffsetMinutes * MINUTE_MS
   if (scale === 'day') {
+    if (toMs - fromMs < DAY_MS) {
+      const start = Math.floor((fromMs + offset) / DAY_MS) * DAY_MS - offset
+      const end = Math.ceil((toMs + offset) / DAY_MS) * DAY_MS - offset
+      return { fromMs: start, toMs: end, spanMs: end - start }
+    }
     const spanMs = Math.max(DAY_MS, toMs - fromMs)
     return { fromMs, toMs: fromMs + spanMs, spanMs }
   }
@@ -433,8 +438,7 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
   const nowMs = Date.parse(data.now)
   const layoutFromMs = Date.parse(layout.from)
   const layoutToMs = Date.parse(layout.to)
-  const dayEnabled = layoutToMs - layoutFromMs >= DAY_MS
-  const activeScale: GanttScale = scale === 'day' && dayEnabled ? 'day' : 'hour'
+  const activeScale: GanttScale = scale
   const window = displayWindow(layoutFromMs, layoutToMs, activeScale, utcOffset)
   const ticks = activeScale === 'day'
     ? dayTicks(window.fromMs, window.toMs, utcOffset)
@@ -523,8 +527,7 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
           className="cwl-btn cwl-gantt-scale-btn"
           testId="gantt-scale-day"
           ariaPressed={activeScale === 'day'}
-          disabled={!dayEnabled}
-          title={dayEnabled ? '按天刻度' : '跨度不足一天，不能按天'}
+          title="按天刻度"
           onClick={() => setScale('day')}
         >
           天

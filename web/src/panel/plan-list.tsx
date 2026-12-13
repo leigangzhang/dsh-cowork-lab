@@ -478,6 +478,9 @@ export function PlanList({
                 }}
               >
                 收件箱
+                <span className="cwl-pl-inbox-badge" data-testid={`plan-inbox-count-${task.taskId}`}>
+                  {data.pendingInboxCountByTask.get(task.taskId) ?? 1}
+                </span>
               </Button>
             ) : null}
             {workItemId !== null ? (
@@ -517,9 +520,6 @@ export function PlanList({
                   />
                   <Fact label="派发" value={`${observation.attempts} 次`} />
                   <Fact label="后继" value={succText} />
-                  {task.contract.inScope.length > 0 ? (
-                    <Fact label="写集合" value={task.contract.inScope.join('、')} />
-                  ) : null}
                 </dl>
               </div>
             </td>

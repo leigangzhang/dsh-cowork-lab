@@ -4,11 +4,11 @@
  *
  * - 泳道：每条 Feature 一行（含主题名），节点按 dagLayout 层级横向排布。
  * - 节点：148×64 卡片，左侧 16×16 状态图标，右侧两行（任务号 + 标题 / 状态与进度或耗时）。
- * - 选中节点：右侧详情栏展示开工、心跳、上下文、本任务 token、合并队列、依赖、写集合与底部入口。
+ * - 选中节点：右侧详情栏展示开工、心跳、上下文、本任务 token、合并队列、依赖与底部入口。
  *   按 Escape 或点空白处取消选中。
  * - 补丁预览（P5）：头部「补丁 vN 预览」按钮切换；打开时显示补丁条并叠加增删改节点与边。
  */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Handle,
@@ -917,19 +917,6 @@ export function PlanDag({
                 </>
               )}
             </div>
-            {currentTask !== null && currentTask.contract.inScope.length > 0 ? (
-              <>
-                <div className="cwl-dag-section-label">写集合</div>
-                <code className="cwl-dag-scope">
-                  {currentTask.contract.inScope.map((scope, index) => (
-                    <Fragment key={scope}>
-                      {index > 0 ? <br /> : null}
-                      {scope}
-                    </Fragment>
-                  ))}
-                </code>
-              </>
-            ) : null}
             <div className="cwl-dag-kvs-extra">
               <div className="cwl-dag-kv">
                 <span className="cwl-dag-kv-label">会话</span>
