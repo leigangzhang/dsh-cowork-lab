@@ -175,6 +175,30 @@ body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans
 .cwl-host-tab-body { flex: 1; min-height: 0; display: flex; }
 
 .cwl-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; container: cwl-panel / inline-size; }
+/* 运行总览页头（Main 画板）：Cowork · 项目名 · 运行状态；其他标签不渲染这一行。 */
+.cwl-panel-status {
+  display: flex; align-items: center; gap: 10px; flex: none;
+  height: 42px; box-sizing: border-box; padding: 10px 16px 0;
+  background: var(--cwk-surface); color: var(--cwk-ink);
+}
+.cwl-panel-heading { margin: 0; font-size: 15px; font-weight: 500; line-height: 1.5; }
+.cwl-panel-project { font-size: 12px; color: var(--cwk-soft); }
+.cwl-panel-run {
+  margin-left: 4px; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
+  border-radius: var(--cwk-radius-sm); background: var(--cwk-successSoft); color: var(--cwk-success);
+  font-size: 12px; line-height: 1.5; white-space: nowrap;
+}
+.cwl-panel-run-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cwk-success); flex: none; }
+.cwl-panel-icon {
+  margin-left: auto; width: 32px; height: 32px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; border-radius: var(--cwk-radius-md); background: transparent; color: var(--cwk-muted);
+  cursor: pointer;
+}
+.cwl-panel-icon:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+.cwl-panel-icon:focus-visible { outline: 2px solid var(--cwk-accent); outline-offset: -2px; }
+/* 有页头时标签条紧贴页头（Main 画板没有 Topics/Memory 画板顶部那 6px 留白）。 */
+.cwl-panel:has(> .cwl-panel-status) > .cwl-panel-tabs { padding-top: 0; }
 /* 窄面板（活动流画板 420 宽）用紧凑标签条；宽面板保持原样。 */
 @container cwl-panel (max-width: 480px) {
   .cwl-panel-tabs { gap: 2px; padding: 6px 8px 0; }
