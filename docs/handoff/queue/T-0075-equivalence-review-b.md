@@ -6,7 +6,7 @@ to: dsh
 kind: task
 phase: P8
 status: open
-writeSet: [tests/core, docs/handoff/mutation/review-b.md]
+writeSet: [tests/core/activity-review.test.ts, tests/core/bus-review.test.ts, tests/core/dispatch-round-review.test.ts, tests/core/document-tool-review.test.ts, tests/core/generated-docs-review.test.ts, tests/core/inbox-resolve-review.test.ts, tests/core/notifications-review.test.ts, tests/core/orchestrator-review.test.ts, tests/core/plan-patch-review.test.ts, tests/core/plan-projection-review.test.ts, tests/core/plan-submit-review.test.ts, tests/core/plan-timeline-review.test.ts, tests/core/plan-tool-review.test.ts, tests/core/plan-validate-review.test.ts, tests/core/policy-check-review.test.ts, tests/core/project-memory-review.test.ts, tests/core/reconcile-review.test.ts, tests/core/run-params-review.test.ts, tests/core/studio-review.test.ts, tests/core/task-state-review.test.ts, docs/handoff/mutation/review-b.md]
 accept: [npm run check]
 dependsOn: []
 created: 2026-12-13
