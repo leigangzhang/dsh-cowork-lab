@@ -68,11 +68,13 @@ function ReadOnlyParams({
   params,
   overridden,
   onEdit,
+  summaryOnly = false,
 }: {
   readonly plan: Plan
   readonly params: RunParams
   readonly overridden: readonly RunParamKey[]
   readonly onEdit: () => void
+  readonly summaryOnly?: boolean
 }): ReactElement {
   const overriddenKeys = new Set<string>(overridden)
   const rows = [
@@ -87,7 +89,7 @@ function ReadOnlyParams({
   ] as const
 
   return (
-    <Card as="article" className="cwl-card cwl-params" testId="run-params">
+    <Card as="article" className="cwl-card cwl-params" testId="run-params" data={summaryOnly ? { 'data-collapsed': 'true' } : undefined}>
       <div className="cwl-params-h">
         <span className="cwl-params-title">运行参数</span>
         <span className="cwl-params-plan" data-testid="run-params-plan" title={plan.goal}>{plan.goal}</span>
@@ -571,6 +573,10 @@ export interface RunParamsCardProps {
   readonly openRequest?: number
   /** 请求已处理：调用方把 openRequest 归零，避免下次挂载再弹。 */
   readonly onOpenRequestHandled?: () => void
+  /** 面板头部的设置按钮：数字变化时打开弹窗（运行总览把设置入口放在页头）。 */
+  readonly openSignal?: number
+  /** 运行总览把设置入口放在页头：页内只留标题行，明细在「编辑」弹窗里。 */
+  readonly summaryOnly?: boolean
 }
 
 export function RunParamsCard({
@@ -580,10 +586,15 @@ export function RunParamsCard({
   onSaveDefaults,
   openRequest = 0,
   onOpenRequestHandled,
+  openSignal = 0,
+  summaryOnly = false,
 }: RunParamsCardProps): ReactElement {
   const { params, overridden } = effectiveRunParams(defaults, plan)
   const [editing, setEditing] = useState(false)
   const close = useCallback(() => setEditing(false), [])
+  useEffect(() => {
+    if (openSignal > 0) setEditing(true)
+  }, [openSignal])
   useEffect(() => {
     if (openRequest <= 0) return
     setEditing(true)
@@ -591,7 +602,7 @@ export function RunParamsCard({
   }, [openRequest, onOpenRequestHandled])
   return (
     <>
-      <ReadOnlyParams plan={plan} params={params} overridden={overridden} onEdit={() => setEditing(true)} />
+      <ReadOnlyParams plan={plan} params={params} overridden={overridden} onEdit={() => setEditing(true)} summaryOnly={summaryOnly} />
       {editing ? (
         <RunParamsDialog
           plan={plan}

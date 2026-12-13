@@ -34,7 +34,7 @@ const HOST_TABS = '[aria-label="右侧栏标签"]'
 const DESIGN = 'hb=0&demo=design'
 
 export const TARGETS = [
-  { id: 'main-overview', title: '运行总览', board: 'Main', clip: 'section[aria-label="Cowork 面板"]', query: DESIGN, view: 'panel', wait: 'plan-views', limits: ENGINE },
+  { id: 'main-overview', title: '运行总览', board: 'Main', clip: 'section[aria-label="Cowork 面板"]', query: `${DESIGN}&scene=main-overview`, view: 'panel', wait: 'plan-views', limits: ENGINE },
   { id: 'plan-dag', title: '计划 · DAG', board: 'PlanDag', query: DESIGN, view: 'plan', steps: ['dag-node-T2'], wait: 'dag-detail', limits: ENGINE },
   { id: 'plan-list', title: '计划 · 列表', board: 'PlanList', query: DESIGN, view: 'plan', steps: ['plan-view-tab-list'], notes: ['点行展开同 DAG'] },
   { id: 'plan-gantt', title: '计划 · 甘特', board: 'PlanGantt', query: DESIGN, view: 'plan', steps: ['plan-view-tab-gantt'], notes: ['预计段随调度器'] },

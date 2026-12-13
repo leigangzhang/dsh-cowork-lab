@@ -3,12 +3,19 @@
  * - 单行头部：标题「计划 v<rev> · <goal>」+ 分段切换 [DAG | 列表 | 甘特] + 当前视图的头部扩展槽（搜索/分组、预计完成/刻度等）。
  * - 下方：DAG（默认）/ 列表 / 甘特；运行观测区独立在计划卡片下方（左下栏），对齐设计稿四栏结构。
  */
-import { useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { PlanDag } from './plan-dag.tsx'
 import { PlanGantt } from './plan-gantt.tsx'
 import { PlanList } from './plan-list.tsx'
 import type { PlanViewData, PlanViewId } from './plan-view-data.ts'
+
+/**
+ * 运行总览的紧凑计划区：计划列在 600–959px 时用 Main 画板的紧凑 DAG
+ * （120×60 节点、单行任务摘要条）；更窄仍用原来的堆叠详情，更宽用 PlanDag 画板的全尺寸布局。
+ */
+const OVERVIEW_MIN = 600
+const OVERVIEW_MAX = 960
 
 /** 设计稿顺序：DAG（默认） | 列表 | 甘特。 */
 const SEGMENT_VIEWS: ReadonlyArray<{ readonly id: PlanViewId; readonly label: string }> = [
@@ -37,13 +44,32 @@ export function PlanViews({
 }: PlanViewsProps): ReactElement {
   const [view, setView] = useState<PlanViewId>('dag')
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const [width, setWidth] = useState(0)
+  useEffect(() => {
+    const element = sectionRef.current
+    if (element === null) return undefined
+    const measure = (): void => setWidth(element.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  const overview = width >= OVERVIEW_MIN && width < OVERVIEW_MAX
 
   return (
-    <section className="cwl-plan-quad" data-testid="plan-views" aria-label="计划视图">
+    <section
+      className="cwl-plan-quad"
+      data-testid="plan-views"
+      data-overview={overview ? 'true' : undefined}
+      aria-label="计划视图"
+      ref={sectionRef}
+    >
       <header className="cwl-plan-head">
         <h1 className="cwl-plan-title" title={data.plan.goal}>
           计划 v{data.plan.rev} · {data.plan.goal}
         </h1>
+        <span className="cwl-plan-planner">规划器 · {data.plan.autonomy}</span>
         <div className="cwl-plan-seg" role="tablist" aria-label="计划视图">
           {SEGMENT_VIEWS.map((item) => (
             <Button
@@ -92,6 +118,7 @@ export function PlanViews({
             focusNonce={focusNonce}
             onFocusInbox={onFocusInbox}
             headerSlot={headerSlot}
+            compact={overview}
           />
         ) : null}
       </div>
