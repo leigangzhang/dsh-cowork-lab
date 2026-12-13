@@ -24,3 +24,5 @@
 | 2026-12-13 | X1 第 5 项：导出 | 27 个值改私有；54 个仅测试使用的导出标注消费者 | `docs/handoff/exports.md` |
 | 2026-12-13 | X1 第 6 项：ports 与占位 | `src/ports/index.ts` 单文件；`applyPatch` 占位删除 | 提交 `58f99cc`、`1cbf745` |
 | 2026-12-13 | X1 第 8 项：合并接口 | `MergeHost.merge` 加 `refused`；两个归属问题记默认值、**待用户确认** | `docs/handoff/merge-interface.md` |
+| 2026-12-13 | X1 第 7 项：变异 | 首跑 6127 个、存活 779（87.3%）；补测试后存活 269（95.6%）。独立复核（max）推翻登记 21 条并补用例、原 9 条债务改判。复跑数字见下行 | T-0070～T-0075、`docs/handoff/mutation/` |
+| 2026-12-13 | 复核中发现并修复缺陷 | 时间线接口 `bucketMinutes` 为 0 或负数时死循环 | `tests/core/plan-timeline-review.test.ts` |

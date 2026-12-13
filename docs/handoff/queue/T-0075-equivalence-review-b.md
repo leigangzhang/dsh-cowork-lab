@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [tests/core/activity-review.test.ts, tests/core/bus-review.test.ts, tests/core/dispatch-round-review.test.ts, tests/core/document-tool-review.test.ts, tests/core/generated-docs-review.test.ts, tests/core/inbox-resolve-review.test.ts, tests/core/notifications-review.test.ts, tests/core/orchestrator-review.test.ts, tests/core/plan-patch-review.test.ts, tests/core/plan-projection-review.test.ts, tests/core/plan-submit-review.test.ts, tests/core/plan-timeline-review.test.ts, tests/core/plan-tool-review.test.ts, tests/core/plan-validate-review.test.ts, tests/core/policy-check-review.test.ts, tests/core/project-memory-review.test.ts, tests/core/reconcile-review.test.ts, tests/core/run-params-review.test.ts, tests/core/studio-review.test.ts, tests/core/task-state-review.test.ts, docs/handoff/mutation/review-b.md]
 accept: [npm run check]
 dependsOn: []
@@ -91,3 +91,5 @@ DSH_MUTATION_CACHE="$PWD/.dsh-cowork/cache" node /Users/ray/Workspace/dsh-cowork
 - `generated-docs.ts:236` 的登记理由把第一层循环的 guard 行号写成 L242，实际是 L238；结论仍成立，属文档文字问题。
 
 ## 评审
+
+2026-12-13 Claude 验收通过。

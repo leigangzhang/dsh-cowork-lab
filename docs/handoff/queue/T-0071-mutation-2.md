@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [src/core/runtime-view.ts, src/core/document.ts, src/core/canvas-scene.ts, src/core/plan-store.ts, src/core/router.ts, src/core/approval-tracker.ts, src/core/plan-propose.ts, src/core/document-projection.ts, src/core/merge-flow.ts, tests/core/runtime-view-mutation.test.ts, tests/core/document-mutation.test.ts, tests/core/canvas-scene-mutation.test.ts, tests/core/plan-store-mutation.test.ts, tests/core/router-mutation.test.ts, tests/core/approval-tracker-mutation.test.ts, tests/core/plan-propose-mutation.test.ts, tests/core/document-projection-mutation.test.ts, tests/core/merge-flow-mutation.test.ts, docs/handoff/mutation/T-0071.md]
 accept: [npm run check]
 dependsOn: []
@@ -62,3 +62,5 @@ DSH_MUTATION_CACHE="$PWD/.dsh-cowork/cache" node /Users/ray/Workspace/dsh-cowork
 - 按用户要求未提交 git。协议缺口、对规则用例的异议：无。
 
 ## 评审
+
+2026-12-13 Claude 验收通过：全量复跑与登记一致；等价登记另经 T-0074 / T-0075 独立复核，结论以复核报告为准。

@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [tests/core/approval-tracker-review.test.ts, tests/core/canvas-scene-review.test.ts, tests/core/diagram-map-review.test.ts, tests/core/document-review.test.ts, tests/core/document-projection-review.test.ts, tests/core/interjection-review.test.ts, tests/core/markdown-tools-review.test.ts, tests/core/merge-flow-review.test.ts, tests/core/plan-observe-review.test.ts, tests/core/plan-propose-review.test.ts, tests/core/plan-store-review.test.ts, tests/core/replan-review.test.ts, tests/core/router-review.test.ts, tests/core/runtime-view-review.test.ts, tests/core/scheduler-review.test.ts, tests/core/session-inspect-review.test.ts, tests/core/studio-export-review.test.ts, tests/core/text-anchor-review.test.ts, tests/core/watchdog-review.test.ts, docs/handoff/mutation/review-a.md]
 accept: [npm run check]
 dependsOn: []
@@ -79,3 +79,4 @@ DSH_MUTATION_CACHE="$PWD/.dsh-cowork/cache" node /Users/ray/Workspace/dsh-cowork
 
 未提交 git（按用户要求）。
 
+2026-12-13 Claude 验收通过。

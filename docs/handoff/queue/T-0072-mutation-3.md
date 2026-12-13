@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [src/core/plan-timeline.ts, src/core/generated-docs.ts, src/core/run-params.ts, src/core/activity.ts, src/core/document-tool.ts, src/core/orchestrator.ts, src/core/policy-check.ts, src/core/reconcile.ts, src/core/plan-projection.ts, tests/core/plan-timeline-mutation.test.ts, tests/core/generated-docs-mutation.test.ts, tests/core/run-params-mutation.test.ts, tests/core/activity-mutation.test.ts, tests/core/document-tool-mutation.test.ts, tests/core/orchestrator-mutation.test.ts, tests/core/policy-check-mutation.test.ts, tests/core/reconcile-mutation.test.ts, tests/core/plan-projection-mutation.test.ts, docs/handoff/mutation/T-0072.md]
 accept: [npm run check]
 dependsOn: []
@@ -71,3 +71,5 @@ DSH_MUTATION_CACHE="$PWD/.dsh-cowork/cache" node /Users/ray/Workspace/dsh-cowork
 **遗留**：`git status` 只有上述新增文件和本工单；按要求未提交。
 
 ## 评审
+
+2026-12-13 Claude 验收通过：全量复跑与登记一致；等价登记另经 T-0074 / T-0075 独立复核，结论以复核报告为准。
