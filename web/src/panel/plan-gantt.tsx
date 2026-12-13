@@ -3,7 +3,7 @@
  * 数据来自核心 ganttLayout 与 planTimeline。
  *
  * - 头部：左「预计完成 <layout.to> · 截止 <plan.deadline>」，右侧「小时 / 天」刻度与「适应」按钮；
- *   天刻度在跨度不足一天时禁用，适应把时间轴缩到面板宽度、不横向滚动（窄屏不再用 520px 最小宽度）。
+ *   跨度不足一天时天刻度显示整一天，适应把时间轴缩到面板宽度、不横向滚动（窄屏不再用 520px 最小宽度）。
  * - 左侧任务列按 Feature 分组（Feature · 主题），右侧时间轴从 layout.from 到 layout.to；
  *   小时刻度按跨度取 15 分钟 / 30 分钟 / 1 小时 / 2 小时，天刻度落在本地午夜并显示 M/D。
  *   小时刻度的窗口向外取整（起点到整点，终点到下一个半点），与设计稿的 18:00–21:30 对齐。
@@ -189,6 +189,11 @@ function borderStyle(start: number, end: number, fromMs: number, span: number): 
 function displayWindow(fromMs: number, toMs: number, scale: GanttScale, utcOffsetMinutes: number): DisplayWindow {
   const offset = utcOffsetMinutes * MINUTE_MS
   if (scale === 'day') {
+    if (toMs - fromMs < DAY_MS) {
+      const start = Math.floor((fromMs + offset) / DAY_MS) * DAY_MS - offset
+      const end = Math.ceil((toMs + offset) / DAY_MS) * DAY_MS - offset
+      return { fromMs: start, toMs: end, spanMs: end - start }
+    }
     const spanMs = Math.max(DAY_MS, toMs - fromMs)
     return { fromMs, toMs: fromMs + spanMs, spanMs }
   }
@@ -196,6 +201,13 @@ function displayWindow(fromMs: number, toMs: number, scale: GanttScale, utcOffse
   const ceilHalf = Math.ceil((toMs + offset) / HALF_HOUR_MS) * HALF_HOUR_MS - offset
   const start = floorHour
   const end = ceilHalf <= start ? start + HOUR_MS : ceilHalf
+  return { fromMs: start, toMs: end, spanMs: end - start }
+}
+
+function fittedWindow(fromMs: number, toMs: number): DisplayWindow {
+  const span = Math.max(MINUTE_MS, toMs - fromMs)
+  const start = fromMs - span * 0.01
+  const end = toMs + span * 0.03
   return { fromMs: start, toMs: end, spanMs: end - start }
 }
 
@@ -433,9 +445,11 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
   const nowMs = Date.parse(data.now)
   const layoutFromMs = Date.parse(layout.from)
   const layoutToMs = Date.parse(layout.to)
-  const dayEnabled = layoutToMs - layoutFromMs >= DAY_MS
-  const activeScale: GanttScale = scale === 'day' && dayEnabled ? 'day' : 'hour'
-  const window = displayWindow(layoutFromMs, layoutToMs, activeScale, utcOffset)
+  const activeScale: GanttScale = scale
+  // 「适应」：窗口收到计划的起止（两端留一点边），不再向整点取整。
+  const window = fit
+    ? fittedWindow(layoutFromMs, layoutToMs)
+    : displayWindow(layoutFromMs, layoutToMs, activeScale, utcOffset)
   const ticks = activeScale === 'day'
     ? dayTicks(window.fromMs, window.toMs, utcOffset)
     : tickTimes(window.fromMs, window.toMs)
@@ -504,8 +518,8 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
 
   const headerItems = (
     <>
-      <span className="cwl-gantt-eta">
-        预计完成 <span className="cwl-gantt-eta-value" data-testid="gantt-eta">{eta}</span>
+      <span className="cwl-gantt-eta" title={`预计完成 ${eta}`}>
+        <span className="cwl-gantt-eta-label">预计完成 </span><span className="cwl-gantt-eta-value" data-testid="gantt-eta">{eta}</span>
         {deadline === null ? null : <span className="cwl-gantt-deadline"> · 截止 {deadline}</span>}
       </span>
       <div className="cwl-gantt-controls" role="group" aria-label="时间刻度与视图缩放">
@@ -514,7 +528,10 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
           className="cwl-btn cwl-gantt-scale-btn"
           testId="gantt-scale-hour"
           ariaPressed={activeScale === 'hour'}
-          onClick={() => setScale('hour')}
+          onClick={() => {
+            setScale('hour')
+            setFit(false)
+          }}
         >
           小时
         </Button>
@@ -523,9 +540,11 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
           className="cwl-btn cwl-gantt-scale-btn"
           testId="gantt-scale-day"
           ariaPressed={activeScale === 'day'}
-          disabled={!dayEnabled}
-          title={dayEnabled ? '按天刻度' : '跨度不足一天，不能按天'}
-          onClick={() => setScale('day')}
+          title="按天刻度"
+          onClick={() => {
+            setScale('day')
+            setFit(false)
+          }}
         >
           天
         </Button>
@@ -534,7 +553,13 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
           className="cwl-btn cwl-gantt-fit"
           testId="gantt-fit"
           ariaPressed={fit}
-          onClick={() => setFit((value) => !value)}
+          title="让整个计划正好铺满可视宽度"
+          onClick={() => {
+            // 一天以内的计划按小时铺满；更长的跨度保留当前刻度。
+            if (!fit && layoutToMs - layoutFromMs < DAY_MS) setScale('hour')
+            if (scrollRef.current !== null) scrollRef.current.scrollLeft = 0
+            setFit(!fit)
+          }}
         >
           适应
         </Button>

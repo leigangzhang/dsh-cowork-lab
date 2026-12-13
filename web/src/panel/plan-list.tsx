@@ -413,26 +413,32 @@ export function PlanList({
             {dependencyText}
           </td>
           <td className="cwl-pl-col-time">
-            {showMeter ? (
-              <span className="cwl-pl-meter" aria-hidden="true">
-                <span
-                  className="cwl-pl-meter-fill"
-                  data-tone={meterTone}
-                  style={{ width: `${meterPct}%` }}
-                />
-              </span>
-            ) : null}
-            <span className="cwl-pl-sub cwl-pl-time-text" data-over={overEstimate ? 'true' : undefined}>
+            <span className="cwl-pl-time-cell">
+              {showMeter ? (
+                <span className="cwl-pl-meter" aria-hidden="true">
+                  <span
+                    className="cwl-pl-meter-fill"
+                    data-tone={meterTone}
+                    style={{ width: `${meterPct}%` }}
+                  />
+                </span>
+              ) : null}
               <span
-                className="cwl-pl-time"
+                className="cwl-pl-sub cwl-pl-time-text"
                 data-over={overEstimate ? 'true' : undefined}
-                data-testid={`plan-list-time-${task.taskId}`}
+                title={`${formatMinutes(observation.activeMinutes)} / ${formatMinutes(estimateMinutes)}`}
               >
-                {formatMinutes(observation.activeMinutes)}
-              </span>
-              <span className="cwl-pl-time-sep"> / </span>
-              <span className="cwl-pl-estimate" data-testid={`plan-list-estimate-${task.taskId}`}>
-                {formatMinutes(estimateMinutes)}
+                <span
+                  className="cwl-pl-time"
+                  data-over={overEstimate ? 'true' : undefined}
+                  data-testid={`plan-list-time-${task.taskId}`}
+                >
+                  {formatMinutes(observation.activeMinutes)}
+                </span>
+                <span className="cwl-pl-time-sep"> / </span>
+                <span className="cwl-pl-estimate" data-testid={`plan-list-estimate-${task.taskId}`}>
+                  {formatMinutes(estimateMinutes)}
+                </span>
               </span>
             </span>
           </td>
@@ -472,6 +478,9 @@ export function PlanList({
                 }}
               >
                 收件箱
+                <span className="cwl-pl-inbox-badge" data-testid={`plan-inbox-count-${task.taskId}`}>
+                  {data.pendingInboxCountByTask.get(task.taskId) ?? 1}
+                </span>
               </Button>
             ) : null}
             {workItemId !== null ? (
@@ -511,9 +520,6 @@ export function PlanList({
                   />
                   <Fact label="派发" value={`${observation.attempts} 次`} />
                   <Fact label="后继" value={succText} />
-                  {task.contract.inScope.length > 0 ? (
-                    <Fact label="写集合" value={task.contract.inScope.join('、')} />
-                  ) : null}
                 </dl>
               </div>
             </td>
@@ -599,6 +605,7 @@ export function PlanList({
           没有符合条件的任务。
         </p>
       ) : (
+        <div className="cwl-pl-scroll" data-testid="plan-list-scroll">
         <table className="cwl-pl-table">
           <thead>
             <tr data-testid="plan-list-head">
@@ -677,6 +684,7 @@ export function PlanList({
             )
           })}
         </table>
+        </div>
       )}
 
       <div className="cwl-pl-legend" data-testid="plan-list-legend">

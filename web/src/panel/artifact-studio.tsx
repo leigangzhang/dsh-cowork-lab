@@ -4,7 +4,9 @@
  * - 数据来自 live.studioSnapshot()：资料投影 + studioEntries 的三类条目 + 工作项视图（缩略图用）；
  *   收到任意项目事件后按 seq 重读。
  * - 类别筛选（全部 / 报告 / 决策记录 / 工作项 / 输出 / 输入，带计数）与来源筛选（全部 / 已关联会话 / 未绑定）。
- * - 网格 / 列表两种视图；卡片缩略区按类别着色，工作项沿用 T-0041 的三种缩略图。
+ * - 网格 / 列表两种视图。网格卡片缩略区按类别着色；文档与图表缩略图是渲染结果，不显示源码（图表末尾有语法错误时
+ *   画最长的有效前缀）。列表是文件浏览器式单行：类型图标、名称、种类、说明、时间、操作。
+ * - 右上角按名称或文件名搜索，与类别、来源筛选叠加。
  * - 操作按类型（T-0053）：工作项「查看」（打开来源要面板按任务选中，当前没有入口）；
  *   报告「查看 / 打开来源」；决策「查看 / 项目记忆」；输出「预览 / 下载 / 删除」；
  *   输入「查看（链接为打开）/ 编辑 / 删除」。「+ 添加资料」表单，拖文件进来登记为未绑定输入资料
@@ -28,6 +30,7 @@ import {
   StudioError,
 } from '../../../src/core/index.ts'
 import { openCoworkPanel, openWorkItem } from '../host/host-sim.ts'
+import { AddAssetDialog } from './add-asset-dialog.tsx'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip, type ChipTone } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
@@ -35,6 +38,8 @@ import { Input } from '../shared/ui/field.tsx'
 import type { LiveCore, LiveStudioSnapshot } from './live.ts'
 import { formatClock } from './plan-view-data.ts'
 import { CanvasMiniature, thumbnailModel } from './canvas-thumbnail.tsx'
+import { renderValidPrefix } from './diagram-view.tsx'
+import { MarkdownText } from '../host/markdown-text.tsx'
 
 const CATEGORY_LABEL: Readonly<Record<StudioCategory, string>> = {
   report: '报告',
@@ -62,12 +67,6 @@ const CATEGORY_FILTERS = [
 ] as const
 type CategoryFilter = (typeof CATEGORY_FILTERS)[number]['id']
 
-const SOURCE_FILTERS = [
-  { id: 'all', label: '全部' },
-  { id: 'linked', label: '已关联会话' },
-  { id: 'unlinked', label: '未绑定' },
-] as const
-type SourceFilter = (typeof SOURCE_FILTERS)[number]['id']
 
 const VIEWS = [
   { id: 'grid', label: '网格' },
@@ -88,18 +87,12 @@ function studioErrorMessage(error: unknown): string {
   return '操作失败，请重试。'
 }
 
-/** markdown 缩略图：去掉常见行首标记，取前 6 行非空文字。 */
-function markdownSnippet(text: string): string {
-  return text
-    .split('\n')
-    .map((line) => line
-      .replace(/^#{1,6}\s+/, '')
-      .replace(/^[-*+]\s+/, '')
-      .replace(/^>\s?/, '')
-      .replace(/`/g, ''))
-    .filter((line) => line.trim() !== '')
-    .slice(0, 6)
-    .join('\n')
+/** 文档缩略图只渲染开头这么多行，够填满缩略区。 */
+const DOC_PREVIEW_LINES = 24
+
+/** 缩略图里的链接、勾选框不可聚焦、不可点。 */
+function makeInert(element: HTMLDivElement | null): void {
+  element?.setAttribute('inert', '')
 }
 
 function idPrefixOf(workItemId: string): string {
@@ -107,12 +100,13 @@ function idPrefixOf(workItemId: string): string {
   return `cwl-studio-${safe === '' ? 'item' : safe}`
 }
 
-/** Pele 的渲染结果只在缩略图里用；失败时回退到源码前几行。 */
+/** 整份能画就画整份；末尾有语法错误时画最长的有效前缀；都不行返回 null。 */
 function diagramThumbnail(text: string, workItemId: string): string | null {
+  const idPrefix = idPrefixOf(workItemId)
   try {
-    return renderDiagram(text, { links: false, images: false, idPrefix: idPrefixOf(workItemId) }).svg
+    return renderDiagram(text, { links: false, images: false, idPrefix }).svg
   } catch {
-    return null
+    return renderValidPrefix(text, idPrefix)?.svg ?? null
   }
 }
 
@@ -130,7 +124,7 @@ function StudioThumbnail({ view }: { readonly view: WorkItemView }): ReactElemen
 
   if (item.kind === 'diagram') {
     return diagram === null ? (
-      <pre className="cwl-studio-md">{markdownSnippet(item.text)}</pre>
+      <span className="cwl-studio-file" data-tone="neutral">图表</span>
     ) : (
       <div
         className="cwl-studio-diagram cwl-diagram-svg"
@@ -148,7 +142,11 @@ function StudioThumbnail({ view }: { readonly view: WorkItemView }): ReactElemen
       </div>
     )
   }
-  return <pre className="cwl-studio-md">{markdownSnippet(item.text)}</pre>
+  return (
+    <div className="cwl-studio-doc" ref={makeInert} aria-hidden="true">
+      <MarkdownText text={item.text.split('\n').slice(0, DOC_PREVIEW_LINES).join('\n')} />
+    </div>
+  )
 }
 
 function ReportThumbnail({ subtype }: { readonly subtype: string }): ReactElement {
@@ -219,6 +217,41 @@ function Thumbnail({
   return <span className="cwl-studio-file" data-tone="neutral">{asset === undefined ? '文件' : uploadLabel(asset)}</span>
 }
 
+const ICON_PATHS = {
+  document: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6',
+  diagram: 'M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4',
+  canvas: 'M4 20l4-1L19 8l-3-3L5 16zM13 8l3 3',
+  report: 'M5 3h14v18H5zM9 16v-3M12 16V9M15 16v-5',
+  decision: 'M12 3l9 9-9 9-9-9zM8.5 12l2.5 2.5 4.5-5',
+  link: 'M10 14l4-4M8 12l-2 2a3 3 0 004 4l2-2M16 12l2-2a3 3 0 00-4-4l-2 2',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4',
+} as const
+
+/** 列表行首的类型图标：缩略图在一行高里看不清，只标类型。 */
+function TypeIcon({ entry, view, asset }: {
+  readonly entry: StudioEntry
+  readonly view: WorkItemView | undefined
+  readonly asset: StudioAsset | undefined
+}): ReactElement {
+  const kind: keyof typeof ICON_PATHS = entry.category === 'work-item'
+    ? view?.item.kind === 'diagram' ? 'diagram' : view?.item.kind === 'canvas' ? 'canvas' : 'document'
+    : entry.category === 'report' ? 'report'
+      : entry.category === 'decision' ? 'decision'
+        : asset?.source === 'link' ? 'link' : 'file'
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={ICON_PATHS[kind]} />
+    </svg>
+  )
+}
+
+/** 搜索用的文件名：资料取地址最后一段，工作项与决策记录取正文路径最后一段。 */
+function fileNameOf(view: WorkItemView | undefined, asset: StudioAsset | undefined): string {
+  if (asset !== undefined) return fileLabel(asset)
+  const path = view?.item.path ?? ''
+  return path.slice(path.lastIndexOf('/') + 1)
+}
+
 export interface ArtifactStudioProps {
   /** null：没有 live 核心（?demo=p1 / p2 或空壳）。 */
   readonly live: LiveCore | null
@@ -237,15 +270,10 @@ export function ArtifactStudio({
 }: ArtifactStudioProps): ReactElement {
   const [snapshot, setSnapshot] = useState<LiveStudioSnapshot | null>(null)
   const [category, setCategory] = useState<CategoryFilter>('all')
-  const [source, setSource] = useState<SourceFilter>('all')
   const [view, setView] = useState<StudioView>('grid')
+  const [query, setQuery] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [formOpen, setFormOpen] = useState(false)
-  const [formRole, setFormRole] = useState<'input' | 'output'>('input')
-  const [formSource, setFormSource] = useState<'link' | 'file'>('link')
-  const [formTitle, setFormTitle] = useState('')
-  const [formLocation, setFormLocation] = useState('')
-  const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -292,10 +320,16 @@ export function ArtifactStudio({
     return map
   }, [entries])
 
-  const filtered = useMemo(() => entries.filter((entry) => (
-    (category === 'all' || entry.category === category)
-    && (source === 'all' || (source === 'linked') === entry.linked)
-  )), [entries, category, source])
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return entries.filter((entry) => {
+      if (category !== 'all' && entry.category !== category) return false
+      if (needle === '') return true
+      const asset = entry.target.kind === 'asset' ? assets.assets.get(entry.target.assetId) : undefined
+      const itemView = entry.target.kind === 'work-item' ? viewById.get(entry.target.workItemId) : undefined
+      return `${entry.title}\n${fileNameOf(itemView, asset)}`.toLowerCase().includes(needle)
+    })
+  }, [entries, category, query, assets, viewById])
 
   const linkedCount = entries.filter((entry) => entry.linked).length
   const loading = live !== null && snapshot === null && !forceEmpty
@@ -310,31 +344,6 @@ export function ArtifactStudio({
       reload()
     } catch (error) {
       setActionError(studioErrorMessage(error))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const submitForm = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault()
-    if (live === null || busy) return
-    setFormError(null)
-    setBusy(true)
-    try {
-      await live.studioCommands.addAsset({
-        role: formRole,
-        source: formSource,
-        title: formTitle,
-        location: formLocation,
-        sessionId: null,
-        taskId: null,
-      })
-      setFormOpen(false)
-      setFormTitle('')
-      setFormLocation('')
-      reload()
-    } catch (error) {
-      setFormError(studioErrorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -402,7 +411,7 @@ export function ArtifactStudio({
       return
     }
     if (entry.target.kind === 'inbox') {
-      openCoworkPanel('plan', entry.target.itemId)
+      openCoworkPanel('topics', entry.target.itemId)
       return
     }
     if (entry.target.kind === 'plan') {
@@ -420,7 +429,7 @@ export function ArtifactStudio({
 
   const emptyText = entries.length === 0
     ? '工作室里还没有条目。添加资料，或等工作项产出。'
-    : '没有符合筛选条件的条目。换个类别或来源试试。'
+    : '没有符合筛选条件的条目。换个类别或搜索词试试。'
 
   const preview = previewId === null ? null : assets.assets.get(previewId) ?? null
 
@@ -431,7 +440,6 @@ export function ArtifactStudio({
       aria-label="Artifact 工作室"
       data-view={view}
       data-category={category}
-      data-source={source}
       data-dragging={dragging ? 'true' : 'false'}
       onDragOver={(event) => {
         event.preventDefault()
@@ -467,102 +475,22 @@ export function ArtifactStudio({
             className="cwl-btn cwl-studio-add"
             testId="studio-add-open"
             ariaExpanded={formOpen}
-            onClick={() => {
-              setFormOpen((open) => !open)
-              setFormError(null)
-            }}
+            onClick={() => setFormOpen(true)}
           >
             + 添加资料
           </Button>
         </div>
       </header>
 
-      {formOpen ? (
-        <form
-          className="cwl-studio-form"
-          data-testid="studio-form"
-          onSubmit={submitForm}
-        >
-          <div className="cwl-studio-form-row">
-            <span className="cwl-studio-form-label">角色</span>
-            <div className="cwl-studio-segments" role="group" aria-label="资料角色">
-              {(['input', 'output'] as const).map((role) => (
-                <Button
-                  key={role}
-                  variant="ghost"
-                  className="cwl-studio-segment"
-                  testId={`studio-form-role-${role}`}
-                  ariaPressed={formRole === role}
-                  onClick={() => setFormRole(role)}
-                >
-                  {role === 'input' ? '输入' : '输出'}
-                </Button>
-              ))}
-            </div>
-            <span className="cwl-studio-form-label">来源</span>
-            <div className="cwl-studio-segments" role="group" aria-label="资料来源">
-              {(['link', 'file'] as const).map((kind) => (
-                <Button
-                  key={kind}
-                  variant="ghost"
-                  className="cwl-studio-segment"
-                  testId={`studio-form-source-${kind}`}
-                  ariaPressed={formSource === kind}
-                  onClick={() => setFormSource(kind)}
-                >
-                  {kind === 'link' ? '链接' : '文件'}
-                </Button>
-              ))}
-            </div>
-          </div>
-          <label className="cwl-studio-field">
-            <span>标题</span>
-            <Input
-              label="资料标题"
-              value={formTitle}
-              onValue={setFormTitle}
-              className="cwl-input"
-              testId="studio-form-title"
-              placeholder="例如：竞品导出流程"
-            />
-          </label>
-          <label className="cwl-studio-field">
-            <span>地址</span>
-            <Input
-              label="资料地址"
-              value={formLocation}
-              onValue={setFormLocation}
-              className="cwl-input"
-              testId="studio-form-location"
-              placeholder={formSource === 'link' ? 'https://…' : 'uploads/…'}
-            />
-          </label>
-          <div className="cwl-studio-form-actions">
-            <Button
-              variant="primary"
-              className="cwl-btn"
-              type="submit"
-              testId="studio-form-submit"
-              disabled={busy}
-            >
-              添加
-            </Button>
-            <Button
-              variant="ghost"
-              className="cwl-btn"
-              testId="studio-form-cancel"
-              onClick={() => {
-                setFormOpen(false)
-                setFormError(null)
-              }}
-            >
-              取消
-            </Button>
-          </div>
-          {formError === null ? null : (
-            <p className="cwl-studio-error" data-testid="studio-form-error" role="alert">{formError}</p>
-          )}
-        </form>
+      {formOpen && live !== null ? (
+        <AddAssetDialog
+          onClose={() => setFormOpen(false)}
+          errorText={studioErrorMessage}
+          onAdd={async (asset) => {
+            await live.studioCommands.addAsset({ ...asset, sessionId: null, taskId: null })
+            reload()
+          }}
+        />
       ) : null}
 
       {actionError === null ? null : (
@@ -589,22 +517,14 @@ export function ArtifactStudio({
             </Button>
           ))}
         </div>
-        <div className="cwl-studio-filter-sep" aria-hidden="true" />
-        <div className="cwl-studio-sources" role="group" aria-label="来源" data-testid="studio-source-filter">
-          <span className="cwl-studio-source-label">来源</span>
-          {SOURCE_FILTERS.map((entry) => (
-            <Button
-              key={entry.id}
-              variant="ghost"
-              className="cwl-studio-chip"
-              testId={`studio-source-${entry.id}`}
-              ariaPressed={source === entry.id}
-              onClick={() => setSource(entry.id)}
-            >
-              {entry.label}
-            </Button>
-          ))}
-        </div>
+        <Input
+          label="按名称或文件名搜索"
+          value={query}
+          onValue={setQuery}
+          className="cwl-studio-search"
+          testId="studio-search"
+          placeholder="搜索文件名"
+        />
       </div>
 
       {loading ? (
@@ -636,7 +556,9 @@ export function ArtifactStudio({
                 data-category={entry.category}
               >
                 <div className="cwl-studio-thumb" data-category={entry.category} data-subtype={entry.subtype}>
-                  <Thumbnail entry={entry} view={itemView} asset={asset} />
+                  {view === 'grid'
+                    ? <Thumbnail entry={entry} view={itemView} asset={asset} />
+                    : <TypeIcon entry={entry} view={itemView} asset={asset} />}
                 </div>
                 <div className="cwl-studio-card-body">
                   <div className="cwl-studio-card-meta">
@@ -702,7 +624,7 @@ export function ArtifactStudio({
                   ) : (
                     <>
                   <h3 className="cwl-studio-card-title" title={entry.title}>{entry.title}</h3>
-                  <p className="cwl-studio-card-subtitle">{entry.subtitle}</p>
+                  <p className="cwl-studio-card-subtitle" title={entry.subtitle}>{entry.subtitle}</p>
                   <div className="cwl-studio-actions">
                     {entry.category === 'work-item' || entry.category === 'report' || entry.category === 'decision' ? (
                       <Button

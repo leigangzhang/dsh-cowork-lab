@@ -4,11 +4,11 @@
  *
  * - 泳道：每条 Feature 一行（含主题名），节点按 dagLayout 层级横向排布。
  * - 节点：148×64 卡片，左侧 16×16 状态图标，右侧两行（任务号 + 标题 / 状态与进度或耗时）。
- * - 选中节点：右侧详情栏展示开工、心跳、上下文、本任务 token、合并队列、依赖、写集合与底部入口。
+ * - 选中节点：右侧详情栏展示开工、心跳、上下文、本任务 token、合并队列、依赖与底部入口。
  *   按 Escape 或点空白处取消选中。
  * - 补丁预览（P5）：头部「补丁 vN 预览」按钮切换；打开时显示补丁条并叠加增删改节点与边。
  */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Handle,
@@ -80,6 +80,10 @@ const LANE_BOTTOM_PAD = 16
 const SUBROW_GAP = 12
 const LANE_GAP = 8
 const MIN_LANE_W = 756
+
+/** 紧凑模式右侧详情栏的宽度与间距（同 plan-dag-styles.ts）。 */
+const DETAIL_W = 260
+const DETAIL_GAP = 16
 
 /** 运行总览（Main 画板）的紧凑尺寸：120×60 节点、164 列距、96 高泳道、4px 泳道间距。 */
 const COMPACT = {
@@ -330,6 +334,26 @@ export function PlanDag({
     return set
   }, [drawnEdges, selected])
 
+  // 紧凑模式随容器变宽：列距与泳道拉开（节点与字号不变）；点了任务且放得下时，详情放右侧，否则放下方。
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const [bodyWidth, setBodyWidth] = useState(0)
+  useEffect(() => {
+    const element = bodyRef.current
+    if (element === null || !compact) return
+    const observer = new ResizeObserver(() => setBodyWidth(element.clientWidth))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [compact])
+  const baseGraphW = Math.max(minLaneW, layout.layers * colStride - (colStride - nodeW - xOffset * 2))
+  const sideDetail = compact && selected !== null && bodyWidth >= baseGraphW + DETAIL_W + DETAIL_GAP
+  const availableW = compact ? (sideDetail ? bodyWidth - DETAIL_W - DETAIL_GAP : bodyWidth) : 0
+  // 只多出一点点（设计稿那个尺寸）时保持原样，空白超过 8% 才拉开。
+  const roomW = availableW > baseGraphW * 1.08 ? availableW : baseGraphW
+  const fitLaneW = Math.max(minLaneW, roomW)
+  const fitColStride = !compact || layout.layers < 2
+    ? colStride
+    : Math.min(colStride * 1.8, Math.max(colStride, (roomW - nodeW - xOffset * 2) / (layout.layers - 1)))
+
   // 按 Feature 建泳道，每条泳道内按层级排布；同泳道同层级有多个任务时纵向展开。
   const { laneNodes, taskPositions, graphW, graphH } = useMemo(() => {
     const orderedFeatureIds: FeatureId[] = features.map((f) => f.featureId)
@@ -365,7 +389,7 @@ export function PlanDag({
       byCol.set(col, list)
     }
 
-    const width = Math.max(minLaneW, layout.layers * colStride - (colStride - nodeW - xOffset * 2))
+    const width = Math.max(fitLaneW, layout.layers * fitColStride - (fitColStride - nodeW - xOffset * 2))
     const lanes: LaneNode[] = []
     const positions = new Map<string, { x: number; y: number }>()
     let cursorY = 0
@@ -400,7 +424,7 @@ export function PlanDag({
       for (const [col, taskIds] of byCol.entries()) {
         taskIds.forEach((taskId, rowIndex) => {
           positions.set(taskId, {
-            x: xOffset + col * colStride,
+            x: xOffset + col * fitColStride,
             y: cursorY + laneTop + rowIndex * (nodeH + subrowGap),
           })
         })
@@ -410,7 +434,7 @@ export function PlanDag({
 
     const totalH = Math.max(160, cursorY > 0 ? cursorY - laneGap : 0)
     return { laneNodes: lanes, taskPositions: positions, graphW: width, graphH: totalH }
-  }, [features, layout.nodes, layout.layers, succs, data.topicByFeature, compact, minLaneW, colStride, nodeW, nodeH, xOffset, laneTop, laneBottom, subrowGap, laneGap])
+  }, [features, layout.nodes, layout.layers, succs, data.topicByFeature, compact, fitLaneW, fitColStride, nodeW, nodeH, xOffset, laneTop, laneBottom, subrowGap, laneGap])
 
   const taskNodes: TaskNode[] = layout.nodes.flatMap((node) => {
     const obs = observations.get(node.taskId)
@@ -576,7 +600,7 @@ export function PlanDag({
           aria-pressed={previewOn}
           onClick={() => setPreviewOn((on) => !on)}
         >
-          补丁 v{proposal.patch.baseRev + 1} 预览
+          补丁 v{proposal.patch.baseRev + 1}<span className="cwl-dag-patch-more"> 预览</span>
         </button>
       )}
       <div className="cwl-dag-zoom" role="group" aria-label="画布缩放">
@@ -687,7 +711,7 @@ export function PlanDag({
     <div className="cwl-dag" data-testid="plan-dag" data-compact={compact ? 'true' : undefined} onKeyDown={onKeyDown}>
       {headerSlot !== null ? createPortal(headerControls, headerSlot) : headerControls}
       {patchBar}
-      <div className="cwl-dag-body">
+      <div className="cwl-dag-body" ref={bodyRef} data-side={sideDetail ? 'true' : undefined}>
         <div className="cwl-dag-main">
           <div
             className="cwl-dag-canvas"
@@ -765,11 +789,11 @@ export function PlanDag({
               </>
             )}
             <span className="cwl-dag-legend-note">
-              {compact ? '行 = Feature，列 = 依赖层级' : '行 = Feature（一个主题），列 = 依赖层级'}
+              {compact ? '行 = Feature，列 = 依赖层级' : <>行 = Feature<span className="cwl-dag-legend-more">（一个主题）</span>，列 = 依赖层级</>}
             </span>
           </div>
         </div>
-        {compact && current !== null && currentDisplay !== null ? (
+        {compact && selected === null && current !== null && currentDisplay !== null ? (
           <div className="cwl-dag-summary" data-testid="dag-summary" aria-label="选中任务">
             <span className="cwl-dag-summary-title">{current.taskId} {current.title}</span>
             <span className="cwl-dag-summary-meta">
@@ -893,19 +917,6 @@ export function PlanDag({
                 </>
               )}
             </div>
-            {currentTask !== null && currentTask.contract.inScope.length > 0 ? (
-              <>
-                <div className="cwl-dag-section-label">写集合</div>
-                <code className="cwl-dag-scope">
-                  {currentTask.contract.inScope.map((scope, index) => (
-                    <Fragment key={scope}>
-                      {index > 0 ? <br /> : null}
-                      {scope}
-                    </Fragment>
-                  ))}
-                </code>
-              </>
-            ) : null}
             <div className="cwl-dag-kvs-extra">
               <div className="cwl-dag-kv">
                 <span className="cwl-dag-kv-label">会话</span>
@@ -920,48 +931,30 @@ export function PlanDag({
                 <span className="cwl-dag-kv-val">{current.attempts} 次</span>
               </div>
             </div>
-            <div className="cwl-dag-footer-links">
-              <button
-                type="button"
-                className="cwl-dag-footer-link"
-                data-testid="dag-open-session"
-                disabled={current.sessionId === null}
-                title={current.sessionId === null ? '该任务尚未分配会话' : '前往主题页查看会话'}
-                onClick={() => openCoworkPanel('topics')}
-              >
-                打开会话
-              </button>
-              {currentWorkItem === null ? null : (
-                <button
-                  type="button"
-                  className="cwl-dag-footer-link"
-                  data-testid="dag-open-work-item"
-                  onClick={() => openWorkItem(currentWorkItem, current.title)}
-                >
-                  契约（工作项）
-                </button>
-              )}
-              {current.status === 'done' || current.status === 'merge_ready' ? (
-                <button
-                  type="button"
-                  className="cwl-dag-footer-link"
-                  disabled
-                  title="交接查看器尚未接入"
-                >
-                  交接
-                </button>
-              ) : null}
-              {currentInbox !== null && onFocusInbox !== undefined ? (
-                <button
-                  type="button"
-                  className="cwl-dag-footer-link"
-                  data-testid="dag-open-inbox"
-                  onClick={() => onFocusInbox(currentInbox.itemId)}
-                >
-                  去收件箱
-                </button>
-              ) : null}
-            </div>
+            {currentWorkItem === null && (currentInbox === null || onFocusInbox === undefined) ? null : (
+              <div className="cwl-dag-footer-links">
+                {currentWorkItem === null ? null : (
+                  <button
+                    type="button"
+                    className="cwl-dag-footer-link"
+                    data-testid="dag-open-work-item"
+                    onClick={() => openWorkItem(currentWorkItem, current.title)}
+                  >
+                    契约（工作项）
+                  </button>
+                )}
+                {currentInbox !== null && onFocusInbox !== undefined ? (
+                  <button
+                    type="button"
+                    className="cwl-dag-footer-link"
+                    data-testid="dag-open-inbox"
+                    onClick={() => onFocusInbox(currentInbox.itemId)}
+                  >
+                    去收件箱
+                  </button>
+                ) : null}
+              </div>
+            )}
           </aside>
         )}
       </div>

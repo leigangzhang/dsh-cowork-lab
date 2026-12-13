@@ -64,11 +64,11 @@ ${FLOW_BASE_CSS}
   border-top: 1px solid var(--cwk-borderSoft); padding-top: 12px;
 }
 @container (min-width: 960px) {
-  .cwl-dag-body {
+  .cwl-dag:not([data-compact]) .cwl-dag-body {
     flex-direction: row; gap: 16px; min-height: 436px;
   }
-  .cwl-dag-main { width: 756px; flex: none; }
-  .cwl-dag-detail-pane {
+  .cwl-dag:not([data-compact]) .cwl-dag-main { width: 756px; flex: none; }
+  .cwl-dag:not([data-compact]) .cwl-dag-detail-pane {
     flex: 1; min-width: 0;
     border-top: 0; padding-top: 0;
     border-left: 1px solid var(--cwk-borderSoft); padding-left: 16px;
@@ -153,7 +153,7 @@ ${FLOW_BASE_CSS}
 
 /* 图例 */
 .cwl-dag-legend {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px;
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 10px; min-width: 0; overflow-x: auto;
   font-size: 12px; line-height: 1.5; color: var(--cwk-soft);
 }
 .cwl-dag-legend-item[data-tone="ok"] { color: var(--cwk-success); }
@@ -166,7 +166,8 @@ ${FLOW_BASE_CSS}
 .cwl-dag-legend-item > [data-tone="ok"] { color: var(--cwk-success); }
 .cwl-dag-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .cwl-dag-legend-svg { flex: none; width: 12px; height: 12px; display: block; }
-.cwl-dag-legend-note { margin-left: auto; color: var(--cwk-soft); }
+.cwl-dag-legend-item { flex: none; white-space: nowrap; }
+.cwl-dag-legend-note { margin-left: auto; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cwk-soft); }
 
 /* 右侧选中任务详情栏 */
 .cwl-dag-hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--cwk-soft); }
@@ -262,6 +263,12 @@ ${FLOW_BASE_CSS}
 .cwl-dag[data-compact="true"] .cwl-dag-body { flex-direction: column; gap: 12px; min-height: 0; }
 .cwl-dag[data-compact="true"] .cwl-dag-main { gap: 8px; width: auto; }
 .cwl-dag[data-compact="true"] .cwl-dag-canvas { flex: none; }
+.cwl-dag[data-compact="true"] .cwl-dag-body[data-side="true"] { flex-direction: row; gap: 16px; align-items: flex-start; }
+.cwl-dag[data-compact="true"] .cwl-dag-body[data-side="true"] .cwl-dag-main { flex: none; }
+.cwl-dag[data-compact="true"] .cwl-dag-body[data-side="true"] .cwl-dag-detail-pane {
+  flex: 0 0 260px; box-sizing: border-box;
+  border-top: 0; padding-top: 0; border-left: 1px solid var(--cwk-borderSoft); padding-left: 16px;
+}
 .cwl-dag[data-compact="true"] .cwl-dag-node {
   width: 120px; height: 60px; padding: 8px 10px; gap: 6px;
   font-size: 11px; line-height: 15px; border-radius: var(--cwk-radius-md);

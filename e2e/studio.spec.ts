@@ -42,7 +42,7 @@ test('工作室：类别齐全、计数与代表卡片', async ({ page }) => {
   await expect(page.getByTestId('studio-card-input:SA3')).toContainText('输入 · 链接')
 })
 
-test('工作室：类别筛选与来源筛选', async ({ page }) => {
+test('工作室：类别筛选', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
   const cards = page.locator('[data-testid^="studio-card-"]')
@@ -62,14 +62,7 @@ test('工作室：类别筛选与来源筛选', async ({ page }) => {
   await expect(cards).toHaveCount(2)
 
   await page.getByTestId('studio-category-all').click()
-  await page.getByTestId('studio-source-linked').click()
-  await expect(cards).toHaveCount(5)
-
-  await page.getByTestId('studio-source-unlinked').click()
-  await expect(cards).toHaveCount(3)
-  await expect(page.getByTestId('studio-card-work-item:W4')).toBeVisible()
-  await expect(page.getByTestId('studio-card-input:SA2')).toBeVisible()
-  await expect(page.getByTestId('studio-card-input:SA3')).toBeVisible()
+  await expect(page.getByTestId('studio-source-filter')).toHaveCount(0)
 })
 
 test('工作室：网格 / 列表切换', async ({ page }) => {
@@ -85,12 +78,40 @@ test('工作室：网格 / 列表切换', async ({ page }) => {
   await expect(page.getByTestId('studio-entries')).toHaveClass(/cwl-studio-grid/)
 })
 
+test('工作室：文档与图表缩略图是渲染结果，不显示源码', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await expect(page.getByTestId('studio-card-work-item:W1').locator('.cwl-studio-doc h1')).toBeVisible()
+  await expect(page.getByTestId('studio-card-work-item:W2').locator('.cwl-studio-diagram svg')).toBeVisible()
+  await expect(page.locator('.cwl-studio-md')).toHaveCount(0)
+})
+
+test('工作室：按名称或文件名搜索；列表视图每行同高', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  const cards = page.locator('[data-testid^="studio-card-"]')
+  const total = await cards.count()
+
+  await page.getByTestId('studio-search').fill('rfc')
+  await expect(cards).toHaveCount(1)
+  await expect(page.getByTestId('studio-card-input:SA3')).toBeVisible()
+  await page.getByTestId('studio-search').fill('没有这个文件')
+  await expect(page.getByTestId('studio-empty')).toBeVisible()
+  await page.getByTestId('studio-search').fill('')
+  await expect(cards).toHaveCount(total)
+
+  await page.getByTestId('studio-view-list').click()
+  const heights = await cards.evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)))
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1)
+})
+
 test('工作室：添加链接资料；地址不合法时显示中文错误', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
 
   await page.getByTestId('studio-add-open').click()
   await expect(page.getByTestId('studio-form')).toBeVisible()
+  await page.getByTestId('studio-form-source-link').click()
 
   await page.getByTestId('studio-form-title').fill(' 新链接资料 ')
   await page.getByTestId('studio-form-location').fill('ftp://example.com/rfc')
@@ -145,18 +166,18 @@ test('工作室：点工作项在右侧栏打开工作项标签；打开来源�
   await expect(page.getByTestId('annotated-document')).toBeVisible()
 })
 
-test('工作室：报告「查看」与「打开来源」切到计划并展开对应收件箱条目', async ({ page }) => {
+test('工作室：报告「查看」与「打开来源」切到计划并定位到对应收件箱条目', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
   await expect(page.getByTestId('studio-card-report:PP1')).toContainText('打开来源')
   await page.getByTestId('studio-open-report:PP1').click()
-  await expect(page.getByTestId('panel-tab-plan')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('inbox-item-I3')).toHaveAttribute('data-open', 'true')
-  await expect(page.getByTestId('inbox-body-I3')).toBeVisible()
+  await expect(page.getByTestId('panel-tab-topics')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('topics-inbox-card-I3')).toBeInViewport()
 
+  await page.getByTestId('panel-tab-plan').click()
   await page.getByTestId('studio-source-report:PP1').click()
-  await expect(page.getByTestId('panel-tab-plan')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('inbox-item-I3')).toHaveAttribute('data-open', 'true')
+  await expect(page.getByTestId('panel-tab-topics')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('topics-inbox-card-I3')).toBeInViewport()
 })
 
 test('工作室：输出卡动作是预览 / 下载 / 删除，没有编辑', async ({ page }) => {
@@ -356,3 +377,19 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('工作室：添加资料弹窗里选本地文件，逐个登记为上传资料', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await page.getByTestId('studio-add-open').click()
+  await expect(page.getByTestId('studio-form-submit')).toBeDisabled()
+  await page.getByTestId('studio-form-file').setInputFiles([
+    { name: '需求.md', mimeType: 'text/markdown', buffer: Buffer.from('# a') },
+    { name: '数据.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b') },
+  ])
+  await expect(page.getByTestId('studio-form-picked')).toHaveCount(2)
+  await page.getByTestId('studio-form-submit').click()
+  await expect(page.getByTestId('studio-form')).toHaveCount(0)
+  await expect(page.getByTestId('artifact-studio')).toContainText('需求.md')
+  await expect(page.getByTestId('artifact-studio')).toContainText('数据.csv')
+})

@@ -219,29 +219,28 @@ export function ProjectMemory({
                     <div
                       className="cwl-mem-card-meta"
                       data-testid={`project-memory-policy-meta-${rule.policy.policyId}`}
-                      title={`创建于 ${formatUtc(rule.policy.createdAt)}`}
+                      title={[
+                        `创建于 ${formatUtc(rule.policy.createdAt)}`,
+                        enforced ? `强制方式：${enforcedByLabel(rule.policy.enforcedBy ?? '')}` : null,
+                        showDelivery ? `送达 ${rule.delivered}/${rule.inFlight} 个在跑会话` : null,
+                        check,
+                        source.kind === 'user' && source.quote !== null ? `原话：「${source.quote}」` : null,
+                      ].filter((line) => line !== null).join('\n')}
                     >
                       <span>{sourceText}</span>
-                      {enforced ? <span>{`强制方式：${enforcedByLabel(rule.policy.enforcedBy ?? '')}`}</span> : null}
-                      {showDelivery ? <span>{`送达 ${rule.delivered}/${rule.inFlight} 个在跑会话`}</span> : null}
+                      {showDelivery && rule.delivered < rule.inFlight ? <span>{`送达 ${rule.delivered}/${rule.inFlight}`}</span> : null}
                       {showViolations ? <span>{`违反 ${rule.violations} 次`}</span> : null}
-                      {check === null ? null : <span>{check}</span>}
+                      {source.kind === 'user' && source.quote !== null && onOpenMasterSession !== undefined ? (
+                        <Button
+                          variant="ghost"
+                          className="cwl-btn cwl-memory-link"
+                          testId={`project-memory-policy-quote-${rule.policy.policyId}`}
+                          onClick={onOpenMasterSession}
+                        >
+                          在主会话中查看
+                        </Button>
+                      ) : null}
                     </div>
-                    {source.kind === 'user' && source.quote !== null ? (
-                      <div className="cwl-mem-card-meta">
-                        <span>{`原话：「${source.quote}」`}</span>
-                        {onOpenMasterSession === undefined ? null : (
-                          <Button
-                            variant="ghost"
-                            className="cwl-btn cwl-memory-link"
-                            testId={`project-memory-policy-quote-${rule.policy.policyId}`}
-                            onClick={onOpenMasterSession}
-                          >
-                            在主会话中查看
-                          </Button>
-                        )}
-                      </div>
-                    ) : null}
                   </li>
                 )
               })}
@@ -440,7 +439,7 @@ function AddRuleDialog({
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -476,8 +475,9 @@ function AddRuleDialog({
         <h2 className="cwl-mem-dialog-title">新增规则</h2>
         <label className="cwl-mem-dialog-field">
           <span>规则</span>
-          <input
+          <textarea
             ref={inputRef}
+            rows={4}
             className="cwl-mem-dialog-input"
             data-testid="project-memory-add-input"
             value={text}
@@ -486,7 +486,7 @@ function AddRuleDialog({
               setError(null)
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') submit()
+              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit()
             }}
           />
         </label>

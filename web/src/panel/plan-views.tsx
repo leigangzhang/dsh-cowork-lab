@@ -62,6 +62,7 @@ export function PlanViews({
       className="cwl-plan-quad"
       data-testid="plan-views"
       data-overview={overview ? 'true' : undefined}
+      data-view={view}
       aria-label="计划视图"
       ref={sectionRef}
     >

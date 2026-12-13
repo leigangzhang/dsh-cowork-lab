@@ -21,12 +21,16 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from 'react'
-import type { AnnotationThread, Suggestion, TextAnchor, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
+import type { AnnotationThread, Suggestion, TextAnchor, WorkItemAuthor, WorkItemView, CommentAttachmentInput } from '../../../src/protocol/index.ts'
 import { anchorFromRange, relocateAnchor } from '../../../src/core/index.ts'
 import { MarkdownText } from '../host/markdown-text.tsx'
+import { markdownOutline } from '../../../src/core/markdown-tools.ts'
+import { DocumentOutline } from './document-outline.tsx'
+import { createPortal } from 'react-dom'
 import { Button } from '../shared/ui/button.tsx'
+import { AttachmentList, AttachmentTray, useAttachments } from './comment-attachments.tsx'
+import { CommentInput } from './comment-input.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
-import { Input } from '../shared/ui/field.tsx'
 import { layoutCards, type CardSlot } from './annotation-map.ts'
 import { collectBlocks, pointToSource, rangeToSource, setHighlight, sourceToRanges, type LeafBlock } from './annotation-dom.ts'
 import { formatClock } from './plan-view-data.ts'
@@ -170,9 +174,15 @@ export interface AnnotatedDocumentProps {
   readonly utcOffsetMinutes: number
   /** 正文里图稿链接的打开方式；不接时链接走普通跳转。 */
   readonly onOpenPath?: (path: string) => void
+  /** 标签头的「批注」开关：关掉时不显示批注栏（高亮保留）。 */
+  readonly showThreads?: boolean
+  /** 批注栏关着时从选区新建批注，要先打开批注栏。 */
+  readonly onShowThreads?: () => void
+  /** 标签头里放「目录」开关的位置。 */
+  readonly outlineSlot?: HTMLElement | null
 }
 
-export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath }: AnnotatedDocumentProps): ReactElement {
+export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath, showThreads = true, onShowThreads, outlineSlot = null }: AnnotatedDocumentProps): ReactElement {
   const { item } = view
   const gridRef = useRef<HTMLDivElement>(null)
   const docRef = useRef<HTMLDivElement>(null)
@@ -186,6 +196,11 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map())
   const [showResolved, setShowResolved] = useState(false)
   const rail = width > 0 && width < RAIL_BELOW
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [rootWidth, setRootWidth] = useState(0)
+  const [outlineOpen, setOutlineOpen] = useState<boolean | null>(null)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const outline = useMemo(() => markdownOutline(item.text), [item.text])
 
   // ---- 数据：可定位的卡片、失效与已解决的批注 ----
   const { items, stale, resolved } = useMemo(() => {
@@ -277,10 +292,14 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
   useLayoutEffect(() => {
     const grid = gridRef.current
     if (grid === null) return undefined
-    const measure = (): void => setWidth(grid.getBoundingClientRect().width)
+    const measure = (): void => {
+      setWidth(grid.getBoundingClientRect().width)
+      setRootWidth(rootRef.current?.getBoundingClientRect().width ?? 0)
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(grid)
+    if (rootRef.current !== null) observer.observe(rootRef.current)
     return () => observer.disconnect()
   }, [])
 
@@ -389,10 +408,17 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
     return bottom
   }, [tops, heights])
 
+  // 卡片里的附件清单、缩略图会让卡片自己变高，要重新排位。
+  const [, setResized] = useState(0)
+  const resizeRef = useRef<ResizeObserver | null>(null)
   const cardRef = useCallback(
     (id: string) => (el: HTMLElement | null) => {
       if (el === null) cardEls.current.delete(id)
-      else cardEls.current.set(id, el)
+      else {
+        cardEls.current.set(id, el)
+        resizeRef.current ??= new ResizeObserver(() => setResized((value) => value + 1))
+        resizeRef.current.observe(el)
+      }
     },
     [],
   )
@@ -437,6 +463,7 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
 
   const startDraft = (kind: Draft['kind']): void => {
     if (toolbar === null) return
+    onShowThreads?.()
     setDraft({ kind, start: toolbar.start, end: toolbar.end })
     setToolbar(null)
     setActiveId(null)
@@ -544,11 +571,11 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
           quote={item.text.slice(entry.start, entry.end)}
           actions={actions}
           onCancel={() => setDraft(null)}
-          onSubmit={async (text) => {
+          onSubmit={async (text, attachments) => {
             if (actions === null) return
             const anchor = anchorFromRange(item.text, entry.start, entry.end, item.revision)
             if (entry.draft.kind === 'comment') {
-              const { threadId } = await actions.addAnnotation(anchor, text)
+              const { threadId } = await actions.addAnnotation(anchor, text, attachments)
               setDraft(null)
               setActiveId(threadId)
             } else {
@@ -577,9 +604,81 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
   const focused = items.find((entry) => entry.id === focusId)
   const focusedBox = focused === undefined ? undefined : boxes.get(focused.id)
 
+  /** 找不到原文和已解决的批注：收在批注栏末尾（窄处在标记轨的弹层里），不再放到正文下方。 */
+  const hasArchive = stale.length > 0 || resolved.length > 0
+  const archive = hasArchive ? (
+    <>
+      {stale.length > 0 ? (
+        <section className="cwl-anno-list" data-testid="annotation-stale" aria-label="找不到原文的批注">
+          <h3 className="cwl-anno-list-title">找不到原文的批注（{stale.length}）</h3>
+          {stale.map((thread) => (
+            <ThreadCard
+              key={thread.threadId}
+              thread={thread}
+              linked={view.suggestions.filter((suggestion) => suggestion.threadId === thread.threadId)}
+              actions={actions}
+              utcOffsetMinutes={utcOffsetMinutes}
+              active={activeId === thread.threadId}
+              floating={false}
+              onActivate={() => setActiveId(thread.threadId)}
+            />
+          ))}
+        </section>
+      ) : null}
+      {resolved.length > 0 ? (
+        <section className="cwl-anno-list" data-testid="annotation-resolved" aria-label="已解决的批注">
+          <Button
+            variant="ghost"
+            className="cwl-btn cwl-anno-list-toggle"
+            testId="annotation-resolved-toggle"
+            ariaExpanded={showResolved}
+            onClick={() => setShowResolved((value) => !value)}
+          >
+            {showResolved ? '收起' : '显示'}已解决的批注（{resolved.length}）
+          </Button>
+          {showResolved
+            ? resolved.map((thread) => (
+                <ThreadCard
+                  key={thread.threadId}
+                  thread={thread}
+                  linked={view.suggestions.filter((suggestion) => suggestion.threadId === thread.threadId)}
+                  actions={actions}
+                  utcOffsetMinutes={utcOffsetMinutes}
+                  active={activeId === thread.threadId}
+                  floating={false}
+                  onActivate={() => setActiveId(thread.threadId)}
+                />
+              ))
+            : null}
+        </section>
+      ) : null}
+    </>
+  ) : null
+  const layout = !showThreads ? 'off' : rail ? 'rail' : 'gutter'
+  const docked = rootWidth >= 820
+  const tocOpen = outlineOpen ?? rootWidth >= 1100
+  const hasOutline = outline.length > 1
+
   return (
-    <div className="cwl-anno" data-testid="annotated-document" data-layout={rail ? 'rail' : 'gutter'} onKeyDown={onKeyDown}>
-      {rail ? summary : null}
+    <div className="cwl-anno" data-testid="annotated-document" data-layout={layout} data-outline={hasOutline || undefined} ref={rootRef} onKeyDown={onKeyDown}>
+      {layout === 'rail' ? summary : null}
+      <div className="cwl-anno-wrap">
+      {hasOutline && outlineSlot !== null
+        ? createPortal(
+            <Button
+              variant="secondary"
+              className="cwl-btn cwl-work-item-threads"
+              testId="outline-toggle"
+              ariaExpanded={tocOpen}
+              ariaPressed={tocOpen}
+              onClick={() => setOutlineOpen(!tocOpen)}
+            >
+              目录
+            </Button>,
+            outlineSlot,
+          )
+        : null}
+      {hasOutline && tocOpen ? <DocumentOutline entries={outline} docked={docked} docRef={docRef} /> : null}
       <div className="cwl-anno-grid" ref={gridRef}>
         <div
           className="cwl-anno-doc"
@@ -593,8 +692,20 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
           <MarkdownText text={item.text} className="cwl-work-item-md" onOpenPath={onOpenPath} />
         </div>
 
-        {rail ? (
+        {!showThreads ? null : rail ? (
           <div className="cwl-anno-rail" data-testid="annotation-rail">
+            {hasArchive ? (
+              <Button
+                variant="ghost"
+                className="cwl-anno-marker"
+                testId="annotation-archive-marker"
+                ariaLabel="已解决和找不到原文的批注"
+                ariaPressed={archiveOpen}
+                onClick={() => setArchiveOpen((value) => !value)}
+              >
+                …
+              </Button>
+            ) : null}
             {items.map((entry) => {
               const box = boxes.get(entry.id)
               if (box === undefined || entry.kind === 'draft') return null
@@ -620,10 +731,17 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
           <div className="cwl-anno-gutter" data-testid="annotation-gutter" style={{ minHeight: gutterHeight }}>
             {summary}
             {items.map((entry) => renderCard(entry, false))}
+            {hasArchive ? (
+              <div className="cwl-anno-archive" style={{ marginTop: gutterHeight }}>{archive}</div>
+            ) : null}
           </div>
         )}
 
-        {rail && focused !== undefined && focusedBox !== undefined ? (
+        {showThreads && rail && archiveOpen && hasArchive ? (
+          <div className="cwl-anno-float cwl-anno-archive-float">{archive}</div>
+        ) : null}
+
+        {showThreads && rail && focused !== undefined && focusedBox !== undefined ? (
           <div className="cwl-anno-float" style={{ top: focusedBox.bottom + 6 }}>
             {renderCard(focused, true)}
           </div>
@@ -647,55 +765,7 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
           </div>
         ) : null}
       </div>
-
-      {stale.length > 0 || resolved.length > 0 ? (
-        <footer className="cwl-anno-footer">
-          {stale.length > 0 ? (
-            <section className="cwl-anno-list" data-testid="annotation-stale" aria-label="找不到原文的批注">
-              <h3 className="cwl-anno-list-title">找不到原文的批注（{stale.length}）</h3>
-              {stale.map((thread) => (
-                <ThreadCard
-                  key={thread.threadId}
-                  thread={thread}
-                  linked={view.suggestions.filter((suggestion) => suggestion.threadId === thread.threadId)}
-                  actions={actions}
-                  utcOffsetMinutes={utcOffsetMinutes}
-                  active={activeId === thread.threadId}
-                  floating={false}
-                  onActivate={() => setActiveId(thread.threadId)}
-                />
-              ))}
-            </section>
-          ) : null}
-          {resolved.length > 0 ? (
-            <section className="cwl-anno-list" data-testid="annotation-resolved" aria-label="已解决的批注">
-              <Button
-                variant="ghost"
-                className="cwl-btn cwl-anno-list-toggle"
-                testId="annotation-resolved-toggle"
-                ariaExpanded={showResolved}
-                onClick={() => setShowResolved((value) => !value)}
-              >
-                {showResolved ? '收起' : '显示'}已解决的批注（{resolved.length}）
-              </Button>
-              {showResolved
-                ? resolved.map((thread) => (
-                    <ThreadCard
-                      key={thread.threadId}
-                      thread={thread}
-                      linked={view.suggestions.filter((suggestion) => suggestion.threadId === thread.threadId)}
-                      actions={actions}
-                      utcOffsetMinutes={utcOffsetMinutes}
-                      active={activeId === thread.threadId}
-                      floating={false}
-                      onActivate={() => setActiveId(thread.threadId)}
-                    />
-                  ))
-                : null}
-            </section>
-          ) : null}
-        </footer>
-      ) : null}
+      </div>
     </div>
   )
 }
@@ -827,17 +897,19 @@ function ThreadCard(
   const { thread, linked, actions, active, utcOffsetMinutes } = props
   const [reply, setReply] = useState('')
   const [busy, error, run] = useBusy()
+  const att = useAttachments()
+  const canReply = !att.reading && (reply.trim() !== '' || att.list.length > 0)
   const first = thread.comments[0]
   const rest = thread.comments.slice(1)
   const openSuggestions = linked.filter((suggestion) => suggestion.status === 'open')
   const stale = thread.anchorStatus === 'stale'
 
   const sendReply = (): void => {
-    const body = reply.trim()
-    if (body === '' || actions === null) return
+    if (!canReply || actions === null) return
     run(async () => {
-      await actions.reply(thread.threadId, body)
+      await actions.reply(thread.threadId, reply.trim(), att.list)
       setReply('')
+      att.clear()
     })
   }
 
@@ -851,12 +923,13 @@ function ThreadCard(
           {thread.anchor === null ? null : <span className="cwl-anno-quote-inline">{shortQuote(thread.anchor.quote)}</span>}
         </div>
       )}
-      {first === undefined ? null : <p className="cwl-anno-body">{first.body}</p>}
+      {first === undefined || first.body === '' ? null : <p className="cwl-anno-body">{first.body}</p>}
+      <AttachmentList items={first?.attachments} />
       {active || openSuggestions.length !== 1
         ? rest.map((comment) => (
             <div className="cwl-anno-reply" key={comment.commentId} title={formatClock(comment.createdAt, utcOffsetMinutes)}>
               <Avatar author={comment.author} />
-              <span>{comment.body}</span>
+              <span>{comment.body}<AttachmentList items={comment.attachments} /></span>
             </div>
           ))
         : rest.length > 0
@@ -890,7 +963,8 @@ function ThreadCard(
 
       {active && actions !== null ? (
         <div className="cwl-anno-compose">
-          <Input
+          <div className="cwl-att-compose" onPaste={att.onPaste}>
+          <CommentInput
             label="回复"
             className="cwl-input"
             testId={`annotation-reply-${thread.threadId}`}
@@ -898,12 +972,12 @@ function ThreadCard(
             value={reply}
             disabled={busy}
             onValue={setReply}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
-            }}
+            onSubmit={sendReply}
           />
+          <AttachmentTray pending={att} disabled={busy} testId={`annotation-reply-${thread.threadId}`} />
+          </div>
           <div className="cwl-anno-actions">
-            <Button variant="primary" className="cwl-btn" testId={`annotation-send-${thread.threadId}`} disabled={busy || reply.trim() === ''} onClick={sendReply}>
+            <Button variant="primary" className="cwl-btn" testId={`annotation-send-${thread.threadId}`} disabled={busy || !canReply} onClick={sendReply}>
               回复
             </Button>
             {!thread.resolved && !stale ? (
@@ -962,20 +1036,21 @@ function DraftCard(
     readonly quote: string
     readonly actions: WorkItemActions | null
     readonly onCancel: () => void
-    readonly onSubmit: (text: string) => Promise<void>
+    readonly onSubmit: (text: string, attachments: readonly CommentAttachmentInput[]) => Promise<void>
   },
 ): ReactElement {
   const { draft, quote, onCancel, onSubmit } = props
   const [text, setText] = useState(draft.kind === 'suggest' ? quote : '')
   const [busy, error, run] = useBusy()
-  const inputRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     inputRef.current?.focus()
     if (draft.kind === 'suggest') inputRef.current?.select()
   }, [draft.kind])
-  const canSubmit = draft.kind === 'comment' ? text.trim() !== '' : text !== quote
+  const att = useAttachments()
+  const canSubmit = draft.kind === 'comment' ? !att.reading && (text.trim() !== '' || att.list.length > 0) : text !== quote
   const submit = (): void => {
-    if (canSubmit) run(() => onSubmit(draft.kind === 'comment' ? text.trim() : text))
+    if (canSubmit) run(() => onSubmit(draft.kind === 'comment' ? text.trim() : text, att.list))
   }
   return (
     <article {...frameProps('annotation-draft', props, 'draft')}>
@@ -983,7 +1058,8 @@ function DraftCard(
         <span className="cwl-anno-author">{draft.kind === 'comment' ? '新批注' : '建议修改为'}</span>
       </p>
       {draft.kind === 'suggest' ? <Quote text={quote} struck /> : null}
-      <Input
+      <div className="cwl-att-compose" onPaste={draft.kind === 'comment' ? att.onPaste : undefined}>
+      <CommentInput
         label={draft.kind === 'comment' ? '批注内容' : '修改后的文字'}
         className="cwl-input"
         testId="annotation-draft-input"
@@ -992,10 +1068,10 @@ function DraftCard(
         disabled={busy}
         inputRef={inputRef}
         onValue={setText}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit()
-        }}
+        onSubmit={submit}
       />
+      {draft.kind === 'comment' ? <AttachmentTray pending={att} disabled={busy} testId="annotation-draft" /> : null}
+      </div>
       <div className="cwl-anno-actions">
         <Button variant="primary" className="cwl-btn" testId="annotation-draft-save" disabled={busy || !canSubmit} onClick={submit}>
           {draft.kind === 'comment' ? '批注' : '提出建议'}

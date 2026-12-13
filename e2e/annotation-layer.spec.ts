@@ -150,7 +150,8 @@ test('接受建议：文档版本 + 1，原文被替换的批注收进「找不�
   await page.getByTestId('suggestion-accept-SG1').click()
   await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
   await expect(page.getByTestId('annotated-doc')).toContainText('让用户一眼看清任务在跑还是在等依赖')
-  await expect(page.getByTestId('annotation-gutter').getByTestId('annotation-card-TH1')).toHaveCount(0)
+  await expect(page.getByTestId('annotation-gutter').getByTestId('annotation-card-TH1')).toHaveCount(1)
+  await expect(page.getByTestId('annotation-stale').getByTestId('annotation-card-TH1')).toBeVisible()
   await expect(page.getByTestId('annotation-stale')).toContainText('找不到原文的批注（1）')
   await expect(page.getByTestId('annotation-stale')).toContainText('原文已改动')
   // 另一条建议随改动重定位，仍可处理。
@@ -247,3 +248,41 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('阅读态：文档目录可展开收起；批注按钮是批注栏唯一入口', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  const toggle = page.getByTestId('outline-toggle')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.click()
+  await expect(page.getByTestId('document-outline')).toContainText('目标')
+  await toggle.click()
+  await expect(page.getByTestId('document-outline').locator('li')).toHaveCount(0)
+
+  await page.getByTestId('work-item-thread-count').click()
+  await expect(page.getByTestId('annotation-gutter')).toHaveCount(0)
+  await expect(page.getByTestId('annotation-resolved-toggle')).toHaveCount(0)
+})
+
+test('批注附件：选图和粘贴文件后发表，卡片里能看大图', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  await selectText(page, '窄面板')
+  await page.getByTestId('selection-comment').click()
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  await page.getByTestId('annotation-draft-file').setInputFiles({ name: '截图.png', mimeType: 'image/png', buffer: png })
+  await expect(page.getByTestId('annotation-draft-pending')).toHaveCount(1)
+  await page.getByTestId('annotation-draft-input').evaluate((input) => {
+    const data = new DataTransfer()
+    data.items.add(new File(['a,b'], '数据.csv', { type: 'text/csv' }))
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByTestId('annotation-draft-pending')).toHaveCount(2)
+  // 只带附件、不写字也能发表。
+  await page.getByTestId('annotation-draft-save').click()
+  await expect(page.getByTestId('annotation-draft')).toHaveCount(0)
+  const list = page.getByTestId('comment-attachments')
+  await expect(list.getByRole('link', { name: /数据\.csv/ })).toHaveAttribute('download', '数据.csv')
+  await list.getByRole('button', { name: '查看图片 截图.png' }).click()
+  await expect(page.getByRole('dialog', { name: '截图.png' })).toBeVisible()
+})

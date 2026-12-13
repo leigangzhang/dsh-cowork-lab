@@ -64,3 +64,17 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('段落样式下拉改标题级别，按钮按当前格式亮起', async ({ page }) => {
+  await openDemo(page)
+  await page.getByTestId('lab-block-3').click()
+  const style = page.getByTestId('block-format-heading')
+  await expect(style).toContainText('正文')
+  await style.click()
+  await page.getByTestId('block-style-3').click()
+  await expect(style).toContainText('标题 3')
+  await expect(page.getByTestId('block-editor-input')).toContainText('### ')
+  await page.getByTestId('block-format-task').click()
+  await expect(page.getByTestId('block-format-task')).toHaveAttribute('aria-pressed', 'true')
+  await expect(style).toContainText('正文')
+})

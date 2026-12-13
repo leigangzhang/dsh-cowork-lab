@@ -120,10 +120,29 @@ export interface WorkItem {
   readonly updatedAt: IsoTime
 }
 
+/** 一条批注评论最多带的附件数与单个附件的大小上限（1.12.0）。 */
+export const COMMENT_ATTACHMENT_MAX_COUNT = 6
+export const COMMENT_ATTACHMENT_MAX_BYTES = 2 * 1024 * 1024
+
+/** 批注评论的附件（1.12.0）。 */
+export interface CommentAttachment {
+  readonly attachmentId: string
+  readonly name: string
+  readonly mediaType: string
+  readonly size: number
+  /** 可直接用于预览和下载的地址：真宿主给上传后的文件地址，原型用 data: URL。只收 data:、http(s): 和站内路径。 */
+  readonly url: string
+}
+
+/** 发表时交给命令的附件；attachmentId 由命令分配。 */
+export type CommentAttachmentInput = Omit<CommentAttachment, 'attachmentId'>
+
 export interface AnnotationComment {
   readonly commentId: string
   readonly author: WorkItemAuthor
+  /** 有附件时可以是空串。 */
   readonly body: string
+  readonly attachments?: readonly CommentAttachment[]
   readonly createdAt: IsoTime
 }
 

@@ -29,10 +29,10 @@ import type { DomainEvent } from './events.ts'
 import type { PatchProposal } from './patch.ts'
 import type { DocumentSummary, DocumentView, NotificationsView, PlanTimeline, ProjectMemoryView, RuntimeView } from './observe.ts'
 import type { ActivityCategory, ExportFormat, LibraryItem, StudioAsset, StudioAssetRole, StudioEntry, StudioTarget } from './studio.ts'
-import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
+import type { CommentAttachmentInput, ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）；1.10.0：收件箱权限审批条目与处理结果；1.11.0：评审结果事件。 */
-export const PROTOCOL_VERSION = '1.11.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）；1.10.0：收件箱权限审批条目与处理结果；1.11.0：评审结果事件；1.12.0：批注附件。 */
+export const PROTOCOL_VERSION = '1.12.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -164,11 +164,16 @@ export interface PanelRoutes {
   /** P4：工作项在宿主右侧栏标签里打开时读一次，之后靠 SSE 的工作项事件折叠。 */
   'GET /work-items/:workItemId': { readonly query: { readonly sessionId: SessionId }; readonly response: WorkItemView }
   'POST /work-items/:workItemId/annotations': {
-    readonly body: { readonly sessionId: SessionId; readonly anchor: TextAnchor; readonly body: string }
+    readonly body: {
+      readonly sessionId: SessionId
+      readonly anchor: TextAnchor
+      readonly body: string
+      readonly attachments?: readonly CommentAttachmentInput[]
+    }
     readonly response: { readonly threadId: string }
   }
   'POST /annotations/:threadId/replies': {
-    readonly body: { readonly sessionId: SessionId; readonly body: string }
+    readonly body: { readonly sessionId: SessionId; readonly body: string; readonly attachments?: readonly CommentAttachmentInput[] }
     readonly response: { readonly commentId: string }
   }
   'POST /annotations/:threadId/resolve': {
@@ -235,7 +240,7 @@ export interface PanelRoutes {
   }
   /** P6：在图表或画布上点元素批注。 */
   'POST /work-items/:workItemId/element-annotations': {
-    readonly body: { readonly sessionId: SessionId; readonly element: ElementAnchor; readonly body: string }
+    readonly body: { readonly sessionId: SessionId; readonly element: ElementAnchor; readonly body: string; readonly attachments?: readonly CommentAttachmentInput[] }
     readonly response: { readonly threadId: string }
   }
   /**

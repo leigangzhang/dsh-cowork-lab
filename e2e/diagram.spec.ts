@@ -126,6 +126,17 @@ test('元素批注：选中节点批注后 SVG 上出现圆点，点开显示讨
   await dot.click()
   await expect(page.getByTestId('diagram-threads')).toBeVisible()
   await expect(page.getByTestId('diagram-threads')).toContainText('校验分支要再看一下')
+
+  // 缩放后圆点仍贴在节点右上角。
+  const node = page.locator('[data-testid="diagram-svg"] [data-id="C"]').first()
+  const offset = async (): Promise<number> => {
+    const [d, n] = [await dot.boundingBox(), await node.boundingBox()]
+    if (d === null || n === null) return Number.POSITIVE_INFINITY
+    return Math.hypot(d.x + d.width / 2 - (n.x + n.width), d.y + d.height / 2 - n.y)
+  }
+  await page.getByRole('button', { name: '放大' }).click()
+  await page.getByRole('button', { name: '放大' }).click()
+  await expect.poll(offset).toBeLessThan(4)
 })
 
 test('转为画布：新开画布标签，场景有节点与箭头；源码出错时按钮禁用', async ({ page }) => {

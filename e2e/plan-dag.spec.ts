@@ -88,3 +88,20 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('运行总览：右侧栏拉宽后 DAG 跟着变宽，点任务看到详情', async ({ page }) => {
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await page.goto('/?hb=0&demo=design&main=cowork&scene=main-overview')
+  const canvas = page.getByTestId('dag-canvas')
+  await expect(canvas).toBeVisible()
+  const before = (await canvas.boundingBox())!.width
+  const handle = (await page.getByTestId('host-sidebar-resizer').boundingBox())!
+  await page.mouse.move(handle.x + handle.width / 2, 450)
+  await page.mouse.down()
+  await page.mouse.move(handle.x - 500, 450, { steps: 10 })
+  await page.mouse.up()
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThan(before + 100)
+  await expect(page.getByTestId('dag-detail')).toHaveCount(0)
+  await page.getByTestId('dag-node-T4').click()
+  await expect(page.getByTestId('dag-detail')).toBeVisible()
+})

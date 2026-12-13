@@ -10,10 +10,20 @@ import { bracketMatching } from '@codemirror/language'
 import { markdown } from '@codemirror/lang-markdown'
 import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { Tooltip } from '../shared/ui/tooltip.tsx'
-import { applyFormat, blockSource, replaceBlock, type MarkdownFormat } from './block-edit.ts'
+import {
+  applyFormat,
+  blockSource,
+  formatStateAt,
+  replaceBlock,
+  setHeading,
+  type EditorSelection,
+  type FormatResult,
+  type FormatState,
+  type MarkdownFormat,
+} from './block-edit.ts'
 
 /** 编辑器外观：字体跟阅读态正文一致，透明底、无外框阴影，最少 3 行高。 */
 const EDITOR_THEME: Extension = EditorView.theme({
@@ -78,50 +88,117 @@ const INLINE_EDITOR_THEME: Extension = EditorView.theme({
 })
 
 interface FormatButton {
-  readonly format: MarkdownFormat
+  readonly format: Exclude<MarkdownFormat, 'heading'>
   readonly label: string
-  readonly glyph: string
+  readonly content: ReactElement | string
+  readonly className?: string
 }
 
-/** 没有共享图标集，按工单用文字；每个按钮都有 Tooltip 说明。 */
-const FORMAT_BUTTONS: readonly FormatButton[] = [
-  { format: 'bold', label: '粗体', glyph: 'B' },
-  { format: 'italic', label: '斜体', glyph: 'I' },
-  { format: 'code', label: '行内代码', glyph: '代码' },
-  { format: 'link', label: '链接', glyph: '链接' },
-  { format: 'heading', label: '标题', glyph: 'H2' },
-  { format: 'bullet', label: '无序列表', glyph: '•' },
-  { format: 'ordered', label: '有序列表', glyph: '1.' },
-  { format: 'quote', label: '引用', glyph: '引用' },
+const icon = (d: string): ReactElement => (
+  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+    <path d={d} />
+  </svg>
+)
+
+/** 工具条分组：行内 / 段落 / 插入。只放 Markdown 能表达的格式。 */
+const FORMAT_GROUPS: ReadonlyArray<readonly FormatButton[]> = [
+  [
+    { format: 'bold', label: '粗体', content: 'B', className: 'cwl-be-tb-bold' },
+    { format: 'italic', label: '斜体', content: 'I', className: 'cwl-be-tb-italic' },
+    { format: 'strike', label: '删除线', content: 'S', className: 'cwl-be-tb-strike' },
+    { format: 'code', label: '行内代码', content: '{ }', className: 'cwl-be-tb-mono' },
+    { format: 'link', label: '链接', content: icon('M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1') },
+  ],
+  [
+    { format: 'bullet', label: '无序列表', content: icon('M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5') },
+    { format: 'ordered', label: '有序列表', content: '1.' },
+    { format: 'task', label: '任务清单', content: icon('M4 4h16v16H4zM8 12l3 3 5-6') },
+    { format: 'quote', label: '引用', content: '❝' },
+  ],
+  [
+    { format: 'image', label: '图片', content: icon('M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.5') },
+    { format: 'codeblock', label: '代码块', content: icon('M8 7l-5 5 5 5M16 7l5 5-5 5') },
+    { format: 'table', label: '表格', content: icon('M4 5h16v14H4zM4 10h16M10 5v14') },
+    { format: 'divider', label: '分隔线', content: icon('M4 12h16') },
+  ],
 ]
 
-function inlineFormatContent(format: MarkdownFormat): ReactElement | string {
-  switch (format) {
-    case 'heading':
-      return '正文 ▾'
-    case 'bold':
-      return 'B'
-    case 'italic':
-      return 'I'
-    case 'code':
-      return '{ }'
-    case 'bullet':
-      return (
-        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5" />
-        </svg>
-      )
-    case 'link':
-      return (
-        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1" />
-        </svg>
-      )
-    case 'ordered':
-      return '1.'
-    case 'quote':
-      return '❝'
-  }
+const HEADING_LABELS = ['正文', '标题 1', '标题 2', '标题 3'] as const
+const headingLabel = (level: number): string => HEADING_LABELS[level] ?? `标题 ${level}`
+
+interface ToolbarProps {
+  readonly state: FormatState
+  readonly onFormat: (format: MarkdownFormat) => void
+  readonly onHeading: (level: number) => void
+}
+
+/** 两种外观共用的格式按钮；段落样式是下拉，当前格式亮起。 */
+function FormatTools({ state, onFormat, onHeading }: ToolbarProps): ReactElement {
+  const [menuOpen, setMenuOpen] = useState(false)
+  return (
+    <>
+      <span
+        className="cwl-be-style"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setMenuOpen(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setMenuOpen(false)
+        }}
+      >
+        <Button
+          variant="ghost"
+          className="cwl-be-tb cwl-be-tb-wide"
+          testId="block-format-heading"
+          ariaLabel={`段落样式：${headingLabel(state.heading)}`}
+          ariaExpanded={menuOpen}
+          onClick={() => setMenuOpen((value) => !value)}
+        >
+          {headingLabel(state.heading)} ▾
+        </Button>
+        {menuOpen ? (
+          <span className="cwl-be-menu" role="menu">
+            {HEADING_LABELS.map((label, level) => (
+              <button
+                key={label}
+                type="button"
+                role="menuitemradio"
+                aria-checked={state.heading === level}
+                className="cwl-be-menu-item"
+                data-testid={`block-style-${level}`}
+                onClick={() => {
+                  setMenuOpen(false)
+                  onHeading(level)
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </span>
+        ) : null}
+      </span>
+      {FORMAT_GROUPS.map((group, index) => (
+        <Fragment key={index}>
+          <span className="cwl-be-sep" aria-hidden="true" />
+          {group.map((item) => (
+            <Button
+              key={item.format}
+              variant="ghost"
+              className={`cwl-be-tb${item.className === undefined ? '' : ` ${item.className}`}`}
+              testId={`block-format-${item.format}`}
+              ariaLabel={`格式化：${item.label}`}
+              ariaPressed={state.active.has(item.format)}
+              onClick={() => onFormat(item.format)}
+            >
+              <Tooltip label={item.label}>
+                <span>{item.content}</span>
+              </Tooltip>
+            </Button>
+          ))}
+        </Fragment>
+      ))}
+    </>
+  )
 }
 
 export interface BlockEditorProps {
@@ -153,6 +230,7 @@ export function BlockEditor({
   const viewRef = useRef<EditorView | null>(null)
   const initialRef = useRef(initialSource)
   const [dirty, setDirty] = useState(false)
+  const [formatState, setFormatState] = useState<FormatState>(() => formatStateAt(initialSource, { from: 0, to: 0 }))
 
   // 回调与 props 走 ref：编辑器的生命周期只跟挂载有关，父组件重渲染不能重建状态。
   const propsRef = useRef({ text, revision, lineStart, lineEnd, onSave, onCancel })
@@ -175,21 +253,19 @@ export function BlockEditor({
     props.onSave(replaceBlock(props.text, props.lineStart, props.lineEnd, draft), props.revision)
   }
 
-  formatRef.current = (format) => {
+  const transform = (change: (source: string, selection: EditorSelection) => FormatResult): void => {
     const view = viewRef.current
     if (view === null) return
     const state = view.state
-    const result = applyFormat(
-      state.doc.toString(),
-      { from: state.selection.main.from, to: state.selection.main.to },
-      format,
-    )
+    const result = change(state.doc.toString(), { from: state.selection.main.from, to: state.selection.main.to })
     view.dispatch({
       changes: { from: 0, to: state.doc.length, insert: result.source },
       selection: { anchor: result.selection.from, head: result.selection.to },
     })
     view.focus()
   }
+  formatRef.current = (format) => transform((source, selection) => applyFormat(source, selection, format))
+  const applyHeading = (level: number): void => transform((source, selection) => setHeading(source, selection, level))
 
   useEffect(() => {
     const parent = hostRef.current
@@ -217,8 +293,10 @@ export function BlockEditor({
           spellcheck: 'false',
         }),
         EditorView.updateListener.of((update) => {
-          if (disposed || !update.docChanged) return
-          setDirty(update.state.doc.toString() !== initialRef.current)
+          if (disposed || !(update.docChanged || update.selectionSet)) return
+          const { from, to } = update.state.selection.main
+          setFormatState(formatStateAt(update.state.doc.toString(), { from, to }))
+          if (update.docChanged) setDirty(update.state.doc.toString() !== initialRef.current)
         }),
       ],
     })
@@ -232,9 +310,11 @@ export function BlockEditor({
     }
   }, [variant])
 
+  const tools = (
+    <FormatTools state={formatState} onFormat={(format) => formatRef.current(format)} onHeading={applyHeading} />
+  )
+
   if (variant === 'inline') {
-    const inlineOrder: readonly MarkdownFormat[] = ['heading', 'bold', 'italic', 'code', 'bullet', 'link', 'ordered', 'quote']
-    const buttonByFormat = new Map(FORMAT_BUTTONS.map((item) => [item.format, item]))
     return (
       <div
         className="cwl-block-editor cwl-block-editor-inline"
@@ -243,53 +323,33 @@ export function BlockEditor({
         data-line-end={lineEnd}
         data-revision={revision}
       >
-        <div className="cwl-block-editor-toolbar cwl-block-editor-toolbar-float" role="toolbar" aria-label="Markdown 格式">
-          {inlineOrder.map((format) => {
-            const item = buttonByFormat.get(format)
-            if (item === undefined) return null
-            const extra = format === 'heading'
-              ? ' cwl-be-tb-wide'
-              : format === 'bold'
-                ? ' cwl-be-tb-bold'
-                : format === 'italic'
-                  ? ' cwl-be-tb-italic'
-                  : format === 'code'
-                    ? ' cwl-be-tb-mono'
-                    : ''
-            return (
-              <Button
-                key={item.format}
-                variant="ghost"
-                className={`cwl-be-tb${extra}`}
-                testId={`block-format-${item.format}`}
-                ariaLabel={`格式化：${item.label}`}
-                onClick={() => formatRef.current(item.format)}
-              >
-                <Tooltip label={item.label}>
-                  <span>{inlineFormatContent(item.format)}</span>
-                </Tooltip>
-              </Button>
-            )
-          })}
-          <span className="cwl-be-sep" aria-hidden="true" />
-          <Button
-            variant="ghost"
-            className="cwl-be-action cwl-be-action-cancel"
-            testId="block-cancel"
-            ariaLabel="取消编辑（Escape）"
-            onClick={() => cancelRef.current()}
-          >
-            取消
-          </Button>
-          <Button
-            variant="ghost"
-            className="cwl-be-action cwl-be-action-save"
-            testId="block-save"
-            ariaLabel="保存编辑（Mod-Enter）"
-            onClick={() => saveRef.current()}
-          >
-            保存
-          </Button>
+        <div
+          className="cwl-block-editor-toolbar cwl-block-editor-toolbar-float"
+          role="toolbar"
+          aria-label="Markdown 格式"
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {tools}
+          <span className="cwl-be-actions">
+            <Button
+              variant="ghost"
+              className="cwl-be-action cwl-be-action-cancel"
+              testId="block-cancel"
+              ariaLabel="取消编辑（Escape）"
+              onClick={() => cancelRef.current()}
+            >
+              取消
+            </Button>
+            <Button
+              variant="ghost"
+              className="cwl-be-action cwl-be-action-save"
+              testId="block-save"
+              ariaLabel="保存编辑（Mod-Enter）"
+              onClick={() => saveRef.current()}
+            >
+              保存
+            </Button>
+          </span>
         </div>
         <div className="cwl-block-editor-host cwl-block-editor-host-inline" ref={hostRef} />
         {dirty ? <span className="cwl-block-editor-dirty cwl-block-editor-dirty-inline" data-testid="block-editor-dirty">未保存</span> : null}
@@ -305,29 +365,8 @@ export function BlockEditor({
       data-line-end={lineEnd}
       data-revision={revision}
     >
-      <div className="cwl-block-editor-toolbar" role="toolbar" aria-label="Markdown 格式">
-        {FORMAT_BUTTONS.map((item) => (
-          <Button
-            key={item.format}
-            variant="ghost"
-            className="cwl-btn cwl-block-editor-format"
-            testId={`block-format-${item.format}`}
-            ariaLabel={`格式化：${item.label}`}
-            onClick={() => formatRef.current(item.format)}
-          >
-            <Tooltip label={item.label}>
-              <span
-                className={item.format === 'bold'
-                  ? 'cwl-block-editor-glyph cwl-block-editor-glyph-bold'
-                  : item.format === 'italic'
-                    ? 'cwl-block-editor-glyph cwl-block-editor-glyph-italic'
-                    : 'cwl-block-editor-glyph'}
-              >
-                {item.glyph}
-              </span>
-            </Tooltip>
-          </Button>
-        ))}
+      <div className="cwl-block-editor-toolbar" role="toolbar" aria-label="Markdown 格式" onMouseDown={(event) => event.preventDefault()}>
+        {tools}
       </div>
       <div className="cwl-block-editor-host" ref={hostRef} />
       <div className="cwl-block-editor-footer">

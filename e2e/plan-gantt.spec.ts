@@ -63,7 +63,9 @@ test('甘特：头部预计完成、小时 / 天刻度、图例；跨度不足�
   await openGantt(page)
   await expect(page.getByTestId('gantt-eta')).toHaveText('18:00')
   await expect(page.getByTestId('gantt-scale-hour')).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByTestId('gantt-scale-day')).toBeDisabled()
+  await page.getByTestId('gantt-scale-day').click()
+  await expect(page.getByTestId('plan-gantt')).toHaveAttribute('data-scale', 'day')
+  await expect(page.getByTestId('gantt-bar-T1')).toBeVisible()
   await expect(page.getByTestId('gantt-legend')).toContainText('实际运行')
   await expect(page.getByTestId('gantt-legend')).toContainText('已完成')
   await expect(page.getByTestId('gantt-legend')).toContainText('预计')
@@ -100,7 +102,8 @@ test('甘特：受阻条加 danger 标记并写「受阻 · 待审核」，点�
   await expect(page.getByTestId('gantt-note-T1')).toHaveText('受阻 · 待审核')
   await expect(page.getByTestId('gantt-note-T1')).toHaveAttribute('data-placement', 'after')
   await page.getByTestId('gantt-note-T1').click()
-  await expect(page.getByTestId('inbox').locator('[aria-expanded="true"]')).toHaveCount(1)
+  await expect(page.getByTestId('panel-tab-topics')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('topics-inbox-card-I1')).toBeInViewport()
 })
 
 test('甘特：适应把时间轴缩到面板宽度、不横向滚动', async ({ page }) => {
