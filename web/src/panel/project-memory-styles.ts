@@ -1,7 +1,8 @@
 /**
- * 项目记忆（T-0049）样式。颜色只用 var(--cwk-*)；字重 ≤ 500；圆角只用 --cwk-radius-*。
+ * 项目记忆（T-0049 / P8）样式。颜色只用 var(--cwk-*) / var(--cwl-*)；字重 ≤ 500；圆角只用 --cwk-radius-*。
  *
- * 宽面板（容器 ≥ 600px）：左侧分类导航 + 右侧滚动区，卡片用共享的 .cwl-card（白底、0.5px 边）。
+ * 宽面板（容器 ≥ 600px）：左侧 220px 分类导航（内边距 10，条目宽 200）+ 右侧滚动区。
+ * 卡片按设计稿：1px 边、16 圆角、12/14 内边距、6 行距；强制规则用浅蓝底 + 蓝边。
  * 窄面板（< 600px）：导航改成顶部一行下划线标签，说明文字留在标签下方。
  * 容器是面板 body（在 :has 规则里设 container-type），所以按面板实际宽度切换，不按窗口宽度。
  */
@@ -13,7 +14,7 @@ export const PROJECT_MEMORY_CSS = `
   color: var(--cwk-ink); font-size: 13px; line-height: 1.5;
 }
 
-.cwl-mem-nav { display: flex; flex-direction: column; gap: 0; padding: 14px 10px; overflow: auto; }
+.cwl-mem-nav { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; overflow: auto; }
 .cwl-mem-nav-list { display: flex; flex-direction: column; gap: 2px; }
 .cwl-btn.cwl-mem-nav-item {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -31,7 +32,7 @@ export const PROJECT_MEMORY_CSS = `
 
 .cwl-mem-main {
   min-width: 0; min-height: 0; overflow: auto;
-  padding: 14px 22px 24px; border-left: 1px solid var(--cwk-borderSoft);
+  padding: 14px 22px; border-left: 1px solid var(--cwk-borderSoft);
   display: flex; flex-direction: column; gap: 10px;
 }
 .cwl-mem-section { display: flex; flex-direction: column; gap: 10px; }
@@ -44,6 +45,13 @@ export const PROJECT_MEMORY_CSS = `
 .cwl-mem-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 
 .cwl-mem .cwl-chip { height: 22px; padding: 0 8px; border-radius: var(--cwk-radius-sm); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.cwl-mem .cwl-btn.cwl-mem-add {
+  margin-left: auto; height: 32px; padding: 0 14px;
+  border: 1px solid var(--cwk-border); border-radius: var(--cwk-radius-md);
+  background: var(--cwk-surface); color: var(--cwk-accent);
+  font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5;
+}
+.cwl-mem .cwl-btn.cwl-mem-add:hover:not(:disabled) { background: var(--cwk-surface); border-color: var(--cwk-accent); }
 .cwl-card.cwl-mem-card {
   display: flex; flex-direction: column; gap: 6px;
   padding: 12px 14px; border: 1px solid var(--cwk-borderSoft); border-radius: var(--cwk-radius-lg);
@@ -76,6 +84,30 @@ export const PROJECT_MEMORY_CSS = `
   color: var(--cwk-muted); font-size: 13px; line-height: 1.5;
 }
 
+/* 新增规则：设计稿只有按钮，编辑态是覆盖层（不参与设计稿对齐）。 */
+.cwl-mem-dialog-layer {
+  position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--cwk-ink) 24%, transparent);
+}
+.cwl-mem-dialog {
+  width: min(420px, calc(100vw - 32px)); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 20px; border-radius: var(--cwk-radius-xl);
+  background: var(--cwk-surface); color: var(--cwk-ink);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--cwk-ink) 16%, transparent);
+}
+.cwl-mem-dialog-title { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.5; }
+.cwl-mem-dialog-field { display: flex; flex-direction: column; gap: 6px; color: var(--cwk-muted); font-size: 12px; }
+.cwl-mem-dialog-input {
+  height: 32px; padding: 0 10px; box-sizing: border-box;
+  border: 1px solid var(--cwk-border); border-radius: var(--cwk-radius-md);
+  background: var(--cwk-surface); color: var(--cwk-ink); font: inherit; font-size: 13px;
+}
+.cwl-mem-dialog-error { margin: 0; color: var(--cwk-danger); font-size: 12px; line-height: 1.5; }
+.cwl-mem-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.cwl-mem .cwl-btn.cwl-btn-primary { background: var(--cwk-accent); color: var(--cwk-surface); }
+.cwl-mem .cwl-btn.cwl-btn-primary:hover:not(:disabled) { background: var(--cwl-selected-ink); }
+
 @container (max-width: 599px) {
   .cwl-mem { display: flex; flex-direction: column; }
   .cwl-mem-nav { flex: 0 0 auto; padding: 0 8px; border-bottom: 1px solid var(--cwk-borderSoft); overflow: visible; }
@@ -93,6 +125,7 @@ export const PROJECT_MEMORY_CSS = `
   .cwl-mem-section + .cwl-mem-section { margin-top: 6px; }
   .cwl-mem-section:first-child .cwl-mem-section-head { min-height: 0; }
   .cwl-mem-section:first-child .cwl-mem-h { font-size: 16px; }
+  .cwl-mem .cwl-btn.cwl-mem-add { height: 28px; padding: 0 10px; font-size: 12px; }
 }
 `
 
