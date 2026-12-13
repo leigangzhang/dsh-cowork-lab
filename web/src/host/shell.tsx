@@ -14,12 +14,14 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { ArtifactStudio } from '../panel/artifact-studio.tsx'
-import { useLivePanel, type LiveCore } from '../panel/live.ts'
+import { useLivePanel, type LiveCore, type LiveProjectionState } from '../panel/live.ts'
 import { attentionCount, KindBadge, useWorkItemSummaries } from '../panel/work-item-list.tsx'
 import {
   mainAreaNavigation,
   sidebarRightTabs,
   type HostContext,
+  type MainAreaRequest,
+  type SidebarTabEntry,
   type SidebarTabSpec,
   type SimulatedEventStream,
 } from './host-sim.ts'
@@ -135,82 +137,16 @@ export function HostShell({
       data-resizing={sidebar.dragging ? 'true' : undefined}
       style={shellStyle}
     >
-      <header className="cwl-host-bar">
-        <span className="cwl-host-title">dsh-cowork-lab</span>
-        <span className="cwl-host-meta" data-testid="host-session">
-          sessionId {context.sessionId}
-        </span>
-        <span className="cwl-host-stream" data-testid="stream-status">
-          <span data-testid="stream-connected" data-seq={streamState.seq ?? undefined}>
-            {streamState.connected ? '已连接' : '连接中'}
-          </span>
-          <span className="cwl-dot" aria-hidden="true">·</span>
-          <span>协议 {streamState.protocolVersion ?? '—'}</span>
-          <span className="cwl-dot" aria-hidden="true">·</span>
-          <span>会话 {context.sessionId}</span>
-          <span className="cwl-dot" aria-hidden="true">·</span>
-          <span data-testid="stream-heartbeats" data-count={streamState.heartbeats}>心跳 {streamState.heartbeats}</span>
-        </span>
-      </header>
-      <main className="cwl-host-main" data-testid="host-main" data-main={mainTab}>
-        <div className="cwl-main">
-          <header className="cwl-main-head">
-            <div className="cwl-main-title-row">
-              <h1 className="cwl-main-title">
-                <span>主会话</span>
-                <span className="cwl-main-project">{context.projectName}</span>
-              </h1>
-            </div>
-            <div className="cwl-main-tabs" role="tablist" aria-label="主会话视图">
-              {MAIN_TABS.map((tab) => (
-                <Button
-                  key={tab.id}
-                  role="tab"
-                  variant="ghost"
-                  className="cwl-main-tab"
-                  testId={`main-tab-${tab.id}`}
-                  ariaSelected={mainTab === tab.id}
-                  ariaControls={`cwl-main-${tab.id}`}
-                  onClick={() => setMainTab(tab.id)}
-                >
-                  {tab.label}
-                </Button>
-              ))}
-            </div>
-          </header>
-          <div
-            className="cwl-main-body"
-            id={`cwl-main-${mainTab}`}
-            role="tabpanel"
-            data-testid="main-body"
-          >
-            {mainTab === 'chat' ? (
-              <div className="cwl-main-chat" data-testid="main-chat">
-                {mainRequest.session === null ? (
-                  <>
-                    <p className="cwl-main-chat-title">主会话（宿主模拟）</p>
-                    <p className="cwl-main-chat-note">Chat 对话在真宿主里显示；这里只保留占位。</p>
-                  </>
-                ) : (
-                  <>
-                    <p className="cwl-main-chat-title">主题会话「{mainRequest.session.title}」</p>
-                    <p className="cwl-main-chat-note">会话 {mainRequest.session.sessionId} 的对话在真宿主里显示；这里只保留占位。</p>
-                    <Button variant="ghost" className="cwl-btn" testId="main-chat-back" onClick={() => mainAreaNavigation.open('chat')}>
-                      回到主会话
-                    </Button>
-                  </>
-                )}
-              </div>
-            ) : (
-              <ArtifactStudio
-                live={live}
-                seq={liveState.projection.seq}
-                forceEmpty={studioEmpty}
-              />
-            )}
-          </div>
-        </div>
-      </main>
+      <HostHeader context={context} streamState={streamState} />
+      <MainArea
+        context={context}
+        mainTab={mainTab}
+        mainRequest={mainRequest}
+        live={live}
+        liveState={liveState}
+        studioEmpty={studioEmpty}
+        onSelectTab={setMainTab}
+      />
       <aside className="cwl-host-sidebar" data-testid="host-sidebar" aria-label="右侧栏">
         <div
           className="cwl-host-resizer"
@@ -222,44 +158,241 @@ export function HostShell({
           onPointerDown={sidebar.onPointerDown}
           onDoubleClick={sidebar.reset}
         />
-        <div className="cwl-host-tabs" role="tablist">
-          {state.tabs.map((tab) => (
-            <div className="cwl-host-tab-item" key={tab.id}>
-              <Button
-                role="tab"
-                variant="ghost"
-                className="cwl-host-tab"
-                testId={`sidebar-tab-${tab.id}`}
-                ariaSelected={tab.id === state.activeId}
-                onClick={() => sidebarRightTabs.activate(tab.id)}
-              >
-                <span className="cwl-host-tab-inner">
-                  <TabIcon icon={tab.icon ?? kindByTab.get(tab.id)} />
-                  {tab.title}
-                  {(tab.badge ?? (tab.id === 'cowork' ? coworkBadge : 0)) > 0 ? (
-                    <span className="cwl-host-tab-badge" data-testid={`sidebar-tab-badge-${tab.id}`}>
-                      {tab.badge ?? coworkBadge}
-                    </span>
-                  ) : null}
-                </span>
-              </Button>
-              {tab.closable ? (
-                <Button
-                  variant="ghost"
-                  className="cwl-btn cwl-host-tab-close"
-                  testId={`sidebar-tab-close-${tab.id}`}
-                  ariaLabel={`关闭 ${tab.title}`}
-                  onClick={() => sidebarRightTabs.close(tab.id)}
-                >
-                  ×
-                </Button>
-              ) : null}
-            </div>
-          ))}
-        </div>
+        <SidebarTabs
+          tabs={state.tabs}
+          activeId={state.activeId}
+          kindByTab={kindByTab}
+          coworkBadge={coworkBadge}
+        />
         <div className="cwl-host-tab-body">{current?.render(context) ?? null}</div>
       </aside>
     </div>
+  )
+}
+
+/** 顶部标题行：宿主标题、会话 id 与流状态。 */
+function HostHeader({
+  context,
+  streamState,
+}: {
+  readonly context: HostContext
+  readonly streamState: StreamState
+}): ReactElement {
+  return (
+    <header className="cwl-host-bar">
+      <span className="cwl-host-title">dsh-cowork-lab</span>
+      <span className="cwl-host-meta" data-testid="host-session">
+        sessionId {context.sessionId}
+      </span>
+      <StreamStatus context={context} streamState={streamState} />
+    </header>
+  )
+}
+
+function StreamStatus({
+  context,
+  streamState,
+}: {
+  readonly context: HostContext
+  readonly streamState: StreamState
+}): ReactElement {
+  return (
+    <span className="cwl-host-stream" data-testid="stream-status">
+      <span data-testid="stream-connected" data-seq={streamState.seq ?? undefined}>
+        {streamState.connected ? '已连接' : '连接中'}
+      </span>
+      <span className="cwl-dot" aria-hidden="true">·</span>
+      <span>协议 {streamState.protocolVersion ?? '—'}</span>
+      <span className="cwl-dot" aria-hidden="true">·</span>
+      <span>会话 {context.sessionId}</span>
+      <span className="cwl-dot" aria-hidden="true">·</span>
+      <span data-testid="stream-heartbeats" data-count={streamState.heartbeats}>心跳 {streamState.heartbeats}</span>
+    </span>
+  )
+}
+
+/** 左侧主区：标题、Chat / Cowork 标签与标签体。 */
+function MainArea({
+  context,
+  mainTab,
+  mainRequest,
+  live,
+  liveState,
+  studioEmpty,
+  onSelectTab,
+}: {
+  readonly context: HostContext
+  readonly mainTab: MainTab
+  readonly mainRequest: MainAreaRequest
+  readonly live: LiveCore | null
+  readonly liveState: LiveProjectionState
+  readonly studioEmpty: boolean
+  readonly onSelectTab: (tab: MainTab) => void
+}): ReactElement {
+  return (
+    <main className="cwl-host-main" data-testid="host-main" data-main={mainTab}>
+      <div className="cwl-main">
+        <header className="cwl-main-head">
+          <div className="cwl-main-title-row">
+            <h1 className="cwl-main-title">
+              <span>主会话</span>
+              <span className="cwl-main-project">{context.projectName}</span>
+            </h1>
+          </div>
+          <MainTabs mainTab={mainTab} onSelect={onSelectTab} />
+        </header>
+        <div
+          className="cwl-main-body"
+          id={`cwl-main-${mainTab}`}
+          role="tabpanel"
+          data-testid="main-body"
+        >
+          {mainTab === 'chat' ? (
+            <ChatPane session={mainRequest.session} />
+          ) : (
+            <ArtifactStudio
+              live={live}
+              seq={liveState.projection.seq}
+              forceEmpty={studioEmpty}
+            />
+          )}
+        </div>
+      </div>
+    </main>
+  )
+}
+
+function MainTabs({
+  mainTab,
+  onSelect,
+}: {
+  readonly mainTab: MainTab
+  readonly onSelect: (tab: MainTab) => void
+}): ReactElement {
+  return (
+    <div className="cwl-main-tabs" role="tablist" aria-label="主会话视图">
+      {MAIN_TABS.map((tab) => (
+        <Button
+          key={tab.id}
+          role="tab"
+          variant="ghost"
+          className="cwl-main-tab"
+          testId={`main-tab-${tab.id}`}
+          ariaSelected={mainTab === tab.id}
+          ariaControls={`cwl-main-${tab.id}`}
+          onClick={() => onSelect(tab.id)}
+        >
+          {tab.label}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+function ChatPane({ session }: { readonly session: MainAreaRequest['session'] }): ReactElement {
+  return (
+    <div className="cwl-main-chat" data-testid="main-chat">
+      {session === null ? (
+        <>
+          <p className="cwl-main-chat-title">主会话（宿主模拟）</p>
+          <p className="cwl-main-chat-note">Chat 对话在真宿主里显示；这里只保留占位。</p>
+        </>
+      ) : (
+        <>
+          <p className="cwl-main-chat-title">主题会话「{session.title}」</p>
+          <p className="cwl-main-chat-note">会话 {session.sessionId} 的对话在真宿主里显示；这里只保留占位。</p>
+          <Button variant="ghost" className="cwl-btn" testId="main-chat-back" onClick={() => mainAreaNavigation.open('chat')}>
+            回到主会话
+          </Button>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** 右侧栏标签条：每个标签是一个可选中的 tab，可关的标签右侧多一个关闭按钮。 */
+function SidebarTabs({
+  tabs,
+  activeId,
+  kindByTab,
+  coworkBadge,
+}: {
+  readonly tabs: readonly SidebarTabEntry[]
+  readonly activeId: string
+  readonly kindByTab: ReadonlyMap<string, SidebarTabSpec['icon']>
+  readonly coworkBadge: number
+}): ReactElement {
+  return (
+    <div className="cwl-host-tabs" role="tablist">
+      {tabs.map((tab) => (
+        <SidebarTab
+          key={tab.id}
+          tab={tab}
+          active={tab.id === activeId}
+          icon={tab.icon ?? kindByTab.get(tab.id)}
+          coworkBadge={coworkBadge}
+        />
+      ))}
+    </div>
+  )
+}
+
+function SidebarTab({
+  tab,
+  active,
+  icon,
+  coworkBadge,
+}: {
+  readonly tab: SidebarTabEntry
+  readonly active: boolean
+  readonly icon: SidebarTabSpec['icon']
+  readonly coworkBadge: number
+}): ReactElement {
+  return (
+    <div className="cwl-host-tab-item">
+      <Button
+        role="tab"
+        variant="ghost"
+        className="cwl-host-tab"
+        testId={`sidebar-tab-${tab.id}`}
+        ariaSelected={active}
+        onClick={() => sidebarRightTabs.activate(tab.id)}
+      >
+        <span className="cwl-host-tab-inner">
+          <TabIcon icon={icon} />
+          {tab.title}
+          <TabBadge tab={tab} coworkBadge={coworkBadge} />
+        </span>
+      </Button>
+      {tab.closable ? (
+        <Button
+          variant="ghost"
+          className="cwl-btn cwl-host-tab-close"
+          testId={`sidebar-tab-close-${tab.id}`}
+          ariaLabel={`关闭 ${tab.title}`}
+          onClick={() => sidebarRightTabs.close(tab.id)}
+        >
+          ×
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
+/** 标签计数：显式 badge 优先；Cowork 标签缺省时用待确认 + 需反馈的计数。 */
+function TabBadge({
+  tab,
+  coworkBadge,
+}: {
+  readonly tab: SidebarTabSpec
+  readonly coworkBadge: number
+}): ReactElement | null {
+  const badge = tab.badge ?? (tab.id === 'cowork' ? coworkBadge : 0)
+  if (badge <= 0) return null
+  return (
+    <span className="cwl-host-tab-badge" data-testid={`sidebar-tab-badge-${tab.id}`}>
+      {tab.badge ?? coworkBadge}
+    </span>
   )
 }
 

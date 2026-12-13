@@ -80,10 +80,7 @@ interface Candidate {
   readonly score: number
 }
 
-export function relocateAnchor(text: string, revision: number, anchor: TextAnchor): RelocateResult {
-  // 协议要求 quote 非空；空原文没有任何可定位的含义。
-  if (anchor.quote === '') return { status: 'stale', anchor, start: null, end: null }
-
+function findCandidates(text: string, anchor: TextAnchor): Candidate[] {
   const candidates: Candidate[] = []
   let startLine = 1
   let counted = 0
@@ -103,8 +100,10 @@ export function relocateAnchor(text: string, revision: number, anchor: TextAncho
     })
     searchFrom = index + 1
   }
-  if (candidates.length === 0) return { status: 'stale', anchor, start: null, end: null }
+  return candidates
+}
 
+function pickBestCandidate(candidates: readonly Candidate[], anchorLine: number): Candidate {
   let best = candidates[0]
   for (let position = 1; position < candidates.length; position++) {
     const candidate = candidates[position]
@@ -112,22 +111,35 @@ export function relocateAnchor(text: string, revision: number, anchor: TextAncho
       best = candidate
     } else if (
       candidate.score === best.score
-      && Math.abs(candidate.startLine - anchor.startLine) < Math.abs(best.startLine - anchor.startLine)
+      && Math.abs(candidate.startLine - anchorLine) < Math.abs(best.startLine - anchorLine)
     ) {
       // 完全同分时保留更靠前的候选（扫描顺序已按 index 升序）。
       best = candidate
     }
   }
+  return best
+}
 
-  const start = best.index
-  const end = start + anchor.quote.length
-  const relocated = anchorFromRange(text, start, end, revision)
-  const status = relocated.prefix === anchor.prefix
+function relocationStatus(relocated: TextAnchor, anchor: TextAnchor): 'exact' | 'moved' {
+  return relocated.prefix === anchor.prefix
     && relocated.suffix === anchor.suffix
     && relocated.startLine === anchor.startLine
     ? 'exact'
     : 'moved'
-  return { status, anchor: relocated, start, end }
+}
+
+export function relocateAnchor(text: string, revision: number, anchor: TextAnchor): RelocateResult {
+  // 协议要求 quote 非空；空原文没有任何可定位的含义。
+  if (anchor.quote === '') return { status: 'stale', anchor, start: null, end: null }
+
+  const candidates = findCandidates(text, anchor)
+  if (candidates.length === 0) return { status: 'stale', anchor, start: null, end: null }
+
+  const best = pickBestCandidate(candidates, anchor.startLine)
+  const start = best.index
+  const end = start + anchor.quote.length
+  const relocated = anchorFromRange(text, start, end, revision)
+  return { status: relocationStatus(relocated, anchor), anchor: relocated, start, end }
 }
 
 export type ApplySuggestionResult =

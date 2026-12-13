@@ -53,6 +53,8 @@ import {
   type ProjectId,
   type SessionId,
   type Task,
+  type TaskHandoff,
+  type TaskId,
   type TaskStatus,
   type TaskTransitionCause,
   type TopicId,
@@ -114,10 +116,14 @@ function findActiveAssignment(
   )
 }
 
-export function handleTaskReport(input: TaskReportInput): TaskReportOutcome {
-  const { report, task, caller, now, projectId } = input
+interface AcceptedReport {
+  readonly task: Task
+  readonly assignment: Assignment
+}
 
-  // 一、拒绝：顺序固定，且不消耗任何 id。
+/** 一、拒绝：顺序固定，且不消耗任何 id。 */
+function validateReport(input: TaskReportInput): AcceptedReport {
+  const { report, task, caller } = input
   if (report.body.length > MESSAGE_BODY_MAX_CHARS) {
     throw new TaskReportError('body_too_long', `上报正文超过 ${MESSAGE_BODY_MAX_CHARS} 字符`)
   }
@@ -134,26 +140,39 @@ export function handleTaskReport(input: TaskReportInput): TaskReportOutcome {
   if (report.kind === 'done' && report.handoff === undefined) {
     throw new TaskReportError('missing_handoff', 'done 上报必须带 handoff')
   }
+  return { task, assignment }
+}
 
-  // 二、事件。
-  const events: NewDomainEvent[] = []
-  const msgId = input.newMsgId()
-  let status: TaskStatus = task.status
+interface ReportTransitionState {
+  status: TaskStatus
+}
 
-  const transition = (to: TaskStatus, cause: TaskTransitionCause, note: string | null = null): void => {
+type ReportTransition = (to: TaskStatus, cause: TaskTransitionCause, note?: string | null) => void
+
+/** 状态转换闭包：每次都从当前状态出发，事件按调用顺序追加。 */
+function createReportTransition(
+  input: TaskReportInput,
+  taskId: TaskId,
+  events: NewDomainEvent[],
+  state: ReportTransitionState,
+): ReportTransition {
+  return (to, cause, note = null) => {
     events.push({
-      at: now,
-      projectId,
+      at: input.now,
+      projectId: input.projectId,
       type: 'task.status_changed',
       actor: 'topic',
-      payload: { taskId: task.taskId, from: status, to, cause, note },
+      payload: { taskId, from: state.status, to, cause, note },
     })
-    status = to
+    state.status = to
   }
+}
 
+function createReportMessage(input: TaskReportInput, task: Task, msgId: MessageId): Message {
+  const { report, caller, now } = input
   const messageKind: MessageKind = report.kind === 'blocked' ? 'blocker' : report.kind
   const flags = messageFlags(report.kind, task.taskId)
-  const message: Message = {
+  return {
     msgId,
     from: { role: 'topic', topicId: caller.topicId, sessionId: caller.sessionId },
     to: { role: 'master' },
@@ -167,7 +186,11 @@ export function handleTaskReport(input: TaskReportInput): TaskReportOutcome {
     dedupeKey: flags.dedupeKey,
     createdAt: now,
   }
-  events.push({
+}
+
+function createMessagePostedEvent(input: TaskReportInput, message: Message): NewDomainEvent {
+  const { report, now, projectId } = input
+  return {
     at: now,
     projectId,
     type: 'message.posted',
@@ -175,123 +198,200 @@ export function handleTaskReport(input: TaskReportInput): TaskReportOutcome {
     payload: report.kind === 'done' && report.handoff !== undefined
       ? { message, handoff: report.handoff }
       : { message },
-  })
-  const progress = report.kind === 'progress'
+  }
+}
+
+function reportProgress(report: CoworkTaskReportParams): number | undefined {
+  return report.kind === 'progress'
     && report.progress !== undefined
     && Number.isFinite(report.progress)
     ? Math.min(1, Math.max(0, report.progress))
     : undefined
-  events.push({
-    at: now,
-    projectId,
+}
+
+function createProgressEvent(input: TaskReportInput, assignment: Assignment): NewDomainEvent {
+  const progress = reportProgress(input.report)
+  return {
+    at: input.now,
+    projectId: input.projectId,
     type: 'assignment.progress',
     actor: 'topic',
     payload: progress === undefined
-      ? { assignmentId: assignment.assignmentId, at: now, sessionTokens: input.sessionTokens }
-      : { assignmentId: assignment.assignmentId, at: now, sessionTokens: input.sessionTokens, progress },
-  })
+      ? { assignmentId: assignment.assignmentId, at: input.now, sessionTokens: input.sessionTokens }
+      : { assignmentId: assignment.assignmentId, at: input.now, sessionTokens: input.sessionTokens, progress },
+  }
+}
 
-  if (status === 'dispatched') transition('running', 'first_turn')
-  else if (status === 'suspect') transition('running', 'status_answered')
-  else if (status === 'blocked' && (report.kind === 'progress' || report.kind === 'done')) {
+function applyInitialTransition(
+  state: ReportTransitionState,
+  kind: CoworkTaskReportParams['kind'],
+  transition: ReportTransition,
+): void {
+  if (state.status === 'dispatched') transition('running', 'first_turn')
+  else if (state.status === 'suspect') transition('running', 'status_answered')
+  else if (state.status === 'blocked' && (kind === 'progress' || kind === 'done')) {
     transition('running', 'answered')
   }
+}
 
-  let inbox: { readonly kind: 'alert' | 'blocker'; readonly title: string; readonly body: string; readonly actions: readonly InboxAction[] } | null = null
-
-  if (report.kind === 'done') {
-    const handoff = report.handoff
-    if (handoff === undefined) throw new TaskReportError('missing_handoff', 'done 上报必须带 handoff')
-    const problems: string[] = []
-    if (task.contract.inScope.length > 0 && handoff.head === null) problems.push('缺少 HEAD')
-    for (const path of handoff.changedPaths) {
-      if (!pathWithin(path, task.contract.inScope)) problems.push(`越界改动：${path}`)
-    }
-    for (const command of handoff.commands) {
-      if (command.exitCode !== 0) problems.push(`命令失败：${command.command}（${command.exitCode}）`)
-    }
-
-    if (problems.length === 0) {
-      transition('reported', 'reported_done')
-      const reviewNone = task.contract.reviewPolicy === 'none'
-      if (reviewNone) {
-        transition('done', 'accepted')
-        events.push({
-          at: now,
-          projectId,
-          type: 'assignment.released',
-          actor: 'topic',
-          payload: { assignmentId: assignment.assignmentId, reason: 'done' },
-        })
-      } else {
-        transition('in_review', 'review_requested')
-      }
-    } else {
-      transition('suspect', 'reported_done', problems.join('；'))
-      inbox = {
-        kind: 'alert',
-        title: '复核未过',
-        body: `${problems.map((problem) => `- ${problem}`).join('\n')}\n\n${report.body}`,
-        actions: [
-          { actionId: 'accept', label: '仍然接受', primary: true },
-          { actionId: 'revise', label: '退回修改', primary: false },
-        ],
-      }
-    }
-  } else if (report.kind === 'blocked' || report.kind === 'conflict') {
-    if (status !== 'blocked') transition('blocked', 'blocker')
-    if (report.kind === 'blocked') {
-      inbox = {
-        kind: 'blocker',
-        title: '受阻',
-        body: report.body,
-        actions: [
-          { actionId: 'answer', label: '回复', primary: true },
-          { actionId: 'cancel', label: '取消任务', primary: false },
-        ],
-      }
-    }
+function handoffProblems(task: Task, handoff: TaskHandoff): string[] {
+  const problems: string[] = []
+  if (task.contract.inScope.length > 0 && handoff.head === null) problems.push('缺少 HEAD')
+  for (const path of handoff.changedPaths) {
+    if (!pathWithin(path, task.contract.inScope)) problems.push(`越界改动：${path}`)
   }
+  for (const command of handoff.commands) {
+    if (command.exitCode !== 0) problems.push(`命令失败：${command.command}（${command.exitCode}）`)
+  }
+  return problems
+}
+
+function completeReportedTask(
+  input: TaskReportInput,
+  task: Task,
+  assignment: Assignment,
+  events: NewDomainEvent[],
+  transition: ReportTransition,
+): void {
+  if (task.contract.reviewPolicy !== 'none') {
+    transition('in_review', 'review_requested')
+    return
+  }
+  transition('done', 'accepted')
+  events.push({
+    at: input.now,
+    projectId: input.projectId,
+    type: 'assignment.released',
+    actor: 'topic',
+    payload: { assignmentId: assignment.assignmentId, reason: 'done' },
+  })
+}
+
+interface InboxDraft {
+  readonly kind: 'alert' | 'blocker'
+  readonly title: string
+  readonly body: string
+  readonly actions: readonly InboxAction[]
+}
+
+function handleDoneReport(
+  input: TaskReportInput,
+  task: Task,
+  assignment: Assignment,
+  events: NewDomainEvent[],
+  transition: ReportTransition,
+): InboxDraft | null {
+  const handoff = input.report.handoff
+  if (handoff === undefined) throw new TaskReportError('missing_handoff', 'done 上报必须带 handoff')
+  const problems = handoffProblems(task, handoff)
+  if (problems.length === 0) {
+    transition('reported', 'reported_done')
+    completeReportedTask(input, task, assignment, events, transition)
+    return null
+  }
+  transition('suspect', 'reported_done', problems.join('；'))
+  return {
+    kind: 'alert',
+    title: '复核未过',
+    body: `${problems.map((problem) => `- ${problem}`).join('\n')}\n\n${input.report.body}`,
+    actions: [
+      { actionId: 'accept', label: '仍然接受', primary: true },
+      { actionId: 'revise', label: '退回修改', primary: false },
+    ],
+  }
+}
+
+function handleBlockedOrConflictReport(
+  input: TaskReportInput,
+  state: ReportTransitionState,
+  transition: ReportTransition,
+): InboxDraft | null {
+  const { kind, body } = input.report
+  if (kind !== 'blocked' && kind !== 'conflict') return null
+  if (state.status !== 'blocked') transition('blocked', 'blocker')
+  if (kind !== 'blocked') return null
+  return {
+    kind: 'blocker',
+    title: '受阻',
+    body,
+    actions: [
+      { actionId: 'answer', label: '回复', primary: true },
+      { actionId: 'cancel', label: '取消任务', primary: false },
+    ],
+  }
+}
+
+function appendInboxItem(
+  input: TaskReportInput,
+  task: Task,
+  msgId: MessageId,
+  inbox: InboxDraft | null,
+  events: NewDomainEvent[],
+): InboxItemId | null {
+  if (inbox === null) return null
+  const inboxItemId = input.newInboxItemId()
+  const firstLine = input.report.body.split('\n')[0]?.trim() ?? ''
+  const snippet = Array.from(firstLine).slice(0, TITLE_SNIPPET_MAX_CODEPOINTS).join('')
+  events.push({
+    at: input.now,
+    projectId: input.projectId,
+    type: 'inbox.item_added',
+    actor: 'topic',
+    payload: {
+      item: {
+        itemId: inboxItemId,
+        kind: inbox.kind,
+        priority: 'high',
+        title: `${task.taskId} ${inbox.title}：${snippet}`,
+        body: inbox.body,
+        planId: task.planId,
+        taskId: task.taskId,
+        msgId,
+        actions: inbox.actions,
+        createdAt: input.now,
+        resolvedAt: null,
+      },
+    },
+  })
+  return inboxItemId
+}
+
+function reportDisposition(
+  kind: CoworkTaskReportParams['kind'],
+  inboxItemId: InboxItemId | null,
+): CoworkTaskReportResult['disposition'] {
+  if (inboxItemId !== null) return 'inbox'
+  if (kind === 'question' || kind === 'conflict' || kind === 'replan-request') return 'woke_master'
+  return 'recorded'
+}
+
+export function handleTaskReport(input: TaskReportInput): TaskReportOutcome {
+  const { report } = input
+  const { task, assignment } = validateReport(input)
+
+  // 二、事件。
+  const events: NewDomainEvent[] = []
+  const msgId = input.newMsgId()
+  const state: ReportTransitionState = { status: task.status }
+  const transition = createReportTransition(input, task.taskId, events, state)
+
+  events.push(createMessagePostedEvent(input, createReportMessage(input, task, msgId)))
+  events.push(createProgressEvent(input, assignment))
+  applyInitialTransition(state, report.kind, transition)
+
+  const inbox = report.kind === 'done'
+    ? handleDoneReport(input, task, assignment, events, transition)
+    : handleBlockedOrConflictReport(input, state, transition)
 
   // 三、收件箱条目。
-  let inboxItemId: InboxItemId | null = null
-  if (inbox !== null) {
-    inboxItemId = input.newInboxItemId()
-    const firstLine = report.body.split('\n')[0]?.trim() ?? ''
-    const snippet = Array.from(firstLine).slice(0, TITLE_SNIPPET_MAX_CODEPOINTS).join('')
-    events.push({
-      at: now,
-      projectId,
-      type: 'inbox.item_added',
-      actor: 'topic',
-      payload: {
-        item: {
-          itemId: inboxItemId,
-          kind: inbox.kind,
-          priority: 'high',
-          title: `${task.taskId} ${inbox.title}：${snippet}`,
-          body: inbox.body,
-          planId: task.planId,
-          taskId: task.taskId,
-          msgId,
-          actions: inbox.actions,
-          createdAt: now,
-          resolvedAt: null,
-        },
-      },
-    })
-  }
+  const inboxItemId = appendInboxItem(input, task, msgId, inbox, events)
 
   // 四、结果。
-  const disposition: CoworkTaskReportResult['disposition'] = inboxItemId !== null
-    ? 'inbox'
-    : report.kind === 'question' || report.kind === 'conflict' || report.kind === 'replan-request'
-      ? 'woke_master'
-      : 'recorded'
+  const disposition = reportDisposition(report.kind, inboxItemId)
 
   return {
     events,
-    result: { ok: true, msgId, disposition, inboxItemId, taskStatus: status },
+    result: { ok: true, msgId, disposition, inboxItemId, taskStatus: state.status },
     wakeMaster: disposition === 'woke_master',
   }
 }

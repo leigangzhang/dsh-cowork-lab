@@ -342,17 +342,8 @@ export function projectReviews(events: readonly DomainEvent[]): ReviewReport[] {
     : [])
 }
 
-export function studioEntries(input: {
-  readonly plans: Projection
-  readonly workItems: WorkItemProjection
-  readonly assets: StudioAssetProjection
-  readonly decisions?: ReadonlyMap<DecisionId, DecisionRecord>
-  readonly reviews?: readonly ReviewReport[]
-}): StudioEntry[] {
+function decisionEntries(decisions: ReadonlyMap<DecisionId, DecisionRecord>): StudioEntry[] {
   const entries: StudioEntry[] = []
-  const decisions = input.decisions ?? new Map<DecisionId, DecisionRecord>()
-  const decisionWorkItems = new Set([...decisions.values()].map((record) => record.workItemId))
-
   for (const record of decisions.values()) {
     entries.push({
       entryId: `decision:${record.decisionId}`,
@@ -367,12 +358,22 @@ export function studioEntries(input: {
       removable: false,
     })
   }
+  return entries
+}
 
-  for (const item of input.workItems.items.values()) {
+function workItemEntries(
+  plans: Projection,
+  workItems: WorkItemProjection,
+  decisions: ReadonlyMap<DecisionId, DecisionRecord>,
+): StudioEntry[] {
+  const entries: StudioEntry[] = []
+  const decisionWorkItems = new Set([...decisions.values()].map((record) => record.workItemId))
+
+  for (const item of workItems.items.values()) {
     if (decisionWorkItems.has(item.workItemId)) continue
-    const view = workItemView(input.workItems, item.workItemId)
+    const view = workItemView(workItems, item.workItemId)
     if (view === null) continue
-    const task = item.taskId === null ? undefined : input.plans.tasks.get(item.taskId)
+    const task = item.taskId === null ? undefined : plans.tasks.get(item.taskId)
     entries.push({
       entryId: `work-item:${item.workItemId}`,
       category: 'work-item',
@@ -386,8 +387,12 @@ export function studioEntries(input: {
       removable: false,
     })
   }
+  return entries
+}
 
-  for (const proposal of input.plans.proposals.values()) {
+function proposalEntries(plans: Projection): StudioEntry[] {
+  const entries: StudioEntry[] = []
+  for (const proposal of plans.proposals.values()) {
     entries.push({
       entryId: `report:${proposal.proposalId}`,
       category: 'report',
@@ -403,9 +408,13 @@ export function studioEntries(input: {
       removable: false,
     })
   }
+  return entries
+}
 
-  for (const review of input.reviews ?? []) {
-    const task = input.plans.tasks.get(review.taskId)
+function reviewEntries(plans: Projection, reviews: readonly ReviewReport[]): StudioEntry[] {
+  const entries: StudioEntry[] = []
+  for (const review of reviews) {
+    const task = plans.tasks.get(review.taskId)
     if (task === undefined) continue
     // 间隔号的空格照设计稿：主题名的引号后面紧跟间隔号。
     const topic = review.topicName === null ? ' ' : ` · 主题「${review.topicName}」`
@@ -422,9 +431,13 @@ export function studioEntries(input: {
       removable: false,
     })
   }
+  return entries
+}
 
-  for (const asset of input.assets.assets.values()) {
-    const refs = [...input.plans.tasks.values()]
+function assetEntries(plans: Projection, assets: StudioAssetProjection): StudioEntry[] {
+  const entries: StudioEntry[] = []
+  for (const asset of assets.assets.values()) {
+    const refs = [...plans.tasks.values()]
       .filter((task) => task.status !== 'cancelled' && task.contract.inputs.some((ref) => ref.ref === asset.location))
       .map((task) => task.taskId)
       .sort()
@@ -445,6 +458,22 @@ export function studioEntries(input: {
       removable: true,
     })
   }
+  return entries
+}
 
-  return entries.sort(compareEntries)
+export function studioEntries(input: {
+  readonly plans: Projection
+  readonly workItems: WorkItemProjection
+  readonly assets: StudioAssetProjection
+  readonly decisions?: ReadonlyMap<DecisionId, DecisionRecord>
+  readonly reviews?: readonly ReviewReport[]
+}): StudioEntry[] {
+  const decisions = input.decisions ?? new Map<DecisionId, DecisionRecord>()
+  return [
+    ...decisionEntries(decisions),
+    ...workItemEntries(input.plans, input.workItems, decisions),
+    ...proposalEntries(input.plans),
+    ...reviewEntries(input.plans, input.reviews ?? []),
+    ...assetEntries(input.plans, input.assets),
+  ].sort(compareEntries)
 }

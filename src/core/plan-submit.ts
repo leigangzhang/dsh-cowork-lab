@@ -396,29 +396,24 @@ function planSubmitResult(
   }
 }
 
-export async function handlePlanSubmit(
-  caller: ToolCaller,
-  params: CoworkPlanSubmitParams,
-  commands: PatchCommands,
-  proposals?: PlanProposals,
+async function submitWholePlan(
+  params: Extract<CoworkPlanSubmitParams, { readonly kind: 'plan' }>,
+  proposals: PlanProposals | undefined,
 ): Promise<CoworkPlanSubmitResult> {
-  const planId = params.kind === 'plan' ? params.planId : params.patch.planId
-  const access = TOOL_ACCESS.cowork_plan_submit
-  if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
-    return planSubmitResult(false, planId, null, [], '无权调用 cowork_plan_submit')
+  if (proposals === undefined) {
+    return planSubmitResult(false, params.planId, null, [], 'P5 还不支持提交整份计划，请用 cowork_plan import')
   }
+  const outcome = await proposals.submitPlan(params.planId, params.draft)
+  const { ok, summary } = submitSummary(params.planId, outcome)
+  const rev = outcome.status === 'started' || outcome.status === 'awaiting_approval' ? outcome.rev : null
+  const issues = 'issues' in outcome ? outcome.issues : []
+  return planSubmitResult(ok, params.planId, rev, issues, summary)
+}
 
-  if (params.kind === 'plan') {
-    if (proposals === undefined) {
-      return planSubmitResult(false, params.planId, null, [], 'P5 还不支持提交整份计划，请用 cowork_plan import')
-    }
-    const outcome = await proposals.submitPlan(params.planId, params.draft)
-    const { ok, summary } = submitSummary(params.planId, outcome)
-    const rev = outcome.status === 'started' || outcome.status === 'awaiting_approval' ? outcome.rev : null
-    const issues = 'issues' in outcome ? outcome.issues : []
-    return planSubmitResult(ok, params.planId, rev, issues, summary)
-  }
-
+async function submitPatchPlan(
+  params: Extract<CoworkPlanSubmitParams, { readonly kind: 'patch' }>,
+  commands: PatchCommands,
+): Promise<CoworkPlanSubmitResult> {
   let result
   try {
     result = await commands.submitPatch(params.patch, 'planner')
@@ -444,4 +439,19 @@ export async function handlePlanSubmit(
     result.issues,
     `补丁待批准（${result.proposalId ?? ''}），已进收件箱`,
   )
+}
+
+export async function handlePlanSubmit(
+  caller: ToolCaller,
+  params: CoworkPlanSubmitParams,
+  commands: PatchCommands,
+  proposals?: PlanProposals,
+): Promise<CoworkPlanSubmitResult> {
+  const planId = params.kind === 'plan' ? params.planId : params.patch.planId
+  const access = TOOL_ACCESS.cowork_plan_submit
+  if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
+    return planSubmitResult(false, planId, null, [], '无权调用 cowork_plan_submit')
+  }
+  if (params.kind === 'plan') return submitWholePlan(params, proposals)
+  return submitPatchPlan(params, commands)
 }

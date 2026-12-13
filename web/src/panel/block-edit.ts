@@ -185,14 +185,56 @@ function applyLink(source: string, selection: EditorSelection): FormatResult {
   }
 }
 
-function applyBlock(source: string, selection: EditorSelection, format: BlockFormat): FormatResult {
-  const { from, to } = selection
-  const lines = source.split('\n')
-  const fromLine = lineIndexAt(source, from)
-  const toLine = lineIndexAt(source, to > from ? to - 1 : from)
+interface LineColumns {
+  readonly fromLine: number
+  readonly toLine: number
+  readonly fromColumn: number
+  readonly toColumn: number
+}
+
+/** 选区 → 覆盖的行号与相对行首的列。 */
+function selectionLineColumns(source: string, lines: readonly string[], selection: EditorSelection): LineColumns {
+  const fromLine = lineIndexAt(source, selection.from)
+  const toLine = lineIndexAt(source, selection.to > selection.from ? selection.to - 1 : selection.from)
   const starts = lineStarts(lines)
-  const fromColumn = from - starts[fromLine]
-  const toColumn = to - starts[toLine]
+  return {
+    fromLine,
+    toLine,
+    fromColumn: selection.from - starts[fromLine],
+    toColumn: selection.to - starts[toLine],
+  }
+}
+
+/** 每个选中行去掉旧块级标记后加新前缀；有序列表按选中顺序编号。 */
+function addBlockPrefixes(lines: readonly string[], indexes: readonly number[], format: BlockFormat): string[] {
+  const nextLines = [...lines]
+  let orderedNumber = 1
+  for (const index of indexes) {
+    const stripped = stripBlockPrefix(lines[index] ?? '')
+    const prefix = format === 'ordered' ? `${orderedNumber++}. ` : BLOCK_PREFIX[format]
+    nextLines[index] = addPrefix(stripped, prefix)
+  }
+  return nextLines
+}
+
+function removeBlockPrefixes(lines: readonly string[], indexes: readonly number[], format: BlockFormat): string[] {
+  const nextLines = [...lines]
+  for (const index of indexes) nextLines[index] = removeBlockPrefix(lines[index] ?? '', format)
+  return nextLines
+}
+
+/** 行前缀长度变化后，把选区列换算到新行里。 */
+function adjustColumn(oldLine: string, newLine: string, column: number): number {
+  const delta = newLine.length - oldLine.length
+  if (delta === 0) return Math.min(column, newLine.length)
+  const indent = /^\s*/.exec(oldLine)?.[0].length ?? 0
+  if (delta > 0) return Math.min(column + (column >= indent ? delta : 0), newLine.length)
+  return Math.min(column <= indent ? column : Math.max(indent, column + delta), newLine.length)
+}
+
+function applyBlock(source: string, selection: EditorSelection, format: BlockFormat): FormatResult {
+  const lines = source.split('\n')
+  const { fromLine, toLine, fromColumn, toColumn } = selectionLineColumns(source, lines, selection)
 
   const selectedIndexes: number[] = []
   for (let index = fromLine; index <= toLine; index++) {
@@ -201,65 +243,85 @@ function applyBlock(source: string, selection: EditorSelection, format: BlockFor
   if (selectedIndexes.length === 0) return { source, selection }
 
   const allFormatted = selectedIndexes.every((index) => BLOCK_PATTERNS[format].test(lines[index] ?? ''))
-  const nextLines = [...lines]
-  if (allFormatted) {
-    for (const index of selectedIndexes) {
-      nextLines[index] = removeBlockPrefix(lines[index] ?? '', format)
-    }
-  } else {
-    let orderedNumber = 1
-    for (const index of selectedIndexes) {
-      const stripped = stripBlockPrefix(lines[index] ?? '')
-      const prefix = format === 'ordered' ? `${orderedNumber++}. ` : BLOCK_PREFIX[format]
-      nextLines[index] = addPrefix(stripped, prefix)
-    }
-  }
+  const nextLines = allFormatted
+    ? removeBlockPrefixes(lines, selectedIndexes, format)
+    : addBlockPrefixes(lines, selectedIndexes, format)
 
   const nextStarts = lineStarts(nextLines)
-  const adjust = (index: number, column: number): number => {
-    const oldLine = lines[index] ?? ''
-    const newLine = nextLines[index] ?? ''
-    const delta = newLine.length - oldLine.length
-    if (delta === 0) return Math.min(column, newLine.length)
-    const indent = /^\s*/.exec(oldLine)?.[0].length ?? 0
-    if (delta > 0) return Math.min(column + (column >= indent ? delta : 0), newLine.length)
-    return Math.min(column <= indent ? column : Math.max(indent, column + delta), newLine.length)
-  }
   return {
     source: nextLines.join('\n'),
     selection: {
-      from: nextStarts[fromLine] + adjust(fromLine, fromColumn),
-      to: nextStarts[toLine] + adjust(toLine, toColumn),
+      from: nextStarts[fromLine] + adjustColumn(lines[fromLine] ?? '', nextLines[fromLine] ?? '', fromColumn),
+      to: nextStarts[toLine] + adjustColumn(lines[toLine] ?? '', nextLines[toLine] ?? '', toColumn),
     },
   }
 }
 
-/** 在光标处插入图片模板，或在当前行之后插入代码块、表格、分隔线；返回的选区落在要改写的占位上。 */
-function applyInsert(source: string, selection: EditorSelection, format: InsertFormat): FormatResult {
-  const { from, to } = selection
-  const selected = source.slice(from, to)
-  if (format === 'image') {
-    const urlFrom = from + 2 + selected.length + 2
-    return {
-      source: source.slice(0, from) + `![${selected}](url)` + source.slice(to),
-      selection: { from: urlFrom, to: urlFrom + 'url'.length },
-    }
-  }
-  const lineEndAt = source.indexOf('\n', to)
-  const at = format === 'codeblock' && selected !== '' ? from : lineEndAt === -1 ? source.length : lineEndAt
-  const after = format === 'codeblock' && selected !== '' ? to : at
-  const lead = at === 0 ? '' : source.slice(0, at).endsWith('\n\n') ? '' : source.slice(0, at).endsWith('\n') ? '\n' : '\n\n'
-  const body = format === 'codeblock'
-    ? `\`\`\`\n${selected}\n\`\`\``
-    : format === 'table' ? '| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |' : '---'
-  const placeholder = format === 'codeblock' ? { offset: 4, length: selected.length }
-    : format === 'table' ? { offset: 2, length: 3 }
-    : { offset: 3, length: 0 }
+/** 插入点所在行的行尾偏移（行尾没有换行时就是全文末尾）。 */
+function lineEndOffset(source: string, from: number): number {
+  const lineEndAt = source.indexOf('\n', from)
+  return lineEndAt === -1 ? source.length : lineEndAt
+}
+
+/** 插入内容前面的空行：保证与上一行隔开。 */
+function separatorBefore(source: string, at: number): string {
+  if (at === 0) return ''
+  const before = source.slice(0, at)
+  if (before.endsWith('\n\n')) return ''
+  return before.endsWith('\n') ? '\n' : '\n\n'
+}
+
+function insertBlock(
+  source: string,
+  at: number,
+  after: number,
+  body: string,
+  placeholder: { readonly offset: number; readonly length: number },
+): FormatResult {
+  const lead = separatorBefore(source, at)
   const start = at + lead.length + placeholder.offset
   return {
     source: source.slice(0, at) + lead + body + source.slice(after),
     selection: { from: start, to: start + placeholder.length },
   }
+}
+
+function applyInsertImage(source: string, selection: EditorSelection): FormatResult {
+  const { from, to } = selection
+  const selected = source.slice(from, to)
+  const urlFrom = from + 2 + selected.length + 2
+  return {
+    source: source.slice(0, from) + `![${selected}](url)` + source.slice(to),
+    selection: { from: urlFrom, to: urlFrom + 'url'.length },
+  }
+}
+
+function applyInsertCodeblock(source: string, selection: EditorSelection): FormatResult {
+  const { from, to } = selection
+  const selected = source.slice(from, to)
+  if (selected !== '') {
+    return insertBlock(source, from, to, `\`\`\`\n${selected}\n\`\`\``, { offset: 4, length: selected.length })
+  }
+  const at = lineEndOffset(source, to)
+  return insertBlock(source, at, at, '```\n\n```', { offset: 4, length: 0 })
+}
+
+function applyInsertTable(source: string, selection: EditorSelection): FormatResult {
+  const at = lineEndOffset(source, selection.to)
+  return insertBlock(source, at, at, '| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |', { offset: 2, length: 3 })
+}
+
+function applyInsertDivider(source: string, selection: EditorSelection): FormatResult {
+  const at = lineEndOffset(source, selection.to)
+  return insertBlock(source, at, at, '---', { offset: 3, length: 0 })
+}
+
+/** 在光标处插入图片模板，或在当前行之后插入代码块、表格、分隔线；返回的选区落在要改写的占位上。 */
+function applyInsert(source: string, selection: EditorSelection, format: InsertFormat): FormatResult {
+  if (format === 'image') return applyInsertImage(source, selection)
+  if (format === 'codeblock') return applyInsertCodeblock(source, selection)
+  if (format === 'table') return applyInsertTable(source, selection)
+  return applyInsertDivider(source, selection)
 }
 
 /** 段落样式下拉：level 0 是正文，1–3 是标题级别；作用于选区覆盖的行。 */
@@ -294,26 +356,54 @@ const INLINE_SPANS: ReadonlyArray<readonly [InlineFormat, RegExp]> = [
   ['link', /(?<!!)\[[^\]\n]*\]\([^)\n]*\)/g],
 ]
 
-/** 选区所在位置已经是什么格式：工具条据此亮起按钮、显示段落样式。 */
-export function formatStateAt(source: string, selection: EditorSelection): FormatState {
-  assertSelection(source, selection)
-  const lineStart = source.lastIndexOf('\n', selection.from - 1) + 1
-  const lineEndAt = source.indexOf('\n', selection.from)
-  const line = source.slice(selection.from === 0 ? 0 : lineStart, lineEndAt === -1 ? source.length : lineEndAt)
+const BLOCK_FORMATS_IN_LINE = ['bullet', 'ordered', 'task', 'quote'] as const
+
+/** 偏移所在的整行与列（行不含换行）。 */
+function lineAt(source: string, from: number): { readonly line: string; readonly column: number } {
+  const lineStart = source.lastIndexOf('\n', from - 1) + 1
+  const lineEndAt = source.indexOf('\n', from)
+  const start = from === 0 ? 0 : lineStart
+  return {
+    line: source.slice(start, lineEndAt === -1 ? source.length : lineEndAt),
+    column: from - start,
+  }
+}
+
+/** 行首的列表 / 引用标记。 */
+function blockFormatsIn(line: string): Set<MarkdownFormat> {
   const active = new Set<MarkdownFormat>()
-  for (const format of ['bullet', 'ordered', 'task', 'quote'] as const) {
+  for (const format of BLOCK_FORMATS_IN_LINE) {
     if (BLOCK_PATTERNS[format].test(line)) active.add(format)
   }
-  const column = selection.from - (selection.from === 0 ? 0 : lineStart)
-  const width = selection.to - selection.from
+  return active
+}
+
+/** 选区覆盖的行内格式；空选区只认光标所在位置。 */
+function inlineFormatsIn(line: string, column: number, width: number): MarkdownFormat[] {
+  const formats: MarkdownFormat[] = []
+  const padding = width === 0 ? 0 : 1
   for (const [format, pattern] of INLINE_SPANS) {
     for (const match of line.matchAll(pattern)) {
-      if (match.index < column + (width === 0 ? 0 : 1) && column + width < match.index + match[0].length + (width === 0 ? 0 : 1)) {
-        active.add(format)
+      if (match.index < column + padding && column + width < match.index + match[0].length + padding) {
+        formats.push(format)
       }
     }
   }
-  return { heading: /^\s*(#{1,6})\s/.exec(line)?.[1]?.length ?? 0, active }
+  return formats
+}
+
+/** 标题级别；不是标题为 0。 */
+function headingLevel(line: string): number {
+  return /^\s*(#{1,6})\s/.exec(line)?.[1]?.length ?? 0
+}
+
+/** 选区所在位置已经是什么格式：工具条据此亮起按钮、显示段落样式。 */
+export function formatStateAt(source: string, selection: EditorSelection): FormatState {
+  assertSelection(source, selection)
+  const { line, column } = lineAt(source, selection.from)
+  const active = blockFormatsIn(line)
+  for (const format of inlineFormatsIn(line, column, selection.to - selection.from)) active.add(format)
+  return { heading: headingLevel(line), active }
 }
 
 export function applyFormat(source: string, selection: EditorSelection, format: MarkdownFormat): FormatResult {

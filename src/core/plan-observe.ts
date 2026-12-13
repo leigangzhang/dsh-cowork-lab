@@ -134,12 +134,11 @@ export interface PlanShape {
   readonly tasks: readonly Task[]
 }
 
-export function taskPredecessors(input: PlanShape): Map<TaskId, readonly Predecessor[]> {
-  const { features, tasks } = input
-  const tasksById = new Map(tasks.map((task) => [task.taskId, task]))
-  const featuresById = new Map(features.map((feature) => [feature.featureId, feature]))
-
-  // Feature 的末端任务：本 Feature 的任务里，没有被同 Feature 的其他任务依赖的，按任务顺序。
+/** 记录每个 Feature 内部被同 Feature 任务依赖的任务，用于算末端任务。 */
+function collectDependedWithinFeature(
+  tasks: readonly Task[],
+  tasksById: ReadonlyMap<TaskId, Task>,
+): Map<FeatureId, Set<TaskId>> {
   const dependedWithinFeature = new Map<FeatureId, Set<TaskId>>()
   for (const task of tasks) {
     const depended = dependedWithinFeature.get(task.featureId) ?? new Set<TaskId>()
@@ -149,6 +148,15 @@ export function taskPredecessors(input: PlanShape): Map<TaskId, readonly Predece
     }
     dependedWithinFeature.set(task.featureId, depended)
   }
+  return dependedWithinFeature
+}
+
+/** Feature 的末端任务：本 Feature 的任务里，没有被同 Feature 的其他任务依赖的，按任务顺序。 */
+function featureEndpointTasks(
+  features: readonly Feature[],
+  tasks: readonly Task[],
+  dependedWithinFeature: ReadonlyMap<FeatureId, ReadonlySet<TaskId>>,
+): Map<FeatureId, TaskId[]> {
   const endpointsByFeature = new Map<FeatureId, TaskId[]>()
   for (const feature of features) endpointsByFeature.set(feature.featureId, [])
   for (const task of tasks) {
@@ -157,30 +165,61 @@ export function taskPredecessors(input: PlanShape): Map<TaskId, readonly Predece
     if (dependedWithinFeature.get(task.featureId)?.has(task.taskId) === true) continue
     endpoints.push(task.taskId)
   }
+  return endpointsByFeature
+}
+
+/** 任务是所属 Feature 的入口时，上游 Feature 的末端任务（未去重）。 */
+function featureEntryPredecessors(
+  task: Task,
+  featuresById: ReadonlyMap<FeatureId, Feature>,
+  endpointsByFeature: ReadonlyMap<FeatureId, readonly TaskId[]>,
+): Predecessor[] {
+  const feature = featuresById.get(task.featureId)
+  if (feature === undefined) return []
+  const list: Predecessor[] = []
+  for (const upstreamId of feature.dependsOn) {
+    if (!featuresById.has(upstreamId)) continue
+    for (const endpoint of endpointsByFeature.get(upstreamId) ?? []) {
+      list.push({ taskId: endpoint, via: 'feature' })
+    }
+  }
+  return list
+}
+
+/** 任务自己的 dependsOn 里存在于 tasks 的前驱，按 dependsOn 顺序。 */
+function taskDependencyPredecessors(
+  task: Task,
+  tasksById: ReadonlyMap<TaskId, Task>,
+): Predecessor[] {
+  return task.dependsOn
+    .filter((dependency) => tasksById.has(dependency))
+    .map((dependency) => ({ taskId: dependency, via: 'task' as const }))
+}
+
+export function taskPredecessors(input: PlanShape): Map<TaskId, readonly Predecessor[]> {
+  const { features, tasks } = input
+  const tasksById = new Map(tasks.map((task) => [task.taskId, task]))
+  const featuresById = new Map(features.map((feature) => [feature.featureId, feature]))
+  const endpointsByFeature = featureEndpointTasks(
+    features,
+    tasks,
+    collectDependedWithinFeature(tasks, tasksById),
+  )
 
   const predecessors = new Map<TaskId, readonly Predecessor[]>()
   for (const task of tasks) {
-    const list: Predecessor[] = []
-    const seen = new Set<TaskId>()
-    for (const dependency of task.dependsOn) {
-      if (!tasksById.has(dependency)) continue
-      list.push({ taskId: dependency, via: 'task' })
-      seen.add(dependency)
-    }
+    const list = taskDependencyPredecessors(task, tasksById)
+    const seen = new Set(list.map((predecessor) => predecessor.taskId))
 
     // 没有同 Feature 的任务前驱时，本任务是 Feature 入口，接上游 Feature 的末端任务。
     const hasSameFeaturePredecessor = list.some(
       (predecessor) => tasksById.get(predecessor.taskId)?.featureId === task.featureId,
     )
-    const feature = featuresById.get(task.featureId)
-    if (!hasSameFeaturePredecessor && feature !== undefined) {
-      for (const upstreamId of feature.dependsOn) {
-        if (!featuresById.has(upstreamId)) continue
-        for (const endpoint of endpointsByFeature.get(upstreamId) ?? []) {
-          if (seen.has(endpoint)) continue
-          list.push({ taskId: endpoint, via: 'feature' })
-          seen.add(endpoint)
-        }
+    if (!hasSameFeaturePredecessor) {
+      for (const predecessor of featureEntryPredecessors(task, featuresById, endpointsByFeature)) {
+        if (seen.has(predecessor.taskId)) continue
+        list.push(predecessor)
+        seen.add(predecessor.taskId)
       }
     }
     predecessors.set(task.taskId, list)
@@ -352,13 +391,79 @@ function taskTiming(task: Task, assignments: readonly Assignment[]): TaskTiming 
   return { assignments: own, dispatchedAt, finishedAt, last: own.at(-1) ?? null }
 }
 
+type TaskCountKey = Exclude<keyof PlanCounts, 'total'>
+type MutablePlanCounts = { -readonly [K in keyof PlanCounts]: number }
+
+/** 任务状态到 counts 分组的映射；每个状态恰好落在一组。 */
+const COUNT_KEY_BY_STATUS: Record<TaskStatus, TaskCountKey> = {
+  pending: 'waiting',
+  ready: 'waiting',
+  reserved: 'active',
+  dispatched: 'active',
+  running: 'active',
+  reported: 'review',
+  in_review: 'review',
+  merge_ready: 'review',
+  blocked: 'attention',
+  suspect: 'attention',
+  replanning: 'attention',
+  done: 'done',
+  cancelled: 'cancelled',
+}
+
+function countTaskStatus(counts: MutablePlanCounts, status: TaskStatus): void {
+  counts[COUNT_KEY_BY_STATUS[status]] += 1
+}
+
+/** 第四节：各 assignment 的活跃分钟之和；没有派发过的 assignment 时为 null。 */
+function assignmentsActiveMinutes(
+  assignments: readonly Assignment[],
+  now: IsoTime,
+  suspensions: readonly Suspension[],
+): number | null {
+  let total: number | null = null
+  for (const assignment of assignments) {
+    if (assignment.dispatchedAt === null) continue
+    total = (total ?? 0) + activeMinutes(assignment.dispatchedAt, assignment.releasedAt ?? now, suspensions)
+  }
+  return total
+}
+
+/** 第四节：tokensAtStart / tokensAtEnd 都齐全的 assignment 的 token 差之和；没有这样的为 null。 */
+function assignmentsTokens(assignments: readonly Assignment[]): number | null {
+  let total: number | null = null
+  for (const assignment of assignments) {
+    if (assignment.tokensAtStart === null || assignment.tokensAtEnd === null) continue
+    total = (total ?? 0) + Math.max(0, assignment.tokensAtEnd - assignment.tokensAtStart)
+  }
+  return total
+}
+
+function earliestTime(current: IsoTime | null, candidate: IsoTime | null): IsoTime | null {
+  if (current === null) return candidate
+  if (candidate === null) return current
+  return Date.parse(candidate) < Date.parse(current) ? candidate : current
+}
+
+/** done / cancelled 计划：各任务最晚的 finishedAt；都没有时用 now。 */
+function latestFinishedAt(observations: readonly TaskObservation[], now: IsoTime): IsoTime {
+  let latest: IsoTime | null = null
+  for (const observation of observations) {
+    if (observation.finishedAt === null) continue
+    if (latest === null || Date.parse(observation.finishedAt) > Date.parse(latest)) {
+      latest = observation.finishedAt
+    }
+  }
+  return latest ?? now
+}
+
 export function observePlan(input: ObservePlanInput): PlanObservation {
   const planId = input.plan.planId
   const tasks = input.tasks.filter((task) => task.planId === planId)
   const taskIds = new Set(tasks.map((task) => task.taskId))
   const assignments = input.assignments.filter((assignment) => taskIds.has(assignment.taskId))
 
-  const counts = {
+  const counts: MutablePlanCounts = {
     total: tasks.length,
     waiting: 0,
     active: 0,
@@ -373,60 +478,13 @@ export function observePlan(input: ObservePlanInput): PlanObservation {
 
   const observedTasks: TaskObservation[] = tasks.map((task) => {
     const timing = taskTiming(task, assignments)
+    const active = assignmentsActiveMinutes(timing.assignments, input.now, input.suspensions)
+    const tokens = assignmentsTokens(timing.assignments)
 
-    let active: number | null = null
-    for (const assignment of timing.assignments) {
-      if (assignment.dispatchedAt === null) continue
-      const minutes = activeMinutes(
-        assignment.dispatchedAt,
-        assignment.releasedAt ?? input.now,
-        input.suspensions,
-      )
-      active = (active ?? 0) + minutes
-    }
-
-    let tokens: number | null = null
-    for (const assignment of timing.assignments) {
-      if (assignment.tokensAtStart === null || assignment.tokensAtEnd === null) continue
-      tokens = (tokens ?? 0) + Math.max(0, assignment.tokensAtEnd - assignment.tokensAtStart)
-    }
-
-    switch (task.status) {
-      case 'pending':
-      case 'ready':
-        counts.waiting += 1
-        break
-      case 'reserved':
-      case 'dispatched':
-      case 'running':
-        counts.active += 1
-        break
-      case 'reported':
-      case 'in_review':
-      case 'merge_ready':
-        counts.review += 1
-        break
-      case 'blocked':
-      case 'suspect':
-      case 'replanning':
-        counts.attention += 1
-        break
-      case 'done':
-        counts.done += 1
-        break
-      case 'cancelled':
-        counts.cancelled += 1
-        break
-    }
-
+    countTaskStatus(counts, task.status)
     tokensUsed += tokens ?? 0
     if (task.status !== 'cancelled') tokensEstimated += task.contract.estimate.tokens
-    if (
-      timing.dispatchedAt !== null
-      && (startedAt === null || Date.parse(timing.dispatchedAt) < Date.parse(startedAt))
-    ) {
-      startedAt = timing.dispatchedAt
-    }
+    startedAt = earliestTime(startedAt, timing.dispatchedAt)
 
     return {
       taskId: task.taskId,
@@ -448,19 +506,10 @@ export function observePlan(input: ObservePlanInput): PlanObservation {
 
   let activeMinutesTotal: number | null = null
   if (startedAt !== null) {
-    let end = input.now
-    if (input.plan.status === 'done' || input.plan.status === 'cancelled') {
-      let finishedAt: IsoTime | null = null
-      for (const observation of observedTasks) {
-        if (
-          observation.finishedAt !== null
-          && (finishedAt === null || Date.parse(observation.finishedAt) > Date.parse(finishedAt))
-        ) {
-          finishedAt = observation.finishedAt
-        }
-      }
-      end = finishedAt ?? input.now
-    }
+    const end =
+      input.plan.status === 'done' || input.plan.status === 'cancelled'
+        ? latestFinishedAt(observedTasks, input.now)
+        : input.now
     activeMinutesTotal = activeMinutes(startedAt, end, input.suspensions)
   }
 
@@ -514,43 +563,100 @@ interface GanttComputed {
   readonly expectedEnd: IsoTime | null
 }
 
+interface GanttContext {
+  readonly now: IsoTime
+  readonly assignments: readonly Assignment[]
+  readonly predecessors: ReadonlyMap<TaskId, readonly Predecessor[]>
+  readonly tasksById: ReadonlyMap<TaskId, Task>
+  readonly computedByTaskId: Map<TaskId, GanttComputed>
+}
+
+type GanttComputer = (task: Task) => GanttComputed
+
+function taskDurationMs(task: Task): number {
+  return taskEstimateMinutes(task.contract.estimate) * MINUTE_MS
+}
+
+function completedTaskComputation(status: 'done' | 'cancelled', timing: TaskTiming): GanttComputed {
+  const start = timing.dispatchedAt
+  const end = start === null ? null : timing.finishedAt ?? start
+  return {
+    bar: start === null || end === null ? null : { kind: status, start, end },
+    expectedEnd: end,
+  }
+}
+
+function activeTaskComputation(dispatchedAt: IsoTime, task: Task, now: IsoTime): GanttComputed {
+  return {
+    bar: { kind: 'active', start: dispatchedAt, end: now },
+    expectedEnd: isoFromMs(Math.max(Date.parse(now), Date.parse(dispatchedAt) + taskDurationMs(task))),
+  }
+}
+
+/** 没派发过：从现在和各前驱的 expectedEnd 里取最晚，再加估时。 */
+function estimatedTaskComputation(context: GanttContext, task: Task, compute: GanttComputer): GanttComputed {
+  let start = Date.parse(context.now)
+  for (const predecessor of context.predecessors.get(task.taskId) ?? []) {
+    const upstream = context.tasksById.get(predecessor.taskId)
+    if (upstream === undefined) continue
+    const upstreamEnd = compute(upstream).expectedEnd
+    if (upstreamEnd !== null) start = Math.max(start, Date.parse(upstreamEnd))
+  }
+  const end = start + taskDurationMs(task)
+  return {
+    bar: { kind: 'estimated', start: isoFromMs(start), end: isoFromMs(end) },
+    expectedEnd: isoFromMs(end),
+  }
+}
+
+function computeGanttTask(context: GanttContext, task: Task, compute: GanttComputer): GanttComputed {
+  const timing = taskTiming(task, context.assignments)
+  if (task.status === 'done' || task.status === 'cancelled') return completedTaskComputation(task.status, timing)
+  if (timing.dispatchedAt !== null) return activeTaskComputation(timing.dispatchedAt, task, context.now)
+  return estimatedTaskComputation(context, task, compute)
+}
+
+function minTime(current: number | null, candidate: IsoTime): number {
+  const parsed = Date.parse(candidate)
+  return current === null ? parsed : Math.min(current, parsed)
+}
+
+function maxTime(current: number | null, candidate: IsoTime): number {
+  const parsed = Date.parse(candidate)
+  return current === null ? parsed : Math.max(current, parsed)
+}
+
+/** 所有 bar.start 的最小值、bar.end 与 expectedEnd 的最大值；没有任何 bar 时 from = to = now。 */
+function ganttBounds(rows: readonly GanttRow[], now: IsoTime): Pick<GanttLayout, 'from' | 'to'> {
+  let from: number | null = null
+  let to: number | null = null
+  for (const row of rows) {
+    if (row.bar !== null) {
+      from = minTime(from, row.bar.start)
+      to = maxTime(to, row.bar.end)
+    }
+    if (row.expectedEnd !== null) to = maxTime(to, row.expectedEnd)
+  }
+
+  if (from === null || to === null) return { from: now, to: now }
+  return { from: isoFromMs(from), to: isoFromMs(to) }
+}
+
 export function ganttLayout(input: GanttInput): GanttLayout {
-  const predecessors = taskPredecessors(input)
-  const tasksById = new Map(input.tasks.map((task) => [task.taskId, task]))
-  const computedByTaskId = new Map<TaskId, GanttComputed>()
+  const context: GanttContext = {
+    now: input.now,
+    assignments: input.assignments,
+    predecessors: taskPredecessors(input),
+    tasksById: new Map(input.tasks.map((task) => [task.taskId, task])),
+    computedByTaskId: new Map<TaskId, GanttComputed>(),
+  }
 
   // 估位依赖前驱的 expectedEnd，按需要递归算（任务顺序不一定是拓扑序）。
-  const compute = (task: Task): GanttComputed => {
-    const cached = computedByTaskId.get(task.taskId)
+  const compute: GanttComputer = (task) => {
+    const cached = context.computedByTaskId.get(task.taskId)
     if (cached !== undefined) return cached
-
-    const timing = taskTiming(task, input.assignments)
-    const durationMs = taskEstimateMinutes(task.contract.estimate) * MINUTE_MS
-    let result: GanttComputed
-    if (task.status === 'done' || task.status === 'cancelled') {
-      const start = timing.dispatchedAt
-      const end = start === null ? null : timing.finishedAt ?? start
-      result = { bar: start === null || end === null ? null : { kind: task.status, start, end }, expectedEnd: end }
-    } else if (timing.dispatchedAt !== null) {
-      result = {
-        bar: { kind: 'active', start: timing.dispatchedAt, end: input.now },
-        expectedEnd: isoFromMs(Math.max(Date.parse(input.now), Date.parse(timing.dispatchedAt) + durationMs)),
-      }
-    } else {
-      let start = Date.parse(input.now)
-      for (const predecessor of predecessors.get(task.taskId) ?? []) {
-        const upstream = tasksById.get(predecessor.taskId)
-        if (upstream === undefined) continue
-        const upstreamEnd = compute(upstream).expectedEnd
-        if (upstreamEnd !== null) start = Math.max(start, Date.parse(upstreamEnd))
-      }
-      const end = start + durationMs
-      result = {
-        bar: { kind: 'estimated', start: isoFromMs(start), end: isoFromMs(end) },
-        expectedEnd: isoFromMs(end),
-      }
-    }
-    computedByTaskId.set(task.taskId, result)
+    const result = computeGanttTask(context, task, compute)
+    context.computedByTaskId.set(task.taskId, result)
     return result
   }
 
@@ -566,19 +672,5 @@ export function ganttLayout(input: GanttInput): GanttLayout {
     }
   })
 
-  let from: number | null = null
-  let to: number | null = null
-  for (const row of rows) {
-    if (row.bar !== null) {
-      const start = Date.parse(row.bar.start)
-      from = from === null ? start : Math.min(from, start)
-      to = to === null ? Date.parse(row.bar.end) : Math.max(to, Date.parse(row.bar.end))
-    }
-    if (row.expectedEnd !== null) {
-      to = to === null ? Date.parse(row.expectedEnd) : Math.max(to, Date.parse(row.expectedEnd))
-    }
-  }
-
-  if (from === null || to === null) return { from: input.now, to: input.now, rows }
-  return { from: isoFromMs(from), to: isoFromMs(to), rows }
+  return { ...ganttBounds(rows, input.now), rows }
 }

@@ -5,6 +5,7 @@
  */
 import type { ReactElement } from 'react'
 import type { CanvasScene } from '../../../src/core/index.ts'
+import type { CanvasElement } from '../../../src/protocol/index.ts'
 import { elementPoints, numberField } from './canvas-geometry.ts'
 
 export interface ThumbShape {
@@ -34,57 +35,120 @@ export interface ThumbnailModel {
 
 const LINEAR = new Set(['arrow', 'line', 'freedraw'])
 
+interface ElementBox {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly angle: number
+}
+
+interface Bounds {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+function emptyBounds(): Bounds {
+  return {
+    minX: Number.POSITIVE_INFINITY,
+    minY: Number.POSITIVE_INFINITY,
+    maxX: Number.NEGATIVE_INFINITY,
+    maxY: Number.NEGATIVE_INFINITY,
+  }
+}
+
+function extendBounds(bounds: Bounds, x: number, y: number): void {
+  bounds.minX = Math.min(bounds.minX, x)
+  bounds.minY = Math.min(bounds.minY, y)
+  bounds.maxX = Math.max(bounds.maxX, x)
+  bounds.maxY = Math.max(bounds.maxY, y)
+}
+
+function elementBox(element: CanvasElement): ElementBox | null {
+  const x = numberField(element, 'x')
+  const y = numberField(element, 'y')
+  const width = numberField(element, 'width')
+  const height = numberField(element, 'height')
+  if (x === null || y === null || width === null || height === null) return null
+  return { x, y, width, height, angle: numberField(element, 'angle') ?? 0 }
+}
+
+function collectTextElement(box: ElementBox, element: CanvasElement, bounds: Bounds, labels: ThumbLabel[], labelChars: number): void {
+  const text = element['text']
+  if (typeof text !== 'string' || text === '') return
+  labels.push({ x: box.x, y: box.y + Math.min(Math.abs(box.height), 20), text: text.replace(/\s+/g, ' ').slice(0, labelChars) })
+  extendBounds(bounds, box.x, box.y)
+  extendBounds(bounds, box.x + Math.abs(box.width), box.y + Math.abs(box.height))
+}
+
+function collectLinearElement(
+  box: ElementBox,
+  element: CanvasElement,
+  type: string,
+  bounds: Bounds,
+  shapes: ThumbShape[],
+): void {
+  const points = elementPoints(element)
+  if (points.length < 2) return
+  for (const [px, py] of points) extendBounds(bounds, box.x + px, box.y + py)
+  shapes.push({
+    kind: 'line',
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height,
+    angle: box.angle,
+    points,
+    arrow: type === 'arrow',
+  })
+}
+
+function collectShapeElement(
+  box: ElementBox,
+  element: CanvasElement,
+  type: unknown,
+  bounds: Bounds,
+  shapes: ThumbShape[],
+  labels: ThumbLabel[],
+  labelChars: number,
+): void {
+  const width = Math.abs(box.width)
+  const height = Math.abs(box.height)
+  const kind = type === 'ellipse' ? 'ellipse' : type === 'diamond' ? 'diamond' : 'rect'
+  shapes.push({ kind, x: box.x, y: box.y, width, height, angle: box.angle, points: [], arrow: false })
+  extendBounds(bounds, box.x, box.y)
+  extendBounds(bounds, box.x + width, box.y + height)
+  const text = element['text']
+  if (typeof text === 'string' && text !== '') {
+    labels.push({ x: box.x + 4, y: box.y + Math.min(height, 20), text: text.slice(0, labelChars) })
+  }
+}
+
 export function thumbnailModel(scene: CanvasScene, labelChars = 30): ThumbnailModel {
   const shapes: ThumbShape[] = []
   const labels: ThumbLabel[] = []
-  let minX = Number.POSITIVE_INFINITY
-  let minY = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let maxY = Number.NEGATIVE_INFINITY
-  const extend = (x: number, y: number): void => {
-    minX = Math.min(minX, x)
-    minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x)
-    maxY = Math.max(maxY, y)
-  }
+  const bounds = emptyBounds()
   for (const element of scene.elements) {
     if (element['isDeleted'] === true) continue
-    const x = numberField(element, 'x')
-    const y = numberField(element, 'y')
-    const width = numberField(element, 'width')
-    const height = numberField(element, 'height')
-    if (x === null || y === null || width === null || height === null) continue
+    const box = elementBox(element)
+    if (box === null) continue
     const type = element['type']
-    const angle = numberField(element, 'angle') ?? 0
-    const text = element['text']
     if (type === 'text') {
-      if (typeof text === 'string' && text !== '') {
-        labels.push({ x, y: y + Math.min(Math.abs(height), 20), text: text.replace(/\s+/g, ' ').slice(0, labelChars) })
-        extend(x, y)
-        extend(x + Math.abs(width), y + Math.abs(height))
-      }
+      collectTextElement(box, element, bounds, labels, labelChars)
       continue
     }
     if (typeof type === 'string' && LINEAR.has(type)) {
-      const points = elementPoints(element)
-      if (points.length < 2) continue
-      for (const [px, py] of points) extend(x + px, y + py)
-      shapes.push({ kind: 'line', x, y, width, height, angle, points, arrow: type === 'arrow' })
+      collectLinearElement(box, element, type, bounds, shapes)
       continue
     }
-    const box = { x, y, width: Math.abs(width), height: Math.abs(height) }
-    const kind = type === 'ellipse' ? 'ellipse' : type === 'diamond' ? 'diamond' : 'rect'
-    shapes.push({ kind, ...box, angle, points: [], arrow: false })
-    extend(box.x, box.y)
-    extend(box.x + box.width, box.y + box.height)
-    if (typeof text === 'string' && text !== '') {
-      labels.push({ x: box.x + 4, y: box.y + Math.min(box.height, 20), text: text.slice(0, labelChars) })
-    }
+    collectShapeElement(box, element, type, bounds, shapes, labels, labelChars)
   }
   if (shapes.length === 0 && labels.length === 0) return { viewBox: '0 0 320 200', shapes: [], labels: [] }
   const padding = 16
   return {
-    viewBox: `${minX - padding} ${minY - padding} ${Math.max(1, maxX - minX + padding * 2)} ${Math.max(1, maxY - minY + padding * 2)}`,
+    viewBox: `${bounds.minX - padding} ${bounds.minY - padding} ${Math.max(1, bounds.maxX - bounds.minX + padding * 2)} ${Math.max(1, bounds.maxY - bounds.minY + padding * 2)}`,
     shapes,
     labels,
   }

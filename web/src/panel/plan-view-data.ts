@@ -130,6 +130,66 @@ export function computeCriticalPath(
   return path.reverse()
 }
 
+/** 本计划的最新一份待批准补丁提案。 */
+function latestOpenProposal(projection: Projection, planId: PlanId): PatchProposal | null {
+  const open = [...projection.proposals.values()].filter(
+    (proposal) => proposal.planId === planId && proposal.status === 'open',
+  )
+  return open[open.length - 1] ?? null
+}
+
+interface PendingInboxIndex {
+  readonly byTask: ReadonlyMap<TaskId, InboxItem>
+  readonly countByTask: ReadonlyMap<TaskId, number>
+}
+
+/** 按任务索引未处理收件箱：每个任务取优先级最高、最早的一条，并计数。 */
+function indexPendingInbox(projection: Projection, taskIds: ReadonlySet<TaskId>): PendingInboxIndex {
+  const byTask = new Map<TaskId, InboxItem>()
+  const countByTask = new Map<TaskId, number>()
+  const openInbox = [...projection.inbox.values()]
+    .filter((item) => item.resolvedAt === null && item.taskId !== null && taskIds.has(item.taskId))
+    .sort(
+      (a, b) =>
+        PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
+        || Date.parse(a.createdAt) - Date.parse(b.createdAt),
+    )
+  for (const item of openInbox) {
+    if (item.taskId !== null) countByTask.set(item.taskId, (countByTask.get(item.taskId) ?? 0) + 1)
+    if (item.taskId !== null && !byTask.has(item.taskId)) {
+      byTask.set(item.taskId, item)
+    }
+  }
+  return { byTask, countByTask }
+}
+
+/** Feature.topicId → 运行态主题；没有 runtime 时为空。 */
+function topicIndexForFeatures(
+  runtime: RuntimeView | null,
+  features: readonly Feature[],
+): ReadonlyMap<FeatureId, TopicView> {
+  const topicByFeature = new Map<FeatureId, TopicView>()
+  if (runtime === null) return topicByFeature
+  const topicById = new Map(runtime.topics.map((topic) => [topic.topicId, topic]))
+  for (const feature of features) {
+    if (feature.topicId === null) continue
+    const topic = topicById.get(feature.topicId)
+    if (topic !== undefined) topicByFeature.set(feature.featureId, topic)
+  }
+  return topicByFeature
+}
+
+/** 有任务条时取甘特结束时间。 */
+function estimateFinishAt(
+  now: IsoTime,
+  features: readonly Feature[],
+  tasks: readonly Task[],
+  assignments: readonly Assignment[],
+): IsoTime | null {
+  const gantt = ganttLayout({ now, features, tasks, assignments })
+  return gantt.rows.some((row) => row.bar !== null) ? gantt.to : null
+}
+
 export function planViewData(
   projection: Projection,
   planId: PlanId,
@@ -145,41 +205,10 @@ export function planViewData(
   const taskIds = new Set(tasks.map((task) => task.taskId))
   const assignments = [...projection.assignments.values()].filter((assignment) => taskIds.has(assignment.taskId))
   const observation = observePlan({ now, plan, features, tasks, assignments, suspensions })
-  const open = [...projection.proposals.values()].filter(
-    (proposal) => proposal.planId === planId && proposal.status === 'open',
-  )
-  const proposal = open[open.length - 1] ?? null
-
-  const pendingInboxByTask = new Map<TaskId, InboxItem>()
-  const openInbox = [...projection.inbox.values()]
-    .filter((item) => item.resolvedAt === null && item.taskId !== null && taskIds.has(item.taskId))
-    .sort(
-      (a, b) =>
-        PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]
-        || Date.parse(a.createdAt) - Date.parse(b.createdAt),
-    )
-  const pendingInboxCountByTask = new Map<TaskId, number>()
-  for (const item of openInbox) {
-    if (item.taskId !== null) pendingInboxCountByTask.set(item.taskId, (pendingInboxCountByTask.get(item.taskId) ?? 0) + 1)
-    if (item.taskId !== null && !pendingInboxByTask.has(item.taskId)) {
-      pendingInboxByTask.set(item.taskId, item)
-    }
-  }
-
+  const pending = indexPendingInbox(projection, taskIds)
   const criticalPath = computeCriticalPath(features, tasks, observation)
-  const gantt = ganttLayout({ now, features, tasks, assignments })
-  const hasBars = gantt.rows.some((row) => row.bar !== null)
-  const estimatedFinishAt = hasBars ? gantt.to : null
-
-  const topicByFeature = new Map<FeatureId, TopicView>()
-  if (runtime !== null) {
-    const topicById = new Map(runtime.topics.map((topic) => [topic.topicId, topic]))
-    for (const feature of features) {
-      if (feature.topicId === null) continue
-      const topic = topicById.get(feature.topicId)
-      if (topic !== undefined) topicByFeature.set(feature.featureId, topic)
-    }
-  }
+  const estimatedFinishAt = estimateFinishAt(now, features, tasks, assignments)
+  const topicByFeature = topicIndexForFeatures(runtime, features)
 
   return {
     plan,
@@ -188,9 +217,9 @@ export function planViewData(
     assignments,
     now,
     observation,
-    proposal,
-    pendingInboxByTask,
-    pendingInboxCountByTask,
+    proposal: latestOpenProposal(projection, planId),
+    pendingInboxByTask: pending.byTask,
+    pendingInboxCountByTask: pending.countByTask,
     criticalPath,
     estimatedFinishAt,
     topicByFeature,

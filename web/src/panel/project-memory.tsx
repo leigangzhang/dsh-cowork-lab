@@ -21,6 +21,7 @@ import type {
   PolicyCheck,
   ProjectMemoryView,
   RuleView,
+  RunParamRule,
 } from '../../../src/protocol/index.ts'
 import {
   DECISION_CLASS_NAMES,
@@ -93,6 +94,44 @@ interface OrderedRule {
   readonly ordinal: number
 }
 
+/** 规则来源文案：用户 / 面板 / 计划草稿。 */
+function ruleSourceText(rule: RuleView, ordinal: number, plan: Plan | undefined, utcOffsetMinutes: number): string {
+  if (rule.source.kind === 'user') {
+    return `r${ordinal} · 来自你 · 主会话 ${formatClock(rule.policy.createdAt, utcOffsetMinutes)}`
+  }
+  if (rule.source.kind === 'panel') return `r${ordinal} · 来自你在项目记忆`
+  // rule.rev 是规则加入时的 plan 版本（每次 policy 变化 plan.rev 与 policiesRev 同步 +1）；
+  // 随计划草稿来的规则没有 add 事件，退回当前 plan.rev。
+  return `r${ordinal} · 来自计划 v${rule.rev > 0 ? rule.rev : plan?.rev ?? 1}`
+}
+
+/** 卡片悬停说明：创建时间、强制方式、送达、机械检查、原话。 */
+function ruleMetaTitle(
+  rule: RuleView,
+  enforced: boolean,
+  check: string | null,
+  showDelivery: boolean,
+): string {
+  return [
+    `创建于 ${formatUtc(rule.policy.createdAt)}`,
+    enforced ? `强制方式：${enforcedByLabel(rule.policy.enforcedBy ?? '')}` : null,
+    showDelivery ? `送达 ${rule.delivered}/${rule.inFlight} 个在跑会话` : null,
+    check,
+    rule.source.kind === 'user' && rule.source.quote !== null ? `原话：「${rule.source.quote}」` : null,
+  ].filter((line) => line !== null).join('\n')
+}
+
+/** 规则区共用：视图、计划索引与三个可选入口。 */
+interface MemoryContext {
+  readonly memory: ProjectMemoryView
+  readonly planById: ReadonlyMap<string, Plan>
+  readonly latestPoliciesRev: number
+  readonly utcOffsetMinutes: number
+  readonly onAddRule?: (text: string) => Promise<boolean>
+  readonly onOpenRunParams?: () => void
+  readonly onOpenMasterSession?: () => void
+}
+
 export function ProjectMemory({
   plans,
   memory,
@@ -106,10 +145,6 @@ export function ProjectMemory({
   utcOffsetMinutes = 0,
 }: ProjectMemoryProps): ReactElement {
   const planById = new Map(plans.map((plan) => [plan.planId, plan]))
-  // 视图里按 createdAt 升序；设计稿新的在前，序号仍按加入顺序 r1、r2…
-  const orderedRules: readonly OrderedRule[] = memory.rules
-    .map((rule, index) => ({ rule, ordinal: index + 1 }))
-    .reverse()
   const counts: Readonly<Record<MemoryCategoryId, number>> = {
     rules: memory.rules.length + memory.runParamRules.length,
     decisions: decisions.length,
@@ -142,6 +177,16 @@ export function ProjectMemory({
     })
   }
 
+  const memoryContext: MemoryContext = {
+    memory,
+    planById,
+    latestPoliciesRev,
+    utcOffsetMinutes,
+    onAddRule,
+    onOpenRunParams,
+    onOpenMasterSession,
+  }
+
   return (
     <section className="cwl-mem" data-testid="project-memory" aria-label="项目记忆">
       <nav className="cwl-mem-nav" data-testid="project-memory-nav" aria-label="项目记忆分类">
@@ -166,231 +211,11 @@ export function ProjectMemory({
       </nav>
 
       <div className="cwl-mem-main" ref={mainRef} data-testid="project-memory-main">
-        <section
-          className="cwl-mem-section"
-          data-memory-section="rules"
-          data-testid="project-memory-section-rules"
-          aria-labelledby="cwl-mem-rules"
-        >
-          <header className="cwl-mem-section-head">
-            <h2 className="cwl-mem-h" id="cwl-mem-rules">规则</h2>
-            <Chip className="cwl-chip" testId="project-memory-policies-rev">policies r{latestPoliciesRev}</Chip>
-            {onAddRule === undefined ? null : (
-              <Button className="cwl-btn cwl-mem-add" testId="project-memory-add" onClick={() => setAddingRule(true)}>
-                新增规则
-              </Button>
-            )}
-          </header>
-          {counts.rules === 0 ? (
-            <p className="cwl-mem-empty">还没有规则。</p>
-          ) : (
-            <ul className="cwl-mem-cards" data-testid="project-memory-rules">
-              {orderedRules.map(({ rule, ordinal }) => {
-                const enforced = rule.policy.enforcedBy !== null && rule.policy.enforcedBy.trim() !== ''
-                const plan = planById.get(rule.planId)
-                const source = rule.source
-                const sourceText = source.kind === 'user'
-                  ? `r${ordinal} · 来自你 · 主会话 ${formatClock(rule.policy.createdAt, utcOffsetMinutes)}`
-                  : source.kind === 'panel'
-                    ? `r${ordinal} · 来自你在项目记忆`
-                    // rule.rev 是规则加入时的 plan 版本（每次 policy 变化 plan.rev 与 policiesRev 同步 +1）；
-                    // 随计划草稿来的规则没有 add 事件，退回当前 plan.rev。
-                    : `r${ordinal} · 来自计划 v${rule.rev > 0 ? rule.rev : plan?.rev ?? 1}`
-                const check = checkLabel(rule.policy.check)
-                const showDelivery = rule.rev > 1 && rule.inFlight > 0
-                const showViolations = enforced || rule.violations > 0
-                return (
-                  <li
-                    className="cwl-card cwl-mem-card"
-                    data-enforced={enforced ? 'true' : undefined}
-                    data-testid={`project-memory-policy-${rule.policy.policyId}`}
-                    key={rule.policy.policyId}
-                  >
-                    <div className="cwl-mem-card-head">
-                      <p className="cwl-mem-card-title">{rule.policy.text}</p>
-                      <Chip
-                        className="cwl-chip"
-                        tone={enforced ? 'ok' : 'neutral'}
-                        testId={`project-memory-policy-state-${rule.policy.policyId}`}
-                      >
-                        {enforced ? '已强制' : '写在任务契约'}
-                      </Chip>
-                    </div>
-                    <div
-                      className="cwl-mem-card-meta"
-                      data-testid={`project-memory-policy-meta-${rule.policy.policyId}`}
-                      title={[
-                        `创建于 ${formatUtc(rule.policy.createdAt)}`,
-                        enforced ? `强制方式：${enforcedByLabel(rule.policy.enforcedBy ?? '')}` : null,
-                        showDelivery ? `送达 ${rule.delivered}/${rule.inFlight} 个在跑会话` : null,
-                        check,
-                        source.kind === 'user' && source.quote !== null ? `原话：「${source.quote}」` : null,
-                      ].filter((line) => line !== null).join('\n')}
-                    >
-                      <span>{sourceText}</span>
-                      {showDelivery && rule.delivered < rule.inFlight ? <span>{`送达 ${rule.delivered}/${rule.inFlight}`}</span> : null}
-                      {showViolations ? <span>{`违反 ${rule.violations} 次`}</span> : null}
-                      {source.kind === 'user' && source.quote !== null && onOpenMasterSession !== undefined ? (
-                        <Button
-                          variant="ghost"
-                          className="cwl-btn cwl-memory-link"
-                          testId={`project-memory-policy-quote-${rule.policy.policyId}`}
-                          onClick={onOpenMasterSession}
-                        >
-                          在主会话中查看
-                        </Button>
-                      ) : null}
-                    </div>
-                  </li>
-                )
-              })}
-              {memory.runParamRules.map((rule, index) => (
-                <li
-                  className="cwl-card cwl-mem-card"
-                  data-testid={`project-memory-runparam-rule-${index}`}
-                  key={`${rule.field}-${rule.planId ?? 'project'}-${index}`}
-                >
-                  <div className="cwl-mem-card-head">
-                    <p className="cwl-mem-card-title" title={rule.text}>{splitBlackoutRule(rule.text)}</p>
-                    <Chip className="cwl-chip" tone="ok">已强制</Chip>
-                  </div>
-                  <div className="cwl-mem-card-meta">
-                    <span>{rule.planId === null ? '来自运行参数' : '来自本计划的运行参数'}</span>
-                    <span>调度器硬约束</span>
-                    {onOpenRunParams === undefined ? null : (
-                      <Button
-                        variant="ghost"
-                        className="cwl-btn cwl-memory-link"
-                        testId={`project-memory-runparam-open-${index}`}
-                        onClick={onOpenRunParams}
-                      >
-                        打开运行参数
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section
-          className="cwl-mem-section"
-          data-memory-section="decisions"
-          data-testid="project-memory-section-decisions"
-          aria-labelledby="cwl-mem-decisions"
-        >
-          <header className="cwl-mem-section-head">
-            <h2 className="cwl-mem-h" id="cwl-mem-decisions">
-              决策
-              <span className="cwl-mem-section-note"> · 影响多个主题的取舍，经评审合并</span>
-            </h2>
-          </header>
-          {decisions.length === 0 ? (
-            <p className="cwl-mem-empty">还没有决策。</p>
-          ) : (
-            <ul className="cwl-mem-cards" data-testid="project-memory-decisions">
-              {decisions.map((record) => (
-                <li
-                  className="cwl-card cwl-mem-card cwl-memory-item"
-                  data-testid={`project-memory-decision-${record.decisionId}`}
-                  key={record.decisionId}
-                >
-                  <p className="cwl-mem-card-title">{record.title}</p>
-                  <div className="cwl-mem-card-meta">
-                    <span>{`${DECISION_STATUS_NAMES[record.status]} · ${DECISION_CLASS_NAMES[record.class]} · ${record.date}`}</span>
-                    <Button
-                      variant="ghost"
-                      className="cwl-btn cwl-memory-link"
-                      testId={`project-memory-decision-open-${record.decisionId}`}
-                      onClick={() => onOpenDecision?.(record)}
-                    >
-                      决策记录（工作项）
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="cwl-mem-section" data-memory-section="plan-summary" data-testid="project-memory-section-plan-summary">
-          <header className="cwl-mem-section-head">
-            <h2 className="cwl-mem-h">计划摘要</h2>
-          </header>
-          {memory.planSummaries.length === 0 ? (
-            <p className="cwl-mem-placeholder">
-              计划结束时由插件写入：目标、实际耗时与 token、重规划次数、遗留问题。完整报告进 Artifact Studio。
-            </p>
-          ) : (
-            <ul className="cwl-mem-cards" data-testid="project-memory-plan-summaries">
-              {memory.planSummaries.map((summary) => (
-                <PlanSummaryCard key={summary.planId} summary={summary} utcOffsetMinutes={utcOffsetMinutes} />
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section
-          className="cwl-mem-section"
-          data-memory-section="conventions"
-          data-testid="project-memory-section-conventions"
-          aria-labelledby="cwl-mem-conventions"
-        >
-          <header className="cwl-mem-section-head">
-            <h2 className="cwl-mem-h" id="cwl-mem-conventions">约定与所有权</h2>
-          </header>
-          {memory.conventions.length === 0 ? (
-            <p className="cwl-mem-empty" data-testid="project-memory-conventions">还没有约定。</p>
-          ) : (
-            <ul className="cwl-mem-cards" data-testid="project-memory-conventions">
-              {memory.conventions.map((convention) => (
-                <li className="cwl-card cwl-mem-card" data-testid={`project-memory-convention-${convention.conventionId}`} key={convention.conventionId}>
-                  <p className="cwl-mem-card-title">{convention.text}</p>
-                  {convention.paths.length === 0 ? null : (
-                    <div className="cwl-mem-card-meta">
-                      <span>{convention.paths.join('、')}</span>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section
-          className="cwl-mem-section"
-          data-memory-section="changes"
-          data-testid="project-memory-section-changes"
-          aria-labelledby="cwl-mem-changes"
-        >
-          <header className="cwl-mem-section-head">
-            <h2 className="cwl-mem-h" id="cwl-mem-changes">变更记录</h2>
-          </header>
-          {runParamChanges.length === 0 ? (
-            <p className="cwl-mem-empty">还没有变更。</p>
-          ) : (
-            <ul className="cwl-mem-cards" data-testid="project-memory-run-params">
-              {runParamChanges.map((change, index) => (
-                <li
-                  className="cwl-card cwl-mem-card"
-                  data-testid={`project-memory-run-params-${index}`}
-                  key={`${change.at}-${index}`}
-                >
-                  <p className="cwl-mem-card-title">
-                    {change.fields.map((field) => RUN_PARAM_FIELD_NAMES[field]).join('、')}
-                  </p>
-                  <div className="cwl-mem-card-meta">
-                    <Chip className="cwl-chip" tone={change.scope === 'project' ? 'neutral' : 'accent'}>
-                      {change.scope === 'project' ? '项目默认' : `计划 v${change.rev ?? ''} 覆盖`}
-                    </Chip>
-                    <span>{formatUtc(change.at)}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <RulesSection ctx={memoryContext} onStartAdd={() => setAddingRule(true)} />
+        <DecisionsSection decisions={decisions} onOpenDecision={onOpenDecision} />
+        <PlanSummarySection summaries={memory.planSummaries} utcOffsetMinutes={utcOffsetMinutes} />
+        <ConventionsSection conventions={memory.conventions} />
+        <ChangesSection changes={runParamChanges} />
       </div>
 
       {addingRule && onAddRule !== undefined ? (
@@ -403,6 +228,288 @@ export function ProjectMemory({
           }}
         />
       ) : null}
+    </section>
+  )
+}
+
+function RulesSection({ ctx, onStartAdd }: {
+  readonly ctx: MemoryContext
+  readonly onStartAdd: () => void
+}): ReactElement {
+  const { memory, planById, latestPoliciesRev, utcOffsetMinutes, onAddRule, onOpenRunParams, onOpenMasterSession } = ctx
+  // 视图里按 createdAt 升序；设计稿新的在前，序号仍按加入顺序 r1、r2…
+  const orderedRules: readonly OrderedRule[] = memory.rules
+    .map((rule, index) => ({ rule, ordinal: index + 1 }))
+    .reverse()
+  const rulesCount = memory.rules.length + memory.runParamRules.length
+  return (
+    <section
+      className="cwl-mem-section"
+      data-memory-section="rules"
+      data-testid="project-memory-section-rules"
+      aria-labelledby="cwl-mem-rules"
+    >
+      <header className="cwl-mem-section-head">
+        <h2 className="cwl-mem-h" id="cwl-mem-rules">规则</h2>
+        <Chip className="cwl-chip" testId="project-memory-policies-rev">policies r{latestPoliciesRev}</Chip>
+        {onAddRule === undefined ? null : (
+          <Button className="cwl-btn cwl-mem-add" testId="project-memory-add" onClick={onStartAdd}>
+            新增规则
+          </Button>
+        )}
+      </header>
+      {rulesCount === 0 ? (
+        <p className="cwl-mem-empty">还没有规则。</p>
+      ) : (
+        <ul className="cwl-mem-cards" data-testid="project-memory-rules">
+          {orderedRules.map(({ rule, ordinal }) => (
+            <RuleCard
+              key={rule.policy.policyId}
+              rule={rule}
+              ordinal={ordinal}
+              plan={planById.get(rule.planId)}
+              utcOffsetMinutes={utcOffsetMinutes}
+              onOpenMasterSession={onOpenMasterSession}
+            />
+          ))}
+          {memory.runParamRules.map((rule, index) => (
+            <RunParamRuleCard
+              key={`${rule.field}-${rule.planId ?? 'project'}-${index}`}
+              rule={rule}
+              index={index}
+              onOpenRunParams={onOpenRunParams}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function RuleCard({ rule, ordinal, plan, utcOffsetMinutes, onOpenMasterSession }: {
+  readonly rule: RuleView
+  readonly ordinal: number
+  readonly plan: Plan | undefined
+  readonly utcOffsetMinutes: number
+  readonly onOpenMasterSession?: () => void
+}): ReactElement {
+  const enforced = rule.policy.enforcedBy !== null && rule.policy.enforcedBy.trim() !== ''
+  const source = rule.source
+  const sourceText = ruleSourceText(rule, ordinal, plan, utcOffsetMinutes)
+  const check = checkLabel(rule.policy.check)
+  const showDelivery = rule.rev > 1 && rule.inFlight > 0
+  const showViolations = enforced || rule.violations > 0
+  return (
+    <li
+      className="cwl-card cwl-mem-card"
+      data-enforced={enforced ? 'true' : undefined}
+      data-testid={`project-memory-policy-${rule.policy.policyId}`}
+    >
+      <div className="cwl-mem-card-head">
+        <p className="cwl-mem-card-title">{rule.policy.text}</p>
+        <Chip
+          className="cwl-chip"
+          tone={enforced ? 'ok' : 'neutral'}
+          testId={`project-memory-policy-state-${rule.policy.policyId}`}
+        >
+          {enforced ? '已强制' : '写在任务契约'}
+        </Chip>
+      </div>
+      <div
+        className="cwl-mem-card-meta"
+        data-testid={`project-memory-policy-meta-${rule.policy.policyId}`}
+        title={ruleMetaTitle(rule, enforced, check, showDelivery)}
+      >
+        <span>{sourceText}</span>
+        {showDelivery && rule.delivered < rule.inFlight ? <span>{`送达 ${rule.delivered}/${rule.inFlight}`}</span> : null}
+        {showViolations ? <span>{`违反 ${rule.violations} 次`}</span> : null}
+        {source.kind === 'user' && source.quote !== null && onOpenMasterSession !== undefined ? (
+          <Button
+            variant="ghost"
+            className="cwl-btn cwl-memory-link"
+            testId={`project-memory-policy-quote-${rule.policy.policyId}`}
+            onClick={onOpenMasterSession}
+          >
+            在主会话中查看
+          </Button>
+        ) : null}
+      </div>
+    </li>
+  )
+}
+
+function RunParamRuleCard({ rule, index, onOpenRunParams }: {
+  readonly rule: RunParamRule
+  readonly index: number
+  readonly onOpenRunParams?: () => void
+}): ReactElement {
+  return (
+    <li
+      className="cwl-card cwl-mem-card"
+      data-testid={`project-memory-runparam-rule-${index}`}
+    >
+      <div className="cwl-mem-card-head">
+        <p className="cwl-mem-card-title" title={rule.text}>{splitBlackoutRule(rule.text)}</p>
+        <Chip className="cwl-chip" tone="ok">已强制</Chip>
+      </div>
+      <div className="cwl-mem-card-meta">
+        <span>{rule.planId === null ? '来自运行参数' : '来自本计划的运行参数'}</span>
+        <span>调度器硬约束</span>
+        {onOpenRunParams === undefined ? null : (
+          <Button
+            variant="ghost"
+            className="cwl-btn cwl-memory-link"
+            testId={`project-memory-runparam-open-${index}`}
+            onClick={onOpenRunParams}
+          >
+            打开运行参数
+          </Button>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function DecisionsSection({ decisions, onOpenDecision }: {
+  readonly decisions: readonly DecisionRecord[]
+  readonly onOpenDecision?: (record: DecisionRecord) => void
+}): ReactElement {
+  return (
+    <section
+      className="cwl-mem-section"
+      data-memory-section="decisions"
+      data-testid="project-memory-section-decisions"
+      aria-labelledby="cwl-mem-decisions"
+    >
+      <header className="cwl-mem-section-head">
+        <h2 className="cwl-mem-h" id="cwl-mem-decisions">
+          决策
+          <span className="cwl-mem-section-note"> · 影响多个主题的取舍，经评审合并</span>
+        </h2>
+      </header>
+      {decisions.length === 0 ? (
+        <p className="cwl-mem-empty">还没有决策。</p>
+      ) : (
+        <ul className="cwl-mem-cards" data-testid="project-memory-decisions">
+          {decisions.map((record) => (
+            <li
+              className="cwl-card cwl-mem-card cwl-memory-item"
+              data-testid={`project-memory-decision-${record.decisionId}`}
+              key={record.decisionId}
+            >
+              <p className="cwl-mem-card-title">{record.title}</p>
+              <div className="cwl-mem-card-meta">
+                <span>{`${DECISION_STATUS_NAMES[record.status]} · ${DECISION_CLASS_NAMES[record.class]} · ${record.date}`}</span>
+                <Button
+                  variant="ghost"
+                  className="cwl-btn cwl-memory-link"
+                  testId={`project-memory-decision-open-${record.decisionId}`}
+                  onClick={() => onOpenDecision?.(record)}
+                >
+                  决策记录（工作项）
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function PlanSummarySection({ summaries, utcOffsetMinutes }: {
+  readonly summaries: readonly PlanSummary[]
+  readonly utcOffsetMinutes: number
+}): ReactElement {
+  return (
+    <section className="cwl-mem-section" data-memory-section="plan-summary" data-testid="project-memory-section-plan-summary">
+      <header className="cwl-mem-section-head">
+        <h2 className="cwl-mem-h">计划摘要</h2>
+      </header>
+      {summaries.length === 0 ? (
+        <p className="cwl-mem-placeholder">
+          计划结束时由插件写入：目标、实际耗时与 token、重规划次数、遗留问题。完整报告进 Artifact Studio。
+        </p>
+      ) : (
+        <ul className="cwl-mem-cards" data-testid="project-memory-plan-summaries">
+          {summaries.map((summary) => (
+            <PlanSummaryCard key={summary.planId} summary={summary} utcOffsetMinutes={utcOffsetMinutes} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function ConventionsSection({ conventions }: {
+  readonly conventions: ProjectMemoryView['conventions']
+}): ReactElement {
+  return (
+    <section
+      className="cwl-mem-section"
+      data-memory-section="conventions"
+      data-testid="project-memory-section-conventions"
+      aria-labelledby="cwl-mem-conventions"
+    >
+      <header className="cwl-mem-section-head">
+        <h2 className="cwl-mem-h" id="cwl-mem-conventions">约定与所有权</h2>
+      </header>
+      {conventions.length === 0 ? (
+        <p className="cwl-mem-empty" data-testid="project-memory-conventions">还没有约定。</p>
+      ) : (
+        <ul className="cwl-mem-cards" data-testid="project-memory-conventions">
+          {conventions.map((convention) => (
+            <li className="cwl-card cwl-mem-card" data-testid={`project-memory-convention-${convention.conventionId}`} key={convention.conventionId}>
+              <p className="cwl-mem-card-title">{convention.text}</p>
+              {convention.paths.length === 0 ? null : (
+                <div className="cwl-mem-card-meta">
+                  <span>{convention.paths.join('、')}</span>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function ChangesSection({ changes }: {
+  readonly changes: readonly RunParamChange[]
+}): ReactElement {
+  return (
+    <section
+      className="cwl-mem-section"
+      data-memory-section="changes"
+      data-testid="project-memory-section-changes"
+      aria-labelledby="cwl-mem-changes"
+    >
+      <header className="cwl-mem-section-head">
+        <h2 className="cwl-mem-h" id="cwl-mem-changes">变更记录</h2>
+      </header>
+      {changes.length === 0 ? (
+        <p className="cwl-mem-empty">还没有变更。</p>
+      ) : (
+        <ul className="cwl-mem-cards" data-testid="project-memory-run-params">
+          {changes.map((change, index) => (
+            <li
+              className="cwl-card cwl-mem-card"
+              data-testid={`project-memory-run-params-${index}`}
+              key={`${change.at}-${index}`}
+            >
+              <p className="cwl-mem-card-title">
+                {change.fields.map((field) => RUN_PARAM_FIELD_NAMES[field]).join('、')}
+              </p>
+              <div className="cwl-mem-card-meta">
+                <Chip className="cwl-chip" tone={change.scope === 'project' ? 'neutral' : 'accent'}>
+                  {change.scope === 'project' ? '项目默认' : `计划 v${change.rev ?? ''} 覆盖`}
+                </Chip>
+                <span>{formatUtc(change.at)}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

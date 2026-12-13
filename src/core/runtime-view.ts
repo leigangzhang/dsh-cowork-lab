@@ -99,13 +99,26 @@ interface TopicComputation {
   readonly hasInFlightAssignment: boolean
 }
 
-function computeTopic(
+interface TopicFeatureContext {
+  readonly featureIds: readonly string[]
+  readonly featureIdSet: ReadonlySet<string>
+  readonly taskIdsOfFeatures: ReadonlySet<TaskId>
+}
+
+interface InFlightAssignment {
+  readonly taskId: TaskId
+  readonly reservedAt: IsoTime
+}
+
+interface SessionStateResult {
+  readonly state: SessionState
+  readonly since: IsoTime | null
+}
+
+function collectTopicFeatures(
   topic: TopicProfile,
-  input: RuntimeViewInput,
-  sessionsById: ReadonlyMap<string, ObservedSession>,
-  events: readonly DomainEvent[],
-): TopicComputation {
-  const { projection } = input
+  projection: RuntimeViewInput['projection'],
+): TopicFeatureContext {
   const featureIds: string[] = []
   for (const feature of projection.features.values()) {
     if (feature.topicId === topic.topicId) featureIds.push(feature.featureId)
@@ -116,134 +129,184 @@ function computeTopic(
   for (const task of projection.tasks.values()) {
     if (featureIdSet.has(task.featureId)) taskIdsOfFeatures.add(task.taskId)
   }
+  return { featureIds, featureIdSet, taskIdsOfFeatures }
+}
 
-  let inFlight: { readonly taskId: TaskId; readonly reservedAt: IsoTime } | null = null
-  for (const assignment of projection.assignments.values()) {
-    if (assignment.topicId !== topic.topicId) continue
+/** 本主题 reservedAt 最晚的在途 assignment；同一时刻取 Map 里靠后的。 */
+function findInFlightAssignment(
+  topicId: string,
+  assignments: RuntimeViewInput['projection']['assignments'],
+): InFlightAssignment | null {
+  let inFlight: InFlightAssignment | null = null
+  for (const assignment of assignments.values()) {
+    if (assignment.topicId !== topicId) continue
     if (assignment.state === 'released') continue
     if (inFlight === null || timeOf(assignment.reservedAt) >= timeOf(inFlight.reservedAt)) {
       inFlight = { taskId: assignment.taskId, reservedAt: assignment.reservedAt }
     }
   }
-  const hasInFlightAssignment = inFlight !== null
+  return inFlight
+}
 
-  let currentTaskId: TaskId | null = null
-  if (inFlight !== null) {
-    currentTaskId = inFlight.taskId
-  } else {
-    for (const task of projection.tasks.values()) {
-      if (!featureIdSet.has(task.featureId)) continue
-      if (ENDED_TASK_STATUSES.includes(task.status)) continue
-      currentTaskId = task.taskId
-      break
-    }
+/** 本主题第一个未结束的任务（按 projection.tasks 顺序）。 */
+function firstUnendedTaskId(
+  tasks: RuntimeViewInput['projection']['tasks'],
+  featureIdSet: ReadonlySet<string>,
+): TaskId | null {
+  for (const task of tasks.values()) {
+    if (!featureIdSet.has(task.featureId)) continue
+    if (ENDED_TASK_STATUSES.includes(task.status)) continue
+    return task.taskId
   }
-  const currentTask = currentTaskId === null ? undefined : projection.tasks.get(currentTaskId)
+  return null
+}
 
-  const sessionId = topic.sessionId
-  const session = sessionId === null ? undefined : sessionsById.get(sessionId)
+function resolveCurrentTaskId(
+  inFlight: InFlightAssignment | null,
+  tasks: RuntimeViewInput['projection']['tasks'],
+  featureIdSet: ReadonlySet<string>,
+): TaskId | null {
+  if (inFlight !== null) return inFlight.taskId
+  return firstUnendedTaskId(tasks, featureIdSet)
+}
 
-  let sessionState: SessionState
-  let sessionStateSince: IsoTime | null = null
-  if (sessionId === null) {
-    sessionState = 'none'
-  } else if (topic.archived || session === undefined || session.archived) {
-    sessionState = 'archived'
-  } else if (session.pendingApprovalSince !== null) {
-    sessionState = 'awaiting_approval'
-    sessionStateSince = session.pendingApprovalSince
-  } else if (currentTask?.status === 'suspect' && hasInFlightAssignment) {
-    sessionState = 'unresponsive'
+function resolveSessionState(
+  topic: TopicProfile,
+  sessionId: string | null,
+  session: ObservedSession | undefined,
+  currentTask: Task | undefined,
+  currentTaskId: TaskId | null,
+  hasInFlightAssignment: boolean,
+  events: readonly DomainEvent[],
+): SessionStateResult {
+  if (sessionId === null) return { state: 'none', since: null }
+  if (topic.archived || session === undefined || session.archived) {
+    return { state: 'archived', since: null }
+  }
+  if (session.pendingApprovalSince !== null) {
+    return { state: 'awaiting_approval', since: session.pendingApprovalSince }
+  }
+  if (currentTask?.status === 'suspect' && hasInFlightAssignment) {
     const changed = lastEvent(
       events,
       (event) => event.type === 'task.status_changed'
         && event.payload.taskId === currentTaskId
         && event.payload.to === 'suspect',
     )
-    sessionStateSince = changed?.at ?? null
-  } else if (session.running) {
-    sessionState = 'running'
-    const observed = lastEvent(
-      events,
-      (event) => event.type === 'session.observed'
-        && event.payload.sessionId === sessionId
-        && event.payload.running === session.running,
-    )
-    sessionStateSince = observed?.at ?? null
-  } else {
-    sessionState = 'idle'
-    const observed = lastEvent(
-      events,
-      (event) => event.type === 'session.observed'
-        && event.payload.sessionId === sessionId
-        && event.payload.running === session.running,
-    )
-    sessionStateSince = observed?.at ?? null
+    return { state: 'unresponsive', since: changed?.at ?? null }
   }
+  const observed = lastEvent(
+    events,
+    (event) => event.type === 'session.observed'
+      && event.payload.sessionId === sessionId
+      && event.payload.running === session.running,
+  )
+  return { state: session.running ? 'running' : 'idle', since: observed?.at ?? null }
+}
 
-  let group: TopicGroup
-  if (topic.archived) {
-    group = 'resolved'
-  } else if (currentTask?.status === 'blocked') {
-    group = 'blocked'
-  } else if (hasInFlightAssignment) {
-    group = 'running'
-  } else if (currentTaskId !== null) {
-    group = 'queued'
-  } else if (featureIds.length > 0 && [...taskIdsOfFeatures].every((taskId) => {
-    const task = projection.tasks.get(taskId)
-    return task !== undefined && ENDED_TASK_STATUSES.includes(task.status)
-  })) {
-    group = 'resolved'
-  } else {
-    group = 'idle'
+function allTopicTasksEnded(
+  taskIdsOfFeatures: ReadonlySet<TaskId>,
+  tasks: RuntimeViewInput['projection']['tasks'],
+): boolean {
+  for (const taskId of taskIdsOfFeatures) {
+    const task = tasks.get(taskId)
+    if (task === undefined || !ENDED_TASK_STATUSES.includes(task.status)) return false
   }
+  return true
+}
 
-  let resumeCount = 0
-  let summaryEvent: DomainEvent | null = null
+function resolveTopicGroup(
+  topic: TopicProfile,
+  currentTask: Task | undefined,
+  currentTaskId: TaskId | null,
+  hasInFlightAssignment: boolean,
+  featureContext: TopicFeatureContext,
+  tasks: RuntimeViewInput['projection']['tasks'],
+): TopicGroup {
+  if (topic.archived) return 'resolved'
+  if (currentTask?.status === 'blocked') return 'blocked'
+  if (hasInFlightAssignment) return 'running'
+  if (currentTaskId !== null) return 'queued'
+  if (featureContext.featureIds.length > 0 && allTopicTasksEnded(featureContext.taskIdsOfFeatures, tasks)) {
+    return 'resolved'
+  }
+  return 'idle'
+}
+
+type TopicMessageEvent = Extract<DomainEvent, { type: 'message.posted' }>
+
+/** 本主题最近一条上行消息（message.from = { role: 'topic', topicId }）的一行摘要。 */
+function topicSummary(events: readonly DomainEvent[], topicId: string): string {
+  let latest: TopicMessageEvent | null = null
   for (const event of events) {
-    if (
-      event.type === 'assignment.dispatched'
-      && event.payload.route === 'rotate'
-      && event.payload.topicId === topic.topicId
-    ) {
-      resumeCount++
-    }
-    if (
-      event.type === 'message.posted'
-      && event.payload.message.from.role === 'topic'
-      && event.payload.message.from.topicId === topic.topicId
-      && (summaryEvent === null || event.seq > summaryEvent.seq)
-    ) {
-      summaryEvent = event
-    }
+    if (event.type !== 'message.posted') continue
+    if (event.payload.message.from.role !== 'topic') continue
+    if (event.payload.message.from.topicId !== topicId) continue
+    if (latest === null || event.seq > latest.seq) latest = event
   }
-  const summary = summaryEvent !== null && summaryEvent.type === 'message.posted'
-    ? truncateSummary(summaryEvent.payload.message.body)
-    : ''
+  return latest === null ? '' : truncateSummary(latest.payload.message.body)
+}
 
-  let pendingInbox = 0
-  for (const item of projection.inbox.values()) {
+function countPendingInbox(
+  inbox: RuntimeViewInput['projection']['inbox'],
+  taskIdsOfFeatures: ReadonlySet<TaskId>,
+): number {
+  let pending = 0
+  for (const item of inbox.values()) {
     if (item.resolvedAt !== null) continue
     if (item.taskId === null || !taskIdsOfFeatures.has(item.taskId)) continue
-    pendingInbox++
+    pending++
   }
+  return pending
+}
+
+function computeTopic(
+  topic: TopicProfile,
+  input: RuntimeViewInput,
+  sessionsById: ReadonlyMap<string, ObservedSession>,
+  events: readonly DomainEvent[],
+): TopicComputation {
+  const { projection } = input
+  const featureContext = collectTopicFeatures(topic, projection)
+  const inFlight = findInFlightAssignment(topic.topicId, projection.assignments)
+  const hasInFlightAssignment = inFlight !== null
+  const currentTaskId = resolveCurrentTaskId(inFlight, projection.tasks, featureContext.featureIdSet)
+  const currentTask = currentTaskId === null ? undefined : projection.tasks.get(currentTaskId)
+
+  const sessionId = topic.sessionId
+  const session = sessionId === null ? undefined : sessionsById.get(sessionId)
+  const state = resolveSessionState(
+    topic,
+    sessionId,
+    session,
+    currentTask,
+    currentTaskId,
+    hasInFlightAssignment,
+    events,
+  )
 
   return {
     view: {
       topicId: topic.topicId,
       title: topic.title,
       sessionId,
-      sessionState,
-      sessionStateSince,
-      group,
+      sessionState: state.state,
+      sessionStateSince: state.since,
+      group: resolveTopicGroup(
+        topic,
+        currentTask,
+        currentTaskId,
+        hasInFlightAssignment,
+        featureContext,
+        projection.tasks,
+      ),
       currentTaskId,
-      featureIds,
-      resumeCount,
-      summary,
+      featureIds: featureContext.featureIds,
+      resumeCount: countRotations(events, topic.topicId),
+      summary: topicSummary(events, topic.topicId),
       contextTokens: session?.contextTokens ?? null,
       contextWindow: session?.contextWindow ?? null,
-      pendingInbox,
+      pendingInbox: countPendingInbox(projection.inbox, featureContext.taskIdsOfFeatures),
       archived: topic.archived,
     },
     hasInFlightAssignment,
@@ -262,37 +325,47 @@ function compareTopics(left: TopicView, right: TopicView): number {
   return compareText(left.topicId, right.topicId)
 }
 
-export function runtimeView(input: RuntimeViewInput): RuntimeView {
-  const { now, projection, topics, sessions, events } = input
-  const sessionsById = new Map(sessions.map((session) => [session.sessionId, session]))
-  const computed = topics.map((topic) => computeTopic(topic, input, sessionsById, events))
-  const rows = computed.map(({ view }) => view).sort(compareTopics)
+interface InFlightHealth {
+  readonly inFlight: number
+  readonly suspect: number
+}
 
+function computeInFlightHealth(projection: RuntimeViewInput['projection']): InFlightHealth {
   const taskById = new Map(projection.tasks)
-  const inFlightBySession = new Map<string, { readonly suspect: boolean }>()
+  const suspectBySession = new Map<string, boolean>()
   for (const assignment of projection.assignments.values()) {
     if (assignment.state === 'released') continue
     if (assignment.dispatchedAt === null || assignment.sessionId === null) continue
     const task = taskById.get(assignment.taskId)
-    const existing = inFlightBySession.get(assignment.sessionId)
-    inFlightBySession.set(assignment.sessionId, {
-      suspect: (existing?.suspect ?? false) || task?.status === 'suspect',
-    })
+    const suspect = (suspectBySession.get(assignment.sessionId) ?? false) || task?.status === 'suspect'
+    suspectBySession.set(assignment.sessionId, suspect)
   }
-  const inFlight = inFlightBySession.size
-  const suspect = [...inFlightBySession.values()].filter((entry) => entry.suspect).length
+  let suspect = 0
+  for (const isSuspect of suspectBySession.values()) {
+    if (isSuspect) suspect++
+  }
+  return { inFlight: suspectBySession.size, suspect }
+}
 
-  const pendingApprovalSessions = sessions.filter(
-    (session) => !session.archived && session.pendingApprovalSince !== null,
-  )
+interface ApprovalHealth {
+  readonly awaitingApproval: number
+  readonly oldestApprovalSince: IsoTime | null
+}
+
+function computeApprovalHealth(sessions: readonly ObservedSession[]): ApprovalHealth {
+  let awaitingApproval = 0
   let oldestApprovalSince: IsoTime | null = null
-  for (const session of pendingApprovalSessions) {
-    if (session.pendingApprovalSince === null) continue
+  for (const session of sessions) {
+    if (session.archived || session.pendingApprovalSince === null) continue
+    awaitingApproval++
     if (oldestApprovalSince === null || timeOf(session.pendingApprovalSince) < timeOf(oldestApprovalSince)) {
       oldestApprovalSince = session.pendingApprovalSince
     }
   }
+  return { awaitingApproval, oldestApprovalSince }
+}
 
+function computeMaxContext(rows: readonly TopicView[]): RuntimeView['maxContext'] {
   let maxContext: RuntimeView['maxContext'] = null
   for (const topic of rows) {
     if (topic.contextTokens === null || topic.contextWindow === null) continue
@@ -307,27 +380,40 @@ export function runtimeView(input: RuntimeViewInput): RuntimeView {
       maxContext = { topicId: topic.topicId, tokens: topic.contextTokens, window: topic.contextWindow }
     }
   }
+  return maxContext
+}
+
+export function runtimeView(input: RuntimeViewInput): RuntimeView {
+  const { now, projection, topics, sessions, events } = input
+  const sessionsById = new Map(sessions.map((session) => [session.sessionId, session]))
+  const computed = topics.map((topic) => computeTopic(topic, input, sessionsById, events))
+  const rows = computed.map(({ view }) => view).sort(compareTopics)
+  const inFlightHealth = computeInFlightHealth(projection)
+  const approvalHealth = computeApprovalHealth(sessions)
 
   return {
     at: now,
     seq: projection.seq,
     topics: rows,
     health: {
-      inFlight,
-      normal: inFlight - suspect,
-      suspect,
-      awaitingApproval: pendingApprovalSessions.length,
-      oldestApprovalSince,
+      inFlight: inFlightHealth.inFlight,
+      normal: inFlightHealth.inFlight - inFlightHealth.suspect,
+      suspect: inFlightHealth.suspect,
+      awaitingApproval: approvalHealth.awaitingApproval,
+      oldestApprovalSince: approvalHealth.oldestApprovalSince,
     },
-    maxContext,
+    maxContext: computeMaxContext(rows),
     rotations: countRotations(events),
   }
 }
 
-function countRotations(events: readonly DomainEvent[]): number {
+function countRotations(events: readonly DomainEvent[], topicId?: string): number {
   let rotations = 0
   for (const event of events) {
-    if (event.type === 'assignment.dispatched' && event.payload.route === 'rotate') rotations++
+    if (event.type !== 'assignment.dispatched') continue
+    if (event.payload.route !== 'rotate') continue
+    if (topicId !== undefined && event.payload.topicId !== topicId) continue
+    rotations++
   }
   return rotations
 }

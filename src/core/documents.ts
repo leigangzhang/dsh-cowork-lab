@@ -259,46 +259,41 @@ function handoffText(taskId: string | null, handoff: TaskHandoff): string {
   return lines.join('\n')
 }
 
-export function documentView(docId: string, input: DocumentsInput): DocumentView | null {
-  const summary = documentList(input).find((entry) => entry.docId === docId)
-  if (summary === undefined) return null
-  const { projection } = input
+function planDocument(summary: DocumentSummary, input: DocumentsInput): DocumentView | null {
+  const plan = summary.planId === null ? undefined : input.projection.plans.get(summary.planId)
+  if (plan === undefined) return null
+  return { ...summary, text: planText(plan, input), diff: null, refs: [] }
+}
 
-  if (summary.kind === 'plan') {
-    const plan = summary.planId === null ? undefined : projection.plans.get(summary.planId)
-    if (plan === undefined) return null
-    return { ...summary, text: planText(plan, input), diff: null, refs: [] }
+function patchDocument(summary: DocumentSummary, docId: string, input: DocumentsInput): DocumentView | null {
+  const proposal = input.projection.proposals.get(docId.slice('patch:'.length))
+  if (proposal === undefined) return null
+  const diff: DiffLine[] = []
+  for (const taskId of proposal.cancelledTaskIds) {
+    const task = input.projection.tasks.get(taskId)
+    diff.push({ op: 'remove', text: task === undefined ? taskId : `${taskId} ${task.title}` })
   }
-
-  if (summary.kind === 'patch') {
-    const proposalId = docId.slice('patch:'.length)
-    const proposal = projection.proposals.get(proposalId)
-    if (proposal === undefined) return null
-    const diff: DiffLine[] = []
-    for (const taskId of proposal.cancelledTaskIds) {
-      const task = projection.tasks.get(taskId)
-      diff.push({ op: 'remove', text: task === undefined ? taskId : `${taskId} ${task.title}` })
-    }
-    for (const task of proposal.tasks) diff.push({ op: 'add', text: `${task.taskId} ${task.title}` })
-    return {
-      ...summary,
-      text: `# 补丁 v${proposal.patch.baseRev + 1}\n\n${proposal.patch.reason}\n\n状态：${proposal.status}`,
-      diff,
-      refs: [],
-    }
+  for (const task of proposal.tasks) diff.push({ op: 'add', text: `${task.taskId} ${task.title}` })
+  return {
+    ...summary,
+    text: `# 补丁 v${proposal.patch.baseRev + 1}\n\n${proposal.patch.reason}\n\n状态：${proposal.status}`,
+    diff,
+    refs: [],
   }
+}
 
-  if (summary.kind === 'contract') {
-    const taskId = docId.slice('contract:'.length)
-    const task = projection.tasks.get(taskId)
-    if (task === undefined) return null
-    const previous = previousContract(taskId, input)
-    const text = contractMarkdown(task)
-    const previousText = previous === undefined ? null : contractMarkdown(previous)
-    const diff = previousText === null || previousText === text ? null : lineDiff(previousText, text)
-    return { ...summary, text, diff, refs: task.contract.inputs }
-  }
+function contractDocument(summary: DocumentSummary, docId: string, input: DocumentsInput): DocumentView | null {
+  const taskId = docId.slice('contract:'.length)
+  const task = input.projection.tasks.get(taskId)
+  if (task === undefined) return null
+  const previous = previousContract(taskId, input)
+  const text = contractMarkdown(task)
+  const previousText = previous === undefined ? null : contractMarkdown(previous)
+  const diff = previousText === null || previousText === text ? null : lineDiff(previousText, text)
+  return { ...summary, text, diff, refs: task.contract.inputs }
+}
 
+function handoffDocument(summary: DocumentSummary, docId: string, input: DocumentsInput): DocumentView | null {
   const msgId = docId.slice('handoff:'.length)
   let handoff: TaskHandoff | undefined
   for (const event of orderedEvents(input.events)) {
@@ -307,4 +302,14 @@ export function documentView(docId: string, input: DocumentsInput): DocumentView
   }
   if (handoff === undefined) return null
   return { ...summary, text: handoffText(summary.taskId, handoff), diff: null, refs: handoff.outputs }
+}
+
+export function documentView(docId: string, input: DocumentsInput): DocumentView | null {
+  const summary = documentList(input).find((entry) => entry.docId === docId)
+  if (summary === undefined) return null
+
+  if (summary.kind === 'plan') return planDocument(summary, input)
+  if (summary.kind === 'patch') return patchDocument(summary, docId, input)
+  if (summary.kind === 'contract') return contractDocument(summary, docId, input)
+  return handoffDocument(summary, docId, input)
 }

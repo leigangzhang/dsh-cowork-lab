@@ -40,6 +40,8 @@
 - 实时刷新：参照 dsh-context 插件的实现；工作项已有 cowork.artifact.events SSE。
 - 复用库只复用引擎，外观由我们自己的组件和 token 画（React Flow 自定义节点、CodeMirror 和 Excalidraw 套主题）。
 
+**2026-12-12 起（用户定）**：lab 验收（V0.6 X0）结束，停止加新功能，只做迁回前整改和 bug 修复；迁回顺序与决定见 [handoff/migration.md](handoff/migration.md)。
+
 ## 实现方法
 
 1. 先定协议（数据模型、事件目录、工具参数、面板接口与 SSE），前后端按协议并行。

@@ -83,6 +83,47 @@ const INTERJECTION_LABEL: Record<InterjectionKind, string> = { decision: '决定
 
 const TITLE_CHARS = 40
 
+type ActivityContext = {
+  readonly plans: Projection
+  readonly workItems: WorkItemProjection
+  readonly revocable: ReadonlySet<string>
+  readonly interjections: ReadonlyMap<string, Interjection>
+  readonly decisions: ReturnType<typeof projectDecisions>
+  readonly decisionWorkItems: ReadonlySet<string>
+}
+
+type InterjectionEvent = Extract<DomainEvent, { type: 'interjection.classified' | 'interjection.revoked' }>
+type PlanEvent = Extract<
+  DomainEvent,
+  {
+    type:
+      | 'plan.proposed'
+      | 'plan.created'
+      | 'plan.status_changed'
+      | 'plan.patched'
+      | 'plan.patch_proposed'
+      | 'plan.patch_resolved'
+      | 'plan.policy_changed'
+  }
+>
+type TaskStatusEvent = Extract<DomainEvent, { type: 'task.status_changed' }>
+type AssignmentEvent = Extract<DomainEvent, { type: 'assignment.dispatched' }>
+type RuleEvent = Extract<DomainEvent, { type: 'project.run_params_changed' | 'watchdog.signal' }>
+type DecisionEvent = Extract<DomainEvent, { type: 'decision.proposed' | 'decision.resolved' }>
+type AssetEvent = Extract<
+  DomainEvent,
+  {
+    type:
+      | 'workitem.created'
+      | 'suggestion.proposed'
+      | 'suggestion.elements_proposed'
+      | 'workitem.confirmed'
+      | 'studio.asset_added'
+  }
+>
+
+type ActivityFields = Omit<ActivityEntry, 'seq' | 'at'>
+
 function truncate(text: string): string {
   return Array.from(text.replace(/\r\n|\r|\n/g, ' ')).slice(0, TITLE_CHARS).join('')
 }
@@ -97,318 +138,392 @@ function taskLabel(plans: Projection, taskId: string): string {
   return task === undefined ? taskId : `${task.taskId} ${task.title}`
 }
 
-export function activityEntries(
+function positionedEntry(event: DomainEvent, fields: ActivityFields): ActivityEntry {
+  return { seq: event.seq, at: event.at, ...fields }
+}
+
+function activityContext(
   events: readonly DomainEvent[],
   ctx: { readonly plans: Projection; readonly workItems: WorkItemProjection },
-): ActivityEntry[] {
-  const entries: ActivityEntry[] = []
+): ActivityContext {
   const revocable = revocableIds(events, ctx.plans.tasks)
   const interjections = new Map<string, Interjection>()
-  const decisions = projectDecisions(events)
-  const decisionWorkItems = new Set([...decisions.values()].map((record) => record.workItemId))
   for (const event of events) {
     if (event.type === 'interjection.classified') {
       interjections.set(event.payload.interjection.interjectionId, event.payload.interjection)
     }
   }
+  const decisions = projectDecisions(events)
+  return {
+    plans: ctx.plans,
+    workItems: ctx.workItems,
+    revocable,
+    interjections,
+    decisions,
+    decisionWorkItems: new Set([...decisions.values()].map((record) => record.workItemId)),
+  }
+}
 
+export function activityEntries(
+  events: readonly DomainEvent[],
+  ctx: { readonly plans: Projection; readonly workItems: WorkItemProjection },
+): ActivityEntry[] {
+  const context = activityContext(events, ctx)
+  const entries: ActivityEntry[] = []
   for (const event of events) {
-    const base = { seq: event.seq, at: event.at }
-
-    switch (event.type) {
-      case 'interjection.classified': {
-        const { interjection } = event.payload
-        const effect = interjection.effect
-        const supplement = effect.kind === 'forwarded'
-          ? `已转发给 ${effect.taskId}`
-          : effect.kind === 'policy_added' ? '已记为规则' : '已交规划器'
-        const entry: ActivityEntry = {
-          ...base,
-          category: INTERJECTION_CATEGORY[interjection.kind],
-          label: `插话 · ${INTERJECTION_LABEL[interjection.kind]}`,
-          text: truncate(interjection.text),
-          detail: detail(event.actor, supplement),
-          planId: interjection.planId,
-          taskId: interjection.taskId,
-          target: { kind: 'plan', planId: interjection.planId },
-        }
-        entries.push(revocable.has(interjection.interjectionId)
-          ? { ...entry, revoke: { interjectionId: interjection.interjectionId } }
-          : entry)
-        break
-      }
-      case 'interjection.revoked': {
-        const interjection = interjections.get(event.payload.interjectionId)
-        if (interjection === undefined) break
-        entries.push({
-          ...base,
-          category: INTERJECTION_CATEGORY[interjection.kind],
-          label: '插话 · 撤回',
-          text: `已撤回：${truncate(interjection.text)}`,
-          detail: detail(event.actor, ''),
-          planId: interjection.planId,
-          taskId: interjection.taskId,
-          target: { kind: 'plan', planId: interjection.planId },
-        })
-        break
-      }
-      case 'plan.proposed': {
-        entries.push({
-          ...base,
-          category: 'plan',
-          label: '计划 · 规划',
-          text: `规划中：${truncate(event.payload.goal)}`,
-          detail: detail(event.actor, `批准：${event.payload.approval === 'always' ? '总要批准' : '按风险与预算自动'}`),
-          planId: event.payload.planId,
-          taskId: null,
-          target: null,
-        })
-        break
-      }
-      case 'plan.created': {
-        entries.push({
-          ...base,
-          category: 'plan',
-          label: '计划',
-          text: `新计划：${truncate(event.payload.plan.goal)}`,
-          detail: detail(event.actor, `${event.payload.tasks.length} 个任务`),
-          planId: event.payload.plan.planId,
-          taskId: null,
-          target: { kind: 'plan', planId: event.payload.plan.planId },
-        })
-        break
-      }
-      case 'plan.status_changed': {
-        entries.push({
-          ...base,
-          category: 'plan',
-          label: '计划',
-          text: `计划${PLAN_STATUS_NAMES[event.payload.from]} → ${PLAN_STATUS_NAMES[event.payload.to]}`,
-          detail: detail(event.actor, event.payload.reason),
-          planId: event.payload.planId,
-          taskId: null,
-          target: { kind: 'plan', planId: event.payload.planId },
-        })
-        break
-      }
-      case 'plan.patched': {
-        entries.push({
-          ...base,
-          category: 'plan',
-          label: '计划 · 补丁',
-          text: `r${event.payload.fromRev} → r${event.payload.toRev}：${truncate(event.payload.patch.reason)}`,
-          detail: detail(event.actor, ''),
-          planId: event.payload.planId,
-          taskId: null,
-          target: { kind: 'plan', planId: event.payload.planId },
-        })
-        break
-      }
-      case 'plan.patch_proposed': {
-        const { proposal } = event.payload
-        entries.push({
-          ...base,
-          category: 'plan',
-          label: '计划 · 重规划',
-          text: `补丁 r${proposal.patch.baseRev + 1} 已生成，等你审核`,
-          detail: detail(event.actor, '收件箱'),
-          planId: proposal.planId,
-          taskId: null,
-          target: { kind: 'inbox', itemId: proposal.inboxItemId },
-        })
-        break
-      }
-      case 'plan.patch_resolved': {
-        const proposal = ctx.plans.proposals.get(event.payload.proposalId)
-        if (proposal === undefined) break
-        const text = event.payload.status === 'applied'
-          ? `补丁已应用，计划到 r${event.payload.toRev}`
-          : event.payload.status === 'rejected' ? '补丁已拒绝' : '补丁已失效'
-        entries.push({
-          ...base,
-          category: 'plan',
-          label: '计划 · 裁决',
-          text,
-          detail: detail(event.actor, ''),
-          planId: proposal.planId,
-          taskId: null,
-          target: { kind: 'plan', planId: proposal.planId },
-        })
-        break
-      }
-      case 'plan.policy_changed': {
-        const { added, policiesRev, planId } = event.payload
-        entries.push({
-          ...base,
-          category: 'rule',
-          label: '规则',
-          text: added === null
-            ? `移除规则，r${policiesRev}`
-            : `新规则 r${policiesRev}：${truncate(added.text)}`,
-          detail: detail(event.actor, ''),
-          planId,
-          taskId: null,
-          target: { kind: 'plan', planId },
-        })
-        break
-      }
-      case 'task.status_changed': {
-        const { taskId, to, cause, note } = event.payload
-        if (to === 'done') {
-          const merged = cause === 'merged'
-          const commit = merged && note !== null ? /^合并 (\S+)$/.exec(note)?.[1] : undefined
-          entries.push({
-            ...base,
-            category: merged ? 'merge' : 'topic',
-            label: merged ? '合并' : '主题',
-            text: `${taskLabel(ctx.plans, taskId)} ${merged ? (commit === undefined ? '已合并' : `合入 main · ${commit}`) : '完成'}`,
-            detail: detail(event.actor, ''),
-            planId: ctx.plans.tasks.get(taskId)?.planId ?? null,
-            taskId,
-            target: null,
-          })
-        } else if (to === 'blocked') {
-          entries.push({
-            ...base,
-            category: 'topic',
-            label: '主题',
-            text: `${taskLabel(ctx.plans, taskId)} 受阻`,
-            detail: detail(event.actor, note ?? ''),
-            planId: ctx.plans.tasks.get(taskId)?.planId ?? null,
-            taskId,
-            target: null,
-          })
-        }
-        break
-      }
-      case 'assignment.dispatched': {
-        const assignment = ctx.plans.assignments.get(event.payload.assignmentId)
-        if (assignment === undefined || event.payload.route === 'reuse') break
-        const label = taskLabel(ctx.plans, assignment.taskId)
-        entries.push({
-          ...base,
-          category: 'topic',
-          label: '主题',
-          text: event.payload.route === 'rotate' ? `${label} 轮换到新会话` : `${label} 新开主题会话`,
-          detail: detail(event.actor, ''),
-          planId: ctx.plans.tasks.get(assignment.taskId)?.planId ?? null,
-          taskId: assignment.taskId,
-          target: null,
-        })
-        break
-      }
-      case 'project.run_params_changed': {
-        const count = Object.values(event.payload.runParams).filter((value) => value !== undefined).length
-        entries.push({
-          ...base,
-          category: 'rule',
-          label: '运行参数 · 项目默认',
-          text: `项目默认运行参数已更新，覆盖 ${count} 项`,
-          detail: detail(event.actor, ''),
-          planId: null,
-          taskId: null,
-          target: null,
-        })
-        break
-      }
-      case 'watchdog.signal': {
-        const { kind, rule, evidence, action, dryRun, inboxItemId, taskId } = event.payload
-        if (kind !== 'session_pattern' || rule === undefined) break
-        entries.push({
-          ...base,
-          category: 'topic',
-          label: `看门狗 · ${rule}`,
-          text: truncate(evidence.split('\n')[0]?.trim() ?? ''),
-          detail: detail(event.actor, dryRun ? '只记录' : action === 'hint' ? '已提醒会话' : '进收件箱'),
-          planId: null,
-          taskId,
-          target: inboxItemId === null ? null : { kind: 'inbox', itemId: inboxItemId },
-        })
-        break
-      }
-      case 'decision.proposed':
-      case 'decision.resolved': {
-        const record = decisions.get(event.type === 'decision.proposed' ? event.payload.decision.decisionId : event.payload.decisionId)
-        if (record === undefined) break
-        const label = event.type === 'decision.proposed'
-          ? '决策 · 提案'
-          : event.payload.status === 'implemented' ? '决策 · 落地' : '决策 · 驳回'
-        entries.push({
-          ...base,
-          category: 'rule',
-          label,
-          text: truncate(record.title),
-          detail: detail(event.actor, DECISION_CLASS_NAMES[record.class]),
-          planId: record.planId,
-          taskId: record.taskId,
-          target: { kind: 'work-item', workItemId: record.workItemId },
-        })
-        break
-      }
-      case 'workitem.created': {
-        const { item } = event.payload
-        if (decisionWorkItems.has(item.workItemId)) break
-        entries.push({
-          ...base,
-          category: 'asset',
-          label: '资料 · 工作项',
-          text: item.title,
-          detail: detail(event.actor, '新工作项'),
-          planId: item.planId,
-          taskId: item.taskId,
-          target: { kind: 'work-item', workItemId: item.workItemId },
-        })
-        break
-      }
-      case 'suggestion.proposed':
-      case 'suggestion.elements_proposed': {
-        const { workItemId, rationale } = event.payload.suggestion
-        const item = ctx.workItems.items.get(workItemId)
-        entries.push({
-          ...base,
-          category: 'asset',
-          label: '资料 · 建议',
-          text: `${item?.title ?? workItemId} 有新建议`,
-          detail: detail(event.actor, truncate(rationale)),
-          planId: item?.planId ?? null,
-          taskId: item?.taskId ?? null,
-          target: { kind: 'work-item', workItemId },
-        })
-        break
-      }
-      case 'workitem.confirmed': {
-        const { workItemId, revision } = event.payload
-        const item = ctx.workItems.items.get(workItemId)
-        entries.push({
-          ...base,
-          category: 'asset',
-          label: '资料 · 确认',
-          text: `${item?.title ?? workItemId} 已确认，r${revision}`,
-          detail: detail(event.actor, ''),
-          planId: item?.planId ?? null,
-          taskId: item?.taskId ?? null,
-          target: { kind: 'work-item', workItemId },
-        })
-        break
-      }
-      case 'studio.asset_added': {
-        const { asset } = event.payload
-        entries.push({
-          ...base,
-          category: 'asset',
-          label: asset.role === 'input' ? '资料 · 输入' : '资料 · 输出',
-          text: asset.title,
-          detail: detail(event.actor, asset.sessionId === null ? '未绑定' : '已关联会话'),
-          planId: null,
-          taskId: asset.taskId,
-          target: { kind: 'asset', assetId: asset.assetId },
-        })
-        break
-      }
-      default:
-        break
-    }
+    const entry = eventActivity(event, context)
+    if (entry !== null) entries.push(entry)
   }
 
   return entries.sort((left, right) => right.seq - left.seq)
+}
+
+function eventActivity(event: DomainEvent, context: ActivityContext): ActivityEntry | null {
+  if (isInterjectionEvent(event)) return interjectionActivity(event, context)
+  if (isPlanEvent(event)) return planActivity(event, context)
+  if (event.type === 'task.status_changed') return taskActivity(event, context)
+  if (event.type === 'assignment.dispatched') return assignmentActivity(event, context)
+  if (isRuleEvent(event)) return ruleActivity(event)
+  if (isDecisionEvent(event)) return decisionActivity(event, context)
+  if (isAssetEvent(event)) return assetActivity(event, context)
+  return null
+}
+
+function isInterjectionEvent(event: DomainEvent): event is InterjectionEvent {
+  return event.type === 'interjection.classified' || event.type === 'interjection.revoked'
+}
+
+function isPlanEvent(event: DomainEvent): event is PlanEvent {
+  return event.type === 'plan.proposed'
+    || event.type === 'plan.created'
+    || event.type === 'plan.status_changed'
+    || event.type === 'plan.patched'
+    || event.type === 'plan.patch_proposed'
+    || event.type === 'plan.patch_resolved'
+    || event.type === 'plan.policy_changed'
+}
+
+function isRuleEvent(event: DomainEvent): event is RuleEvent {
+  return event.type === 'project.run_params_changed' || event.type === 'watchdog.signal'
+}
+
+function isDecisionEvent(event: DomainEvent): event is DecisionEvent {
+  return event.type === 'decision.proposed' || event.type === 'decision.resolved'
+}
+
+function isAssetEvent(event: DomainEvent): event is AssetEvent {
+  return event.type === 'workitem.created'
+    || event.type === 'suggestion.proposed'
+    || event.type === 'suggestion.elements_proposed'
+    || event.type === 'workitem.confirmed'
+    || event.type === 'studio.asset_added'
+}
+
+function interjectionActivity(event: InterjectionEvent, context: ActivityContext): ActivityEntry | null {
+  return event.type === 'interjection.revoked'
+    ? revokedInterjectionActivity(event, context)
+    : classifiedInterjectionActivity(event, context)
+}
+
+function classifiedInterjectionActivity(
+  event: Extract<DomainEvent, { type: 'interjection.classified' }>,
+  context: ActivityContext,
+): ActivityEntry {
+  const { interjection } = event.payload
+  const effect = interjection.effect
+  const supplement = effect.kind === 'forwarded'
+    ? `已转发给 ${effect.taskId}`
+    : effect.kind === 'policy_added' ? '已记为规则' : '已交规划器'
+  const entry = positionedEntry(event, {
+    category: INTERJECTION_CATEGORY[interjection.kind],
+    label: `插话 · ${INTERJECTION_LABEL[interjection.kind]}`,
+    text: truncate(interjection.text),
+    detail: detail(event.actor, supplement),
+    planId: interjection.planId,
+    taskId: interjection.taskId,
+    target: { kind: 'plan', planId: interjection.planId },
+  })
+  return context.revocable.has(interjection.interjectionId)
+    ? { ...entry, revoke: { interjectionId: interjection.interjectionId } }
+    : entry
+}
+
+function revokedInterjectionActivity(
+  event: Extract<DomainEvent, { type: 'interjection.revoked' }>,
+  context: ActivityContext,
+): ActivityEntry | null {
+  const interjection = context.interjections.get(event.payload.interjectionId)
+  if (interjection === undefined) return null
+  return positionedEntry(event, {
+    category: INTERJECTION_CATEGORY[interjection.kind],
+    label: '插话 · 撤回',
+    text: `已撤回：${truncate(interjection.text)}`,
+    detail: detail(event.actor, ''),
+    planId: interjection.planId,
+    taskId: interjection.taskId,
+    target: { kind: 'plan', planId: interjection.planId },
+  })
+}
+
+function planActivity(event: PlanEvent, context: ActivityContext): ActivityEntry | null {
+  switch (event.type) {
+    case 'plan.proposed':
+      return positionedEntry(event, {
+        category: 'plan',
+        label: '计划 · 规划',
+        text: `规划中：${truncate(event.payload.goal)}`,
+        detail: detail(event.actor, `批准：${event.payload.approval === 'always' ? '总要批准' : '按风险与预算自动'}`),
+        planId: event.payload.planId,
+        taskId: null,
+        target: null,
+      })
+    case 'plan.created':
+      return positionedEntry(event, {
+        category: 'plan',
+        label: '计划',
+        text: `新计划：${truncate(event.payload.plan.goal)}`,
+        detail: detail(event.actor, `${event.payload.tasks.length} 个任务`),
+        planId: event.payload.plan.planId,
+        taskId: null,
+        target: { kind: 'plan', planId: event.payload.plan.planId },
+      })
+    case 'plan.status_changed':
+      return positionedEntry(event, {
+        category: 'plan',
+        label: '计划',
+        text: `计划${PLAN_STATUS_NAMES[event.payload.from]} → ${PLAN_STATUS_NAMES[event.payload.to]}`,
+        detail: detail(event.actor, event.payload.reason),
+        planId: event.payload.planId,
+        taskId: null,
+        target: { kind: 'plan', planId: event.payload.planId },
+      })
+    case 'plan.patched':
+      return positionedEntry(event, {
+        category: 'plan',
+        label: '计划 · 补丁',
+        text: `r${event.payload.fromRev} → r${event.payload.toRev}：${truncate(event.payload.patch.reason)}`,
+        detail: detail(event.actor, ''),
+        planId: event.payload.planId,
+        taskId: null,
+        target: { kind: 'plan', planId: event.payload.planId },
+      })
+    case 'plan.patch_proposed': {
+      const { proposal } = event.payload
+      return positionedEntry(event, {
+        category: 'plan',
+        label: '计划 · 重规划',
+        text: `补丁 r${proposal.patch.baseRev + 1} 已生成，等你审核`,
+        detail: detail(event.actor, '收件箱'),
+        planId: proposal.planId,
+        taskId: null,
+        target: { kind: 'inbox', itemId: proposal.inboxItemId },
+      })
+    }
+    case 'plan.patch_resolved': {
+      const proposal = context.plans.proposals.get(event.payload.proposalId)
+      if (proposal === undefined) return null
+      const text = event.payload.status === 'applied'
+        ? `补丁已应用，计划到 r${event.payload.toRev}`
+        : event.payload.status === 'rejected' ? '补丁已拒绝' : '补丁已失效'
+      return positionedEntry(event, {
+        category: 'plan',
+        label: '计划 · 裁决',
+        text,
+        detail: detail(event.actor, ''),
+        planId: proposal.planId,
+        taskId: null,
+        target: { kind: 'plan', planId: proposal.planId },
+      })
+    }
+    case 'plan.policy_changed': {
+      const { added, policiesRev, planId } = event.payload
+      return positionedEntry(event, {
+        category: 'rule',
+        label: '规则',
+        text: added === null
+          ? `移除规则，r${policiesRev}`
+          : `新规则 r${policiesRev}：${truncate(added.text)}`,
+        detail: detail(event.actor, ''),
+        planId,
+        taskId: null,
+        target: { kind: 'plan', planId },
+      })
+    }
+    default:
+      return null
+  }
+}
+
+function taskActivity(event: TaskStatusEvent, context: ActivityContext): ActivityEntry | null {
+  if (event.payload.to === 'done') return doneTaskActivity(event, context)
+  if (event.payload.to === 'blocked') return blockedTaskActivity(event, context)
+  return null
+}
+
+function doneTaskActivity(event: TaskStatusEvent, context: ActivityContext): ActivityEntry {
+  const { taskId, cause, note } = event.payload
+  const merged = cause === 'merged'
+  const commit = merged && note !== null ? /^合并 (\S+)$/.exec(note)?.[1] : undefined
+  return positionedEntry(event, {
+    category: merged ? 'merge' : 'topic',
+    label: merged ? '合并' : '主题',
+    text: `${taskLabel(context.plans, taskId)} ${merged ? (commit === undefined ? '已合并' : `合入 main · ${commit}`) : '完成'}`,
+    detail: detail(event.actor, ''),
+    planId: context.plans.tasks.get(taskId)?.planId ?? null,
+    taskId,
+    target: null,
+  })
+}
+
+function blockedTaskActivity(event: TaskStatusEvent, context: ActivityContext): ActivityEntry {
+  const { taskId, note } = event.payload
+  return positionedEntry(event, {
+    category: 'topic',
+    label: '主题',
+    text: `${taskLabel(context.plans, taskId)} 受阻`,
+    detail: detail(event.actor, note ?? ''),
+    planId: context.plans.tasks.get(taskId)?.planId ?? null,
+    taskId,
+    target: null,
+  })
+}
+
+function assignmentActivity(event: AssignmentEvent, context: ActivityContext): ActivityEntry | null {
+  const assignment = context.plans.assignments.get(event.payload.assignmentId)
+  if (assignment === undefined || event.payload.route === 'reuse') return null
+  const label = taskLabel(context.plans, assignment.taskId)
+  return positionedEntry(event, {
+    category: 'topic',
+    label: '主题',
+    text: event.payload.route === 'rotate' ? `${label} 轮换到新会话` : `${label} 新开主题会话`,
+    detail: detail(event.actor, ''),
+    planId: context.plans.tasks.get(assignment.taskId)?.planId ?? null,
+    taskId: assignment.taskId,
+    target: null,
+  })
+}
+
+function ruleActivity(event: RuleEvent): ActivityEntry | null {
+  if (event.type === 'project.run_params_changed') {
+    const count = Object.values(event.payload.runParams).filter((value) => value !== undefined).length
+    return positionedEntry(event, {
+      category: 'rule',
+      label: '运行参数 · 项目默认',
+      text: `项目默认运行参数已更新，覆盖 ${count} 项`,
+      detail: detail(event.actor, ''),
+      planId: null,
+      taskId: null,
+      target: null,
+    })
+  }
+  const { kind, rule, evidence, action, dryRun, inboxItemId, taskId } = event.payload
+  if (kind !== 'session_pattern' || rule === undefined) return null
+  return positionedEntry(event, {
+    category: 'topic',
+    label: `看门狗 · ${rule}`,
+    text: truncate(evidence.split('\n')[0]?.trim() ?? ''),
+    detail: detail(event.actor, dryRun ? '只记录' : action === 'hint' ? '已提醒会话' : '进收件箱'),
+    planId: null,
+    taskId,
+    target: inboxItemId === null ? null : { kind: 'inbox', itemId: inboxItemId },
+  })
+}
+
+function decisionActivity(event: DecisionEvent, context: ActivityContext): ActivityEntry | null {
+  const record = context.decisions.get(
+    event.type === 'decision.proposed' ? event.payload.decision.decisionId : event.payload.decisionId,
+  )
+  if (record === undefined) return null
+  const label = event.type === 'decision.proposed'
+    ? '决策 · 提案'
+    : event.payload.status === 'implemented' ? '决策 · 落地' : '决策 · 驳回'
+  return positionedEntry(event, {
+    category: 'rule',
+    label,
+    text: truncate(record.title),
+    detail: detail(event.actor, DECISION_CLASS_NAMES[record.class]),
+    planId: record.planId,
+    taskId: record.taskId,
+    target: { kind: 'work-item', workItemId: record.workItemId },
+  })
+}
+
+function assetActivity(event: AssetEvent, context: ActivityContext): ActivityEntry | null {
+  switch (event.type) {
+    case 'workitem.created':
+      return workitemCreatedActivity(event, context)
+    case 'suggestion.proposed':
+    case 'suggestion.elements_proposed':
+      return suggestionActivity(event, context)
+    case 'workitem.confirmed':
+      return confirmedWorkItemActivity(event, context)
+    case 'studio.asset_added':
+      return studioAssetActivity(event)
+    default:
+      return null
+  }
+}
+
+function workitemCreatedActivity(
+  event: Extract<DomainEvent, { type: 'workitem.created' }>,
+  context: ActivityContext,
+): ActivityEntry | null {
+  const { item } = event.payload
+  if (context.decisionWorkItems.has(item.workItemId)) return null
+  return positionedEntry(event, {
+    category: 'asset',
+    label: '资料 · 工作项',
+    text: item.title,
+    detail: detail(event.actor, '新工作项'),
+    planId: item.planId,
+    taskId: item.taskId,
+    target: { kind: 'work-item', workItemId: item.workItemId },
+  })
+}
+
+function suggestionActivity(
+  event: Extract<DomainEvent, { type: 'suggestion.proposed' | 'suggestion.elements_proposed' }>,
+  context: ActivityContext,
+): ActivityEntry {
+  const { workItemId, rationale } = event.payload.suggestion
+  const item = context.workItems.items.get(workItemId)
+  return positionedEntry(event, {
+    category: 'asset',
+    label: '资料 · 建议',
+    text: `${item?.title ?? workItemId} 有新建议`,
+    detail: detail(event.actor, truncate(rationale)),
+    planId: item?.planId ?? null,
+    taskId: item?.taskId ?? null,
+    target: { kind: 'work-item', workItemId },
+  })
+}
+
+function confirmedWorkItemActivity(
+  event: Extract<DomainEvent, { type: 'workitem.confirmed' }>,
+  context: ActivityContext,
+): ActivityEntry {
+  const { workItemId, revision } = event.payload
+  const item = context.workItems.items.get(workItemId)
+  return positionedEntry(event, {
+    category: 'asset',
+    label: '资料 · 确认',
+    text: `${item?.title ?? workItemId} 已确认，r${revision}`,
+    detail: detail(event.actor, ''),
+    planId: item?.planId ?? null,
+    taskId: item?.taskId ?? null,
+    target: { kind: 'work-item', workItemId },
+  })
+}
+
+function studioAssetActivity(event: Extract<DomainEvent, { type: 'studio.asset_added' }>): ActivityEntry {
+  const { asset } = event.payload
+  return positionedEntry(event, {
+    category: 'asset',
+    label: asset.role === 'input' ? '资料 · 输入' : '资料 · 输出',
+    text: asset.title,
+    detail: detail(event.actor, asset.sessionId === null ? '未绑定' : '已关联会话'),
+    planId: null,
+    taskId: asset.taskId,
+    target: { kind: 'asset', assetId: asset.assetId },
+  })
 }

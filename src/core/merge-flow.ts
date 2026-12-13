@@ -24,10 +24,10 @@
  *      返回 { status: 'conflict', conflicts }。
  *    事件 actor 'plugin'。
  */
-import type { InboxItem, InboxItemId, NewDomainEvent, ProjectId, RepoPath, TaskId } from '../protocol/index.ts'
+import type { Assignment, InboxItem, InboxItemId, IsoTime, NewDomainEvent, ProjectId, RepoPath, Task, TaskId } from '../protocol/index.ts'
 import type { MergeHost, Ports } from '../ports/index.ts'
 import { IllegalTransitionError } from './errors.ts'
-import { mergePermit, type MergeBlockReason, type MergeRequest } from './merge-permit.ts'
+import { mergePermit, type MergeBlockReason, type MergeDecision, type MergeRequest } from './merge-permit.ts'
 import type { PlanStore } from './plan-store.ts'
 
 export interface MergeFlowDeps {
@@ -52,6 +52,61 @@ export type MergeOutcome =
 
 export interface MergeFlow {
   merge(request: MergeRequest): Promise<MergeOutcome>
+}
+
+function escalationItem(
+  decision: Extract<MergeDecision, { readonly kind: 'escalate' }>,
+  task: Task,
+  itemId: InboxItemId,
+  now: IsoTime,
+): InboxItem {
+  const lines = [`原因：${decision.reasons.join('、')}`]
+  if (decision.crossTopic !== null) {
+    const suggestion = decision.crossTopic.suggestion === 'sequence' ? '排序' : '集成任务'
+    lines.push(`交叉：${decision.crossTopic.paths.join('、')}；建议 ${suggestion}`)
+  }
+  return {
+    itemId,
+    kind: decision.target === 'user' ? 'merge-high-risk' : 'conflict',
+    priority: decision.target === 'user' ? 'normal' : 'high',
+    title: `合并待定：${task.taskId} ${task.title}`,
+    body: lines.join('\n'),
+    planId: task.planId,
+    taskId: task.taskId,
+    msgId: null,
+    actions: [{ actionId: 'open', label: '查看', primary: true }],
+    createdAt: now,
+    resolvedAt: null,
+  }
+}
+
+function mergedEvents(
+  projectId: ProjectId,
+  taskId: TaskId,
+  assignments: readonly Assignment[],
+  now: IsoTime,
+  commit: string,
+): NewDomainEvent[] {
+  const events: NewDomainEvent[] = [{
+    at: now,
+    projectId,
+    type: 'task.status_changed',
+    actor: 'plugin',
+    payload: { taskId, from: 'merge_ready', to: 'done', cause: 'merged', note: `合并 ${commit}` },
+  }]
+  const live = assignments.find(
+    (assignment) => assignment.taskId === taskId && assignment.state !== 'released',
+  )
+  if (live !== undefined) {
+    events.push({
+      at: now,
+      projectId,
+      type: 'assignment.released',
+      actor: 'plugin',
+      payload: { assignmentId: live.assignmentId, reason: 'done' },
+    })
+  }
+  return events
 }
 
 export function createMergeFlow(deps: MergeFlowDeps): MergeFlow {
@@ -86,24 +141,7 @@ export function createMergeFlow(deps: MergeFlowDeps): MergeFlow {
       if (decision.kind === 'escalate') {
         const now = ports.clock.now()
         const itemId = deps.newInboxItemId()
-        const lines = [`原因：${decision.reasons.join('、')}`]
-        if (decision.crossTopic !== null) {
-          const suggestion = decision.crossTopic.suggestion === 'sequence' ? '排序' : '集成任务'
-          lines.push(`交叉：${decision.crossTopic.paths.join('、')}；建议 ${suggestion}`)
-        }
-        const item: InboxItem = {
-          itemId,
-          kind: decision.target === 'user' ? 'merge-high-risk' : 'conflict',
-          priority: decision.target === 'user' ? 'normal' : 'high',
-          title: `合并待定：${taskId} ${task.title}`,
-          body: lines.join('\n'),
-          planId: task.planId,
-          taskId,
-          msgId: null,
-          actions: [{ actionId: 'open', label: '查看', primary: true }],
-          createdAt: now,
-          resolvedAt: null,
-        }
+        const item = escalationItem(decision, task, itemId, now)
         await append([{ at: now, projectId, type: 'inbox.item_added', actor: 'plugin', payload: { item } }])
         return { status: 'escalated', target: decision.target, reasons: decision.reasons, inboxItemId: itemId }
       }
@@ -119,27 +157,7 @@ export function createMergeFlow(deps: MergeFlowDeps): MergeFlow {
         await append([blocked(taskId, `合并冲突：${result.conflicts.join('、')}`)])
         return { status: 'conflict', conflicts: result.conflicts }
       }
-      const now = ports.clock.now()
-      const events: NewDomainEvent[] = [{
-        at: now,
-        projectId,
-        type: 'task.status_changed',
-        actor: 'plugin',
-        payload: { taskId, from: 'merge_ready', to: 'done', cause: 'merged', note: `合并 ${result.commit}` },
-      }]
-      const live = [...snapshot.assignments.values()].find(
-        (assignment) => assignment.taskId === taskId && assignment.state !== 'released',
-      )
-      if (live !== undefined) {
-        events.push({
-          at: now,
-          projectId,
-          type: 'assignment.released',
-          actor: 'plugin',
-          payload: { assignmentId: live.assignmentId, reason: 'done' },
-        })
-      }
-      await append(events)
+      await append(mergedEvents(projectId, taskId, [...snapshot.assignments.values()], ports.clock.now(), result.commit))
       return { status: 'merged', commit: result.commit }
     },
   }

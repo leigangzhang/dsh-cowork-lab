@@ -19,9 +19,57 @@ export function elementPoints(element: CanvasElement): Array<readonly [number, n
   return points
 }
 
+interface Bounds {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  /** 线性元素：包围盒来自点集，命中时给余量。 */
+  readonly hasPoints: boolean
+}
+
+/** 元素包围盒；箭头 / 线的包围盒取点集（Excalidraw 的 width / height 也是点集范围，但以 x, y 为原点、可为负）。 */
+function elementBounds(element: CanvasElement): Bounds | null {
+  const x = numberField(element, 'x')
+  const y = numberField(element, 'y')
+  const width = numberField(element, 'width')
+  const height = numberField(element, 'height')
+  if (x === null || y === null || width === null || height === null) return null
+  const points = elementPoints(element)
+  if (points.length < 2) {
+    return { left: x, top: y, right: x + Math.abs(width), bottom: y + Math.abs(height), hasPoints: false }
+  }
+  return {
+    left: x + Math.min(...points.map((point) => point[0])),
+    top: y + Math.min(...points.map((point) => point[1])),
+    right: x + Math.max(...points.map((point) => point[0])),
+    bottom: y + Math.max(...points.map((point) => point[1])),
+    hasPoints: true,
+  }
+}
+
+/** 点绕包围盒中心反向旋转 angle。 */
+function unrotatePoint(bounds: Bounds, angle: number, sceneX: number, sceneY: number): { x: number; y: number } {
+  if (angle === 0) return { x: sceneX, y: sceneY }
+  const cx = (bounds.left + bounds.right) / 2
+  const cy = (bounds.top + bounds.bottom) / 2
+  const cos = Math.cos(-angle)
+  const sin = Math.sin(-angle)
+  return {
+    x: cx + (sceneX - cx) * cos - (sceneY - cy) * sin,
+    y: cy + (sceneX - cx) * sin + (sceneY - cy) * cos,
+  }
+}
+
+/** 点是否落在包围盒里（含 slack）。 */
+function pointInBounds(bounds: Bounds, x: number, y: number): boolean {
+  // 细线给 4 个场景单位的余量，免得点不中。
+  const slack = bounds.hasPoints ? 4 : 0
+  return x >= bounds.left - slack && x <= bounds.right + slack && y >= bounds.top - slack && y <= bounds.bottom + slack
+}
+
 /**
- * 查看态的点击命中：后画的元素优先。点先绕元素包围盒中心反向旋转 angle，再对包围盒判断；
- * 箭头 / 线的包围盒取点集（Excalidraw 的 width / height 也是点集范围，但以 x, y 为原点、可为负）。
+ * 查看态的点击命中：后画的元素优先。点先绕元素包围盒中心反向旋转 angle，再对包围盒判断。
  */
 export function hitTestCanvasElement(
   elements: readonly CanvasElement[],
@@ -31,36 +79,10 @@ export function hitTestCanvasElement(
   for (let index = elements.length - 1; index >= 0; index -= 1) {
     const element = elements[index]
     if (element === undefined || element['isDeleted'] === true) continue
-    const x = numberField(element, 'x')
-    const y = numberField(element, 'y')
-    const width = numberField(element, 'width')
-    const height = numberField(element, 'height')
-    if (x === null || y === null || width === null || height === null) continue
-    let left = x
-    let top = y
-    let right = x + Math.abs(width)
-    let bottom = y + Math.abs(height)
-    const points = elementPoints(element)
-    if (points.length >= 2) {
-      left = x + Math.min(...points.map((point) => point[0]))
-      right = x + Math.max(...points.map((point) => point[0]))
-      top = y + Math.min(...points.map((point) => point[1]))
-      bottom = y + Math.max(...points.map((point) => point[1]))
-    }
-    const angle = numberField(element, 'angle') ?? 0
-    let px = sceneX
-    let py = sceneY
-    if (angle !== 0) {
-      const cx = (left + right) / 2
-      const cy = (top + bottom) / 2
-      const cos = Math.cos(-angle)
-      const sin = Math.sin(-angle)
-      px = cx + (sceneX - cx) * cos - (sceneY - cy) * sin
-      py = cy + (sceneX - cx) * sin + (sceneY - cy) * cos
-    }
-    // 细线给 4 个场景单位的余量，免得点不中。
-    const slack = points.length >= 2 ? 4 : 0
-    if (px >= left - slack && px <= right + slack && py >= top - slack && py <= bottom + slack) return element
+    const bounds = elementBounds(element)
+    if (bounds === null) continue
+    const point = unrotatePoint(bounds, numberField(element, 'angle') ?? 0, sceneX, sceneY)
+    if (pointInBounds(bounds, point.x, point.y)) return element
   }
   return null
 }

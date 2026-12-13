@@ -63,6 +63,23 @@ type ImportParams = Extract<CoworkPlanParams, { readonly action: 'import' }>
 type ApproveParams = Extract<CoworkPlanParams, { readonly action: 'approve' }>
 type ChangeStatusParams = Extract<CoworkPlanParams, { readonly action: 'pause' | 'resume' | 'cancel' }>
 type StatusParams = Extract<CoworkPlanParams, { readonly action: 'status' }>
+type ProposeParams = Extract<CoworkPlanParams, { readonly action: 'propose' }>
+type InterjectParams = Extract<CoworkPlanParams, { readonly action: 'interject' }>
+type DecisionParams = Extract<CoworkPlanParams, { readonly action: 'decision_propose' | 'decision_resolve' }>
+type StoreParams = Extract<
+  CoworkPlanParams,
+  { readonly action: 'import' | 'approve' | 'pause' | 'resume' | 'cancel' | 'status' | 'replan' }
+>
+type ServiceParams = Extract<
+  CoworkPlanParams,
+  { readonly action: 'propose' | 'interject' | 'decision_propose' | 'decision_resolve' | 'policy' }
+>
+
+interface PlanServices {
+  readonly proposals?: PlanProposals
+  readonly interjections?: Interjections
+  readonly decisions?: Decisions
+}
 
 function limitSummary(summary: string): string {
   return summary.length > PLAN_SUMMARY_MAX_CHARS
@@ -250,18 +267,85 @@ async function planStatus(store: PlanStore, params: StatusParams): Promise<Cowor
   })
 }
 
-export async function handleCoworkPlan(
-  store: PlanStore,
-  caller: ToolCaller,
-  params: CoworkPlanParams,
-  services: { readonly proposals?: PlanProposals; readonly interjections?: Interjections; readonly decisions?: Decisions } = {},
-): Promise<CoworkPlanResult> {
-  const { proposals, interjections, decisions } = services
+function hasPlanAccess(caller: ToolCaller): boolean {
   const access = TOOL_ACCESS.cowork_plan
-  if (!access.roles.includes(caller.role) || caller.delegationDepth > access.maxDepth) {
-    return planResult({ ok: false, planId: null, rev: null, status: null, summary: '无权调用 cowork_plan' })
-  }
+  return access.roles.includes(caller.role) && !(caller.delegationDepth > access.maxDepth)
+}
 
+async function proposeAction(proposals: PlanProposals | undefined, params: ProposeParams): Promise<CoworkPlanResult> {
+  if (proposals === undefined) {
+    return planResult({ ok: false, planId: null, rev: null, status: null, summary: 'P1 还不支持 propose' })
+  }
+  const proposed = await proposals.propose({
+    goal: params.goal,
+    ...(params.autonomy === undefined ? {} : { autonomy: params.autonomy }),
+    ...(params.approval === undefined ? {} : { approval: params.approval }),
+  })
+  const result = planResult({ ok: proposed.ok, planId: proposed.planId, rev: null, status: null, summary: proposed.summary })
+  return proposed.plannerBrief === null ? result : { ...result, plannerBrief: proposed.plannerBrief }
+}
+
+async function interjectAction(
+  interjections: Interjections | undefined,
+  caller: ToolCaller,
+  params: InterjectParams,
+): Promise<CoworkPlanResult> {
+  if (interjections === undefined) {
+    return planResult({ ok: false, planId: null, rev: null, status: null, summary: '还不支持 interject' })
+  }
+  return interjections.interject({
+    planId: params.planId,
+    kind: params.kind,
+    text: params.text,
+    ...(params.taskId === undefined ? {} : { taskId: params.taskId }),
+    sessionId: caller.sessionId,
+  })
+}
+
+async function decisionAction(
+  decisions: Decisions | undefined,
+  params: DecisionParams,
+): Promise<CoworkPlanResult> {
+  if (decisions === undefined) {
+    return planResult({ ok: false, planId: null, rev: null, status: null, summary: `还不支持 ${params.action}` })
+  }
+  const done = params.action === 'decision_propose'
+    ? await decisions.propose({
+      title: params.title,
+      class: params.class,
+      body: params.body,
+      ...(params.planId === undefined ? {} : { planId: params.planId }),
+      ...(params.taskId === undefined ? {} : { taskId: params.taskId }),
+      ...(params.supersedes === undefined ? {} : { supersedes: params.supersedes }),
+    })
+    : await decisions.resolve({ decisionId: params.decisionId, status: params.status, body: params.body })
+  const result = planResult({ ok: done.ok, planId: null, rev: null, status: null, summary: done.summary })
+  return done.decisionId === null || done.path === null
+    ? result
+    : { ...result, decision: { decisionId: done.decisionId, path: done.path } }
+}
+
+async function handleServiceAction(
+  caller: ToolCaller,
+  params: ServiceParams,
+  services: PlanServices,
+): Promise<CoworkPlanResult> {
+  switch (params.action) {
+    case 'propose':
+      return proposeAction(services.proposals, params)
+    case 'interject':
+      return interjectAction(services.interjections, caller, params)
+    case 'decision_propose':
+    case 'decision_resolve':
+      return decisionAction(services.decisions, params)
+    case 'policy':
+      return planResult({ ok: false, planId: null, rev: null, status: null, summary: `P1 还不支持 ${params.action}` })
+    default:
+      return unknownAction(params)
+  }
+}
+
+async function handleStoreAction(store: PlanStore, params: StoreParams): Promise<CoworkPlanResult> {
   switch (params.action) {
     case 'import':
       return importPlan(store, params)
@@ -275,52 +359,29 @@ export async function handleCoworkPlan(
       return planStatus(store, params)
     case 'replan':
       return replanAction(store, params)
-    case 'propose': {
-      if (proposals === undefined) {
-        return planResult({ ok: false, planId: null, rev: null, status: null, summary: 'P1 还不支持 propose' })
-      }
-      const proposed = await proposals.propose({
-        goal: params.goal,
-        ...(params.autonomy === undefined ? {} : { autonomy: params.autonomy }),
-        ...(params.approval === undefined ? {} : { approval: params.approval }),
-      })
-      const result = planResult({ ok: proposed.ok, planId: proposed.planId, rev: null, status: null, summary: proposed.summary })
-      return proposed.plannerBrief === null ? result : { ...result, plannerBrief: proposed.plannerBrief }
-    }
-    case 'interject':
-      if (interjections === undefined) {
-        return planResult({ ok: false, planId: null, rev: null, status: null, summary: '还不支持 interject' })
-      }
-      return interjections.interject({
-        planId: params.planId,
-        kind: params.kind,
-        text: params.text,
-        ...(params.taskId === undefined ? {} : { taskId: params.taskId }),
-        sessionId: caller.sessionId,
-      })
-    case 'decision_propose':
-    case 'decision_resolve': {
-      if (decisions === undefined) {
-        return planResult({ ok: false, planId: null, rev: null, status: null, summary: `还不支持 ${params.action}` })
-      }
-      const done = params.action === 'decision_propose'
-        ? await decisions.propose({
-          title: params.title,
-          class: params.class,
-          body: params.body,
-          ...(params.planId === undefined ? {} : { planId: params.planId }),
-          ...(params.taskId === undefined ? {} : { taskId: params.taskId }),
-          ...(params.supersedes === undefined ? {} : { supersedes: params.supersedes }),
-        })
-        : await decisions.resolve({ decisionId: params.decisionId, status: params.status, body: params.body })
-      const result = planResult({ ok: done.ok, planId: null, rev: null, status: null, summary: done.summary })
-      return done.decisionId === null || done.path === null
-        ? result
-        : { ...result, decision: { decisionId: done.decisionId, path: done.path } }
-    }
-    case 'policy':
-      return planResult({ ok: false, planId: null, rev: null, status: null, summary: `P1 还不支持 ${params.action}` })
     default:
       return unknownAction(params)
+  }
+}
+
+export async function handleCoworkPlan(
+  store: PlanStore,
+  caller: ToolCaller,
+  params: CoworkPlanParams,
+  services: { readonly proposals?: PlanProposals; readonly interjections?: Interjections; readonly decisions?: Decisions } = {},
+): Promise<CoworkPlanResult> {
+  if (!hasPlanAccess(caller)) {
+    return planResult({ ok: false, planId: null, rev: null, status: null, summary: '无权调用 cowork_plan' })
+  }
+
+  switch (params.action) {
+    case 'propose':
+    case 'interject':
+    case 'decision_propose':
+    case 'decision_resolve':
+    case 'policy':
+      return handleServiceAction(caller, params, services)
+    default:
+      return handleStoreAction(store, params)
   }
 }
