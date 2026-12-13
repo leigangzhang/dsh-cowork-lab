@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: delivered
 writeSet: [src/core/plan-patch.ts, src/core/project-memory.ts, src/core/inbox-resolve.ts, src/core/notifications.ts, src/core/studio.ts, src/core/plan-validate.ts, src/core/plan-tool.ts, src/core/bus.ts, src/core/plan-submit.ts, src/core/dispatch-round.ts, src/core/task-state.ts, tests/core/plan-patch-mutation.test.ts, tests/core/project-memory-mutation.test.ts, tests/core/inbox-resolve-mutation.test.ts, tests/core/notifications-mutation.test.ts, tests/core/studio-mutation.test.ts, tests/core/plan-validate-mutation.test.ts, tests/core/plan-tool-mutation.test.ts, tests/core/bus-mutation.test.ts, tests/core/plan-submit-mutation.test.ts, tests/core/dispatch-round-mutation.test.ts, tests/core/task-state-mutation.test.ts, docs/handoff/mutation/T-0073.md]
 accept: [npm run check]
 dependsOn: []
@@ -49,5 +49,26 @@ DSH_MUTATION_CACHE="$PWD/.dsh-cowork/cache" node /Users/ray/Workspace/dsh-cowork
 - `npm run check` 全绿。
 
 ## 交付
+
+2026-12-13 第 1 轮（DSH）
+
+处置完成：194 个存活变异 → 补测试杀死 **116**、删除 **0**、登记等价 **78**、登记债务 **0**。逐文件复跑的 `survived` 与登记的等价条数一致；另有 6 个 timeout（plan-validate 5、plan-patch 1）由变异导致的死循环触发，不计入存活。
+
+- 报告：`docs/handoff/mutation/T-0073.md`（逐文件计数、78 条等价逐条表）
+- 新增测试：`tests/core/` 下 11 个 `<模块>-mutation.test.ts`；未改、未删、未跳过已有用例，`tests/rules/` 未动
+- diff 摘要：只新增上述测试文件与 `docs/handoff/mutation/T-0073.md`；`src/core/` 源码零改动；未提交 git
+- 复跑账本 runId：`2026-12-13T09-02-39Z`（bus）、`09-01-52Z`（dispatch-round）、`09-48-30Z`（inbox-resolve）、`09-04-03Z`（notifications）、`09-22-47Z`（plan-patch）、`09-33-10Z`（plan-submit）、`09-36-55Z`（plan-tool）、`09-37-40Z`（plan-validate）、`09-45-35Z`（project-memory）、`09-06-35Z`（studio）、`09-01-48Z`（task-state）
+- `npm run check` 尾部：
+
+```text
+# tests 854
+# pass 854
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+```
+
+协议缺口或对规则用例的异议：无。
 
 ## 评审
