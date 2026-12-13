@@ -496,10 +496,11 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-plan-quad[data-overview="true"]:not([data-view="dag"]) .cwl-plan-title { flex: none; }
 .cwl-plan-quad[data-overview="true"]:not([data-view="dag"]) .cwl-plan-seg { margin-left: 0; }
 .cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra {
-  display: flex; flex: 1 1 auto; min-width: 0; align-items: center; justify-content: flex-end; gap: 8px;
+  display: flex; flex: 1 1 auto; min-width: 0; align-items: center; justify-content: flex-start; gap: 10px;
 }
-.cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra > .cwl-gantt-eta,
-.cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra > .cwl-gantt-controls { flex: 0 0 auto; margin-left: 0; }
+.cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra > .cwl-gantt-eta { flex: 0 0 auto; margin-left: 0; }
+.cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra > .cwl-gantt-controls { flex: 0 0 auto; margin-left: auto; }
+.cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra > .cwl-pl-tools { flex: 1 1 auto; justify-content: flex-end; }
 @container (max-width: 700px) {
   .cwl-plan-quad .cwl-gantt-eta-label { display: none; }
 }
