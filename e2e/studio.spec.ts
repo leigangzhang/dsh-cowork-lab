@@ -172,18 +172,18 @@ test('工作室：点工作项在右侧栏打开工作项标签；打开来源�
   await expect(page.getByTestId('annotated-document')).toBeVisible()
 })
 
-test('工作室：报告「查看」与「打开来源」切到计划并展开对应收件箱条目', async ({ page }) => {
+test('工作室：报告「查看」与「打开来源」切到计划并定位到对应收件箱条目', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
   await expect(page.getByTestId('studio-card-report:PP1')).toContainText('打开来源')
   await page.getByTestId('studio-open-report:PP1').click()
-  await expect(page.getByTestId('panel-tab-plan')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('inbox-item-I3')).toHaveAttribute('data-open', 'true')
-  await expect(page.getByTestId('inbox-body-I3')).toBeVisible()
+  await expect(page.getByTestId('panel-tab-topics')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('topics-inbox-card-I3')).toBeInViewport()
 
+  await page.getByTestId('panel-tab-plan').click()
   await page.getByTestId('studio-source-report:PP1').click()
-  await expect(page.getByTestId('panel-tab-plan')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('inbox-item-I3')).toHaveAttribute('data-open', 'true')
+  await expect(page.getByTestId('panel-tab-topics')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('topics-inbox-card-I3')).toBeInViewport()
 })
 
 test('工作室：输出卡动作是预览 / 下载 / 删除，没有编辑', async ({ page }) => {

@@ -134,7 +134,7 @@ export function ActivityStream({
     if (target === null) return
     switch (target.kind) {
       case 'inbox':
-        openCoworkPanel('plan', target.itemId)
+        openCoworkPanel('topics', target.itemId)
         return
       case 'plan':
         openCoworkPanel('plan')

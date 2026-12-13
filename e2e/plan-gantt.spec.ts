@@ -100,7 +100,8 @@ test('甘特：受阻条加 danger 标记并写「受阻 · 待审核」，点�
   await expect(page.getByTestId('gantt-note-T1')).toHaveText('受阻 · 待审核')
   await expect(page.getByTestId('gantt-note-T1')).toHaveAttribute('data-placement', 'after')
   await page.getByTestId('gantt-note-T1').click()
-  await expect(page.getByTestId('inbox').locator('[aria-expanded="true"]')).toHaveCount(1)
+  await expect(page.getByTestId('panel-tab-topics')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('topics-inbox-card-I1')).toBeInViewport()
 })
 
 test('甘特：适应把时间轴缩到面板宽度、不横向滚动', async ({ page }) => {

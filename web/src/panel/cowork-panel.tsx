@@ -6,7 +6,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import type { DecisionRecord, NotificationsView } from '../../../src/protocol/index.ts'
+import type { DecisionRecord } from '../../../src/protocol/index.ts'
 import { DEFAULT_RUN_PARAMS, type ProjectMemoryView } from '../../../src/protocol/index.ts'
 import { effectiveRunParams, projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
 import { coworkPanelNavigation, mainAreaNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
@@ -14,7 +14,7 @@ import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
 import { PlanObserveBar } from './plan-observe-bar.tsx'
-import { formatClock, planViewData } from './plan-view-data.ts'
+import { planViewData } from './plan-view-data.ts'
 import { PlanViews } from './plan-views.tsx'
 import { ProjectMemory } from './project-memory.tsx'
 import { RunParamsSettings } from './run-params.tsx'
@@ -53,25 +53,6 @@ export function CoworkPanel({
     setActiveState(id)
   }
   const liveState = useLivePanel(stream, live)
-  const [notifications, setNotifications] = useState<NotificationsView | null>(null)
-  useEffect(() => {
-    if (live === null || !liveState.loaded) {
-      setNotifications(null)
-      return undefined
-    }
-    let alive = true
-    void live.notifications().then(
-      (view) => {
-        if (alive) setNotifications(view)
-      },
-      () => {
-        if (alive) setNotifications(null)
-      },
-    )
-    return () => {
-      alive = false
-    }
-  }, [live, liveState.loaded, liveState.projection.seq])
   const livePlan = liveState.loaded ? pickPlan(liveState.projection) : null
   const livePlanView = live !== null && livePlan !== null
     ? planViewData(
@@ -89,28 +70,14 @@ export function CoworkPanel({
   })
   /** 页头图标与项目记忆的「打开运行参数」（后者先切到计划页），并让 RunParamsSettings 打开编辑弹窗。 */
   const [runParamsOpen, setRunParamsOpen] = useState(0)
+  const [focusInbox, setFocusInbox] = useState<{ readonly itemId: string; readonly nonce: number } | null>(null)
   const focusInboxItem = (itemId: string): void => {
-    setActive('plan')
-    window.setTimeout(() => {
-      const row = document.querySelector(`[data-testid="inbox-row-${CSS.escape(itemId)}"]`)
-      if (!(row instanceof HTMLElement)) return
-      row.scrollIntoView({ block: 'center' })
-      if (row.getAttribute('aria-expanded') !== 'true') row.click()
-    }, 50)
+    setActive('topics')
+    setFocusInbox((prev) => ({ itemId, nonce: (prev?.nonce ?? 0) + 1 }))
   }
   const focusPlanTask = (taskId: string): void => {
     setActive('plan')
     setFocusTask((prev) => ({ taskId, nonce: prev.nonce + 1 }))
-  }
-  const openSession = (sessionId: string): void => {
-    const topic = liveState.runtime?.topics.find((candidate) => candidate.sessionId === sessionId)
-    const featureId = topic?.featureIds[0]
-    setActive('topics')
-    if (featureId === undefined) return
-    window.setTimeout(() => {
-      const row = document.querySelector(`[data-testid="topic-row-${CSS.escape(featureId)}"]`)
-      if (row instanceof HTMLElement) row.scrollIntoView({ block: 'center' })
-    }, 50)
   }
   const tab = PANEL_TABS.find((t) => t.id === active) ?? PANEL_TABS[0]
   const request = useSyncExternalStore(coworkPanelNavigation.subscribe, coworkPanelNavigation.getSnapshot)
@@ -122,14 +89,8 @@ export function CoworkPanel({
       setFocusTask({ taskId: request.focusTaskId, nonce: request.nonce })
     }
     if (request.focusInboxItemId === null) return undefined
-    const itemId = request.focusInboxItemId
-    const timer = window.setTimeout(() => {
-      const row = document.querySelector(`[data-testid="inbox-row-${CSS.escape(itemId)}"]`)
-      if (!(row instanceof HTMLElement)) return
-      row.scrollIntoView({ block: 'center' })
-      if (row.getAttribute('aria-expanded') !== 'true') row.click()
-    }, 50)
-    return () => window.clearTimeout(timer)
+    focusInboxItem(request.focusInboxItemId)
+    return undefined
   }, [request])
   // live 的计划页、主题页、项目记忆、工作项、活动流有真实投影时不再显示通用空状态；演示数据保持现行基线。
   const emptyHidden = (tab.id === 'plan' && live !== null)
@@ -195,10 +156,8 @@ export function CoworkPanel({
       </div>
       <div className="cwl-panel-body" id={`cwl-panel-${tab.id}`} role="tabpanel" data-testid={`panel-body-${tab.id}`}>
         {tab.id === 'plan' && live !== null && livePlan !== null ? (() => {
-          const allInbox = [...liveState.projection.inbox.values()]
-          const pendingInboxCount = allInbox.filter((item) => item.resolvedAt === null).length
+          const pendingInboxCount = [...liveState.projection.inbox.values()].filter((item) => item.resolvedAt === null).length
           const defaults = projectRunParamsDefaults(liveState.projection.projectRunParams)
-          const utcOffset = effectiveRunParams(defaults, livePlan).params.utcOffsetMinutes
           return (
             <div className="cwl-plan-layout" data-testid="plan-layout">
               <div className="cwl-plan-layout-main">
@@ -232,23 +191,6 @@ export function CoworkPanel({
                   onSaveDefaults={(patch) => live.setProjectRunParams(patch)}
                 />
               </div>
-              <aside className="cwl-plan-layout-side" aria-label="收件箱与通知">
-                <Inbox
-                  items={allInbox}
-                  now={live.now()}
-                  notifications={notifications ?? undefined}
-                  onResolve={(itemId, actionId, note) => live.resolveInbox(itemId, actionId, note)}
-                  onOpenSession={openSession}
-                  onSelectTask={focusPlanTask}
-                />
-                <PlanNotifications
-                  live={live}
-                  seq={liveState.projection.seq}
-                  utcOffsetMinutes={utcOffset}
-                  onOpenAll={() => setActive('activity')}
-                  onSelectTask={focusPlanTask}
-                />
-              </aside>
             </div>
           )
         })() : null}
@@ -287,6 +229,7 @@ export function CoworkPanel({
             emptyText={tab.empty}
             onSelectTask={focusPlanTask}
             onOpenSession={(sessionId, title) => mainAreaNavigation.open('chat', { sessionId, title })}
+            focusInbox={focusInbox}
           />
         ) : null}
         {tab.id === 'topics' && demo !== null ? <TopicList items={demo.topics} /> : null}
@@ -297,69 +240,6 @@ export function CoworkPanel({
           </EmptyState>
         )}
       </div>
-    </section>
-  )
-}
-
-/** 计划页右下「通知」区（Main 画板）：未读提示，最新 3 条；点击跳活动页或选中任务。 */
-function PlanNotifications({
-  live,
-  seq,
-  utcOffsetMinutes = DEFAULT_RUN_PARAMS.utcOffsetMinutes,
-  onOpenAll,
-  onSelectTask,
-}: {
-  readonly live: LiveCore
-  readonly seq: number
-  readonly utcOffsetMinutes?: number
-  readonly onOpenAll: () => void
-  readonly onSelectTask: (taskId: string) => void
-}): ReactElement | null {
-  const [view, setView] = useState<NotificationsView | null>(null)
-  useEffect(() => {
-    let alive = true
-    void live.notifications().then(
-      (loaded) => {
-        if (alive) setView(loaded)
-      },
-      () => {
-        if (alive) setView(null)
-      },
-    )
-    return () => {
-      alive = false
-    }
-  }, [live, seq])
-
-  const entries = view?.entries ?? []
-  if (entries.length === 0) return null
-  const unread = entries.filter((entry) => entry.unread)
-  const recent = (unread.length > 0 ? unread : entries).slice(0, 3)
-  const openEntry = (taskId: string | null): void => {
-    if (taskId !== null) {
-      onSelectTask(taskId)
-      return
-    }
-    onOpenAll()
-  }
-
-  return (
-    <section className="cwl-notif" data-testid="plan-notifications" aria-label="通知">
-      <button type="button" className="cwl-notif-head" data-testid="plan-notifications-all" onClick={onOpenAll}>
-        <span>通知 {view?.unread ?? unread.length}</span>
-        <span aria-hidden="true">›</span>
-      </button>
-      <ul className="cwl-notif-list">
-        {recent.map((entry) => (
-          <li key={entry.seq}>
-            <button type="button" className="cwl-notif-item" onClick={() => openEntry(entry.taskId)}>
-              <span className="cwl-notif-dot" data-category={entry.kind === 'merged' ? 'merge' : entry.kind === 'started' ? 'rule' : 'plan'} aria-hidden="true" />
-              <span className="cwl-notif-text" title={entry.text}>{entry.text}</span>
-              <span className="cwl-notif-time">· {formatClock(entry.at, utcOffsetMinutes)}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
     </section>
   )
 }

@@ -38,7 +38,6 @@ export const TARGETS = [
   { id: 'plan-dag', title: '计划 · DAG', board: 'PlanDag', query: DESIGN, view: 'plan', steps: ['dag-node-T2'], wait: 'dag-detail', limits: ENGINE },
   { id: 'plan-list', title: '计划 · 列表', board: 'PlanList', query: DESIGN, view: 'plan', steps: ['plan-view-tab-list'], notes: ['点行展开同 DAG'] },
   { id: 'plan-gantt', title: '计划 · 甘特', board: 'PlanGantt', query: DESIGN, view: 'plan', steps: ['plan-view-tab-gantt'], notes: ['预计段随调度器'] },
-  { id: 'inbox', title: '收件箱列表', board: 'Inbox', clip: 'section[aria-label="收件箱列表"]', query: DESIGN, view: 'inbox', wait: 'inbox' },
   { id: 'topics', title: '主题', board: 'Topics', query: `${DESIGN}&scene=topics`, view: 'panel', steps: ['panel-tab-topics', 'topic-filter-topic-export-doc'], wait: 'topic-list' },
   { id: 'memory', title: '项目记忆', board: 'Memory', query: DESIGN, view: 'panel', steps: ['panel-tab-memory'], wait: 'project-memory' },
   { id: 'run-params', title: '运行参数', board: 'Settings', query: DESIGN, view: 'dialog', steps: ['panel-run-params'], wait: 'run-params-dialog' },

@@ -200,31 +200,18 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 .cwl-inbox-line[data-diff="add"] { color: var(--cwk-success); }
 
 /* 计划页右下：通知区（对齐设计稿 Artboard 01） */
-.cwl-notif {
   margin-top: 1px; padding: 8px 4px 4px; border-top: 1px solid var(--cwk-borderSoft);
   display: flex; flex-direction: column; gap: 6px;
 }
-.cwl-notif-head {
   display: flex; align-items: center; justify-content: space-between; width: 100%;
   border: 0; padding: 0 0 2px; background: transparent;
   color: var(--cwk-muted); font: inherit; font-size: 12px; font-weight: 400; cursor: pointer;
 }
-.cwl-notif-head:hover { color: var(--cwk-ink); }
-.cwl-notif-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.cwl-notif-item {
   width: 100%; display: flex; align-items: center; gap: 4px; position: relative;
   border: 0; padding: 0; border-radius: var(--cwk-radius-xs);
   background: transparent; color: var(--cwk-soft); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
 }
-.cwl-notif-item:hover { color: var(--cwk-ink); }
 /* 类别点放在左侧留白里，正文与标题左对齐（Main 画板）。 */
-.cwl-notif-dot { width: 6px; height: 6px; border-radius: var(--cwk-radius-xs); position: absolute; left: -9px; background: var(--cwk-border); }
-.cwl-notif-dot[data-category="plan"] { background: var(--cwk-accent); }
-.cwl-notif-dot[data-category="merge"] { background: var(--cwk-success); }
-.cwl-notif-dot[data-category="topic"] { background: var(--cwk-warn); }
-.cwl-notif-dot[data-category="rule"] { background: var(--cwk-model); }
-.cwl-notif-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cwl-notif-time { flex: 0 0 auto; color: var(--cwk-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
 
 /* 主题：一行一个主题，任务号、状态与上下文用量；标题和任务标题超长省略，不撑宽面板。 */
 .cwl-topics { display: flex; flex-direction: column; gap: 8px; }
@@ -409,36 +396,13 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
 }
 .cwl-btn.cwl-memory-link:hover:not(:disabled) { background: transparent; color: var(--cwk-accent); text-decoration: underline; }
 
-/* 计划标签页四栏布局（对齐设计稿 Artboard 01）：宽容器左右上下四栏，窄容器自然纵向堆叠。 */
+/* 计划标签页：单栏（收件箱和通知在主题页）。 */
 .cwl-panel-body:has(> .cwl-plan-layout) { padding: 0; display: flex; container-type: inline-size; }
 .cwl-plan-layout {
   flex: 1 1 auto; min-width: 0; min-height: 0;
-  display: flex; flex-direction: column; gap: 16px;
-  padding: 14px 16px; overflow: auto;
+  display: flex; flex-direction: column; overflow: auto;
 }
-.cwl-plan-layout-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.cwl-plan-layout-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-@container (min-width: 760px) {
-  .cwl-plan-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 325px;
-    gap: 0;
-    padding: 0;
-    overflow: hidden;
-  }
-  .cwl-plan-layout-main { padding: 14px 18px 20px; overflow: auto; min-height: 0; }
-  .cwl-plan-layout-side {
-    padding: 14px 12px 20px;
-    border-left: 0.5px solid var(--cwk-borderSoft);
-    overflow: auto;
-    min-height: 0;
-  }
-}
-@container (max-width: 759px) {
-  /* 收件箱单独铺满一屏（设计稿是一整页列表；窄面板纵向堆叠时它也是主内容）。 */
-  .cwl-plan-layout-side { min-height: 100%; }
-  .cwl-plan-layout-side > .cwl-inbox { flex: 1 1 auto; }
-}
+.cwl-plan-layout-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 14px 18px 20px; }
 
 /* 左上：计划区单行头部 + 分段切换 [DAG | 列表 | 甘特]（对齐 PlanList / PlanGantt / PlanDag 设计稿） */
 .cwl-plan-quad {

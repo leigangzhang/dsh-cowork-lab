@@ -448,7 +448,7 @@ export function ArtifactStudio({
       return
     }
     if (entry.target.kind === 'inbox') {
-      openCoworkPanel('plan', entry.target.itemId)
+      openCoworkPanel('topics', entry.target.itemId)
       return
     }
     if (entry.target.kind === 'plan') {
