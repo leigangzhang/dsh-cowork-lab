@@ -95,7 +95,7 @@ test('PlanStore：导入后的计划、Feature、任务字段', opts, async () =
   assert.equal(t1?.attempts, 0)
   assert.equal(t1?.planRev, 1)
   assert.equal(t1?.readySince, null)
-  assert.equal(t1?.workItemId, null)
+  assert.equal(t1?.documentId, null)
   assert.equal(t1?.contract.policiesRev, 0)
   assert.deepEqual(t1?.contract.inScope, ['src/a.ts'])
   assert.equal(snap.tasks.get('T2')?.gate, 'pending')

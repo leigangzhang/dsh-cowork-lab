@@ -22,7 +22,7 @@ import {
   type ReactElement,
   type RefObject,
 } from 'react'
-import type { AnnotationComment, AnnotationThread, Suggestion, TextAnchor, WorkItemAuthor, WorkItemView, CommentAttachmentInput } from '../../../src/protocol/index.ts'
+import type { AnnotationComment, AnnotationThread, Suggestion, TextAnchor, DocumentAuthor, DocumentView, CommentAttachmentInput } from '../../../src/protocol/index.ts'
 import { anchorFromRange, relocateAnchor } from '../../../src/core/index.ts'
 import { MarkdownText } from '../host/markdown-text.tsx'
 import { markdownOutline } from '../../../src/core/markdown-tools.ts'
@@ -35,7 +35,7 @@ import { Chip } from '../shared/ui/chip.tsx'
 import { layoutCards, type CardSlot } from './annotation-map.ts'
 import { collectBlocks, pointToSource, rangeToSource, setHighlight, sourceToRanges, type LeafBlock } from './annotation-dom.ts'
 import { formatClock } from './plan-view-data.ts'
-import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
+import { documentErrorText, type DocumentActions } from './document-actions.ts'
 
 /** 正文栏宽度低于这个值时卡片栏收成标记轨。 */
 export const RAIL_BELOW = 440
@@ -45,7 +45,7 @@ const CARD_TOP_OFFSET = 3.34
 const DRAFT_ID = 'draft'
 const SUMMARY_ID = 'suggestion-summary'
 
-const AUTHOR_LABEL: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
+const AUTHOR_LABEL: Readonly<Record<DocumentAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
 
 export const HIGHLIGHTS = {
   thread: 'cwl-anno',
@@ -170,8 +170,8 @@ const sameBoxes = (left: ReadonlyMap<string, AnchorBox>, right: ReadonlyMap<stri
   })
 
 export interface AnnotatedDocumentProps {
-  readonly view: WorkItemView
-  readonly actions: WorkItemActions | null
+  readonly view: DocumentView
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
   /** 正文里图稿链接的打开方式；不接时链接走普通跳转。 */
   readonly onOpenPath?: (path: string) => void
@@ -382,7 +382,7 @@ function useAnnotationPanelState(text: string) {
 }
 
 function useAnnotationPlacement(args: {
-  readonly view: WorkItemView
+  readonly view: DocumentView
   readonly text: string
   readonly revision: number
   readonly elements: ReturnType<typeof useAnnotationElements>
@@ -622,7 +622,7 @@ function useAnnotationController(props: AnnotatedDocumentProps) {
     elements.setActiveId(target.cardId)
     const box = panel.boxes.get(target.cardId)
     const grid = elements.gridRef.current
-    const scroller = grid?.closest('.cwl-work-item-body')
+    const scroller = grid?.closest('.cwl-document-body')
     if (!(scroller instanceof HTMLElement)) return
     if (box !== undefined) {
       scroller.scrollTo({ top: Math.max(0, box.top - 48) })
@@ -804,7 +804,7 @@ function renderOutline(ctx: AnnotationContext): ReactElement {
         ? createPortal(
             <Button
               variant="secondary"
-              className="cwl-btn cwl-work-item-threads"
+              className="cwl-btn cwl-document-threads"
               testId="outline-toggle"
               ariaExpanded={tocOpen}
               ariaPressed={tocOpen}
@@ -831,7 +831,7 @@ function renderDocPane(ctx: AnnotationContext): ReactElement {
       onKeyUp={ctx.readSelection}
       onClick={ctx.onDocClick}
     >
-      <MarkdownText text={ctx.item.text} className="cwl-work-item-md" onOpenPath={ctx.onOpenPath} />
+      <MarkdownText text={ctx.item.text} className="cwl-document-md" onOpenPath={ctx.onOpenPath} />
     </div>
   )
 }
@@ -1021,7 +1021,7 @@ function useBusy(): [busy: boolean, error: string | null, run: (task: () => Prom
       (reason: unknown) => {
         if (!alive.current) return
         setBusy(false)
-        setError(workItemErrorText(reason))
+        setError(documentErrorText(reason))
       },
     )
   }
@@ -1067,7 +1067,7 @@ function SuggestionActions({
   actions,
 }: {
   readonly suggestion: Suggestion
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
 }): ReactElement {
   const [busy, error, run] = useBusy()
   if (suggestion.status !== 'open') {
@@ -1185,7 +1185,7 @@ function ThreadTags(props: {
 function LinkedSuggestions(props: {
   readonly active: boolean
   readonly linked: readonly Suggestion[]
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
 }): ReactElement | null {
   const { active, linked, actions } = props
   if (!active) return null
@@ -1206,7 +1206,7 @@ function LinkedSuggestions(props: {
 /** 批注卡的回复框与操作按钮。 */
 function ThreadCompose(props: {
   readonly thread: AnnotationThread
-  readonly actions: WorkItemActions
+  readonly actions: DocumentActions
   readonly busy: boolean
   readonly canReply: boolean
   readonly error: string | null
@@ -1268,7 +1268,7 @@ function ThreadCard(
   props: CardFrameProps & {
     readonly thread: AnnotationThread
     readonly linked: readonly Suggestion[]
-    readonly actions: WorkItemActions | null
+    readonly actions: DocumentActions | null
     readonly utcOffsetMinutes: number
   },
 ): ReactElement {
@@ -1319,7 +1319,7 @@ function ThreadCard(
 function SuggestionCard(
   props: CardFrameProps & {
     readonly suggestion: Suggestion
-    readonly actions: WorkItemActions | null
+    readonly actions: DocumentActions | null
     readonly utcOffsetMinutes: number
   },
 ): ReactElement {
@@ -1408,7 +1408,7 @@ function DraftCard(
   props: CardFrameProps & {
     readonly draft: Draft
     readonly quote: string
-    readonly actions: WorkItemActions | null
+    readonly actions: DocumentActions | null
     readonly onCancel: () => void
     readonly onSubmit: (text: string, attachments: readonly CommentAttachmentInput[]) => Promise<void>
   },
@@ -1435,10 +1435,10 @@ function DraftCard(
   )
 }
 
-const AVATAR_CHAR: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '题', master: '主' }
+const AVATAR_CHAR: Readonly<Record<DocumentAuthor, string>> = { user: '你', topic: '题', master: '主' }
 
 /** 批注卡里的小头像：颜色区分作者，文字用作者的首字。 */
-function Avatar({ author }: { readonly author: WorkItemAuthor }): ReactElement {
+function Avatar({ author }: { readonly author: DocumentAuthor }): ReactElement {
   return <span className="cwl-anno-avatar" data-author={author} aria-hidden="true">{AVATAR_CHAR[author]}</span>
 }
 

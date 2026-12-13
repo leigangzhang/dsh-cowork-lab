@@ -86,7 +86,7 @@ export function task(taskId: string, featureId: string, overrides: TaskOverrides
     attempts: 0,
     planRev: 1,
     readySince: '2026-12-05T05:00:00.000Z',
-    workItemId: null,
+    documentId: null,
     ...rest,
   }
 }
@@ -97,7 +97,7 @@ export function assignment(assignmentId: string, taskId: string, overrides: Part
     taskId,
     topicId: null,
     sessionId: null,
-    workItemId: null,
+    documentId: null,
     state: 'running',
     lockedPaths: [],
     reservedAt: '2026-12-05T05:30:00.000Z',

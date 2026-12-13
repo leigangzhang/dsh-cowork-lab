@@ -8,7 +8,7 @@ import {
   activityEntries,
   createInterjections,
   createPlanStore,
-  EMPTY_WORK_ITEMS,
+  EMPTY_DOCUMENTS,
   handleCoworkPlan,
   InterjectionError,
   type InterjectionErrorCode,
@@ -107,7 +107,7 @@ test('request：回 plannerBrief；补丁应用后不能撤回；活动流带 re
   assert.equal(r.summary, '已记为新需求。派生 planner 子代理并把 plannerBrief 交给它。')
   assert.match(r.plannerBrief ?? '', /^【重规划】计划 P1 rev 3：.*\n原因：再加一个导出 PDF\n相关任务：T1\n/)
 
-  const ctx = async () => ({ plans: await store.snapshot(), workItems: EMPTY_WORK_ITEMS })
+  const ctx = async () => ({ plans: await store.snapshot(), documents: EMPTY_DOCUMENTS })
   let [entry] = activityEntries(await ports.events.read(), await ctx())
   assert.equal(entry?.label, '插话 · 新需求')
   assert.equal(entry?.category, 'plan')

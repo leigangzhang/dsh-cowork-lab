@@ -5,13 +5,13 @@ import { HostShell } from './host/shell.tsx'
 import { Gallery } from './gallery/gallery.tsx'
 import { BlockEditorDemo } from './lab/block-editor-demo.tsx'
 import {
-  registerWorkItemTabFactory,
+  registerDocumentTabFactory,
   SimulatedEventStream,
   readHostContext,
   sidebarRightTabs,
-  workItemTabId,
+  documentTabId,
 } from './host/host-sim.ts'
-import { WorkItemTabHost } from './host/work-item-tab-view.tsx'
+import { DocumentTabHost } from './host/document-tab-view.tsx'
 import { LAB_STYLESHEET } from './styles.ts'
 import { P1_DEMO } from './panel/demo.ts'
 import { P2_DEMO } from './panel/demo-p2.ts'
@@ -40,10 +40,10 @@ const live = demoParam === 'live'
     : null
 if (live !== null) {
   // 计划列表只拿到任务，不知道 live 核心；工作项标签的渲染在这里注入。
-  registerWorkItemTabFactory((workItemId, title) => ({
-    id: workItemTabId(workItemId),
+  registerDocumentTabFactory((documentId, title) => ({
+    id: documentTabId(documentId),
     title,
-    render: () => <WorkItemTabHost live={live} stream={stream} workItemId={workItemId} />,
+    render: () => <DocumentTabHost live={live} stream={stream} documentId={documentId} />,
   }))
 }
 sidebarRightTabs.register({

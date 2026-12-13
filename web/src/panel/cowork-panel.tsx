@@ -16,7 +16,7 @@ import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { DecisionRecord } from '../../../src/protocol/index.ts'
 import { DEFAULT_RUN_PARAMS, type ProjectMemoryView } from '../../../src/protocol/index.ts'
 import { effectiveRunParams, projectRunParamsDefaults, type Projection, type RunParamChange } from '../../../src/core/index.ts'
-import { coworkPanelNavigation, mainAreaNavigation, openWorkItem, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
+import { coworkPanelNavigation, mainAreaNavigation, openDocument, type HostContext, type SimulatedEventStream } from '../host/host-sim.ts'
 import type { PanelDemo } from './demo.ts'
 import { Inbox } from './inbox.tsx'
 import { pickPlan, useLivePanel, type LiveCore } from './live.ts'
@@ -26,13 +26,13 @@ import { PlanViews } from './plan-views.tsx'
 import { ProjectMemory } from './project-memory.tsx'
 import { RunParamsSettings } from './run-params.tsx'
 import { LiveTopicList, TopicList } from './topic-list.tsx'
-import { WorkItemList } from './work-item-list.tsx'
+import { DocumentList } from './document-list.tsx'
 import { ActivityStream } from './activity-stream.tsx'
 
 export const PANEL_TABS = [
   { id: 'plan', label: '计划', empty: '还没有计划。在主会话里描述目标，或导入一份外部计划。' },
   { id: 'topics', label: '主题', empty: '还没有主题。' },
-  { id: 'work-items', label: '工作项', empty: '还没有工作项。主题产出文档、图表或画布后，会出现在这里。' },
+  { id: 'documents', label: '工作项', empty: '还没有工作项。主题产出文档、图表或画布后，会出现在这里。' },
   { id: 'memory', label: '项目记忆', empty: '项目记忆为空。' },
   { id: 'activity', label: '活动', empty: '还没有活动。' },
 ] as const
@@ -156,7 +156,7 @@ function isPanelEmptyHidden(
   livePlan: ReturnType<typeof pickPlan>,
 ): boolean {
   if (tab.id === 'plan' && live !== null) return true
-  if (tab.id === 'work-items' && live !== null) return true
+  if (tab.id === 'documents' && live !== null) return true
   if (tab.id === 'activity' && live !== null) return true
   if (tab.id === 'topics' && (demo !== null || (live !== null && livePlan !== null))) return true
   if (tab.id === 'memory' && live !== null) return true
@@ -334,7 +334,7 @@ function MemoryTab({
   )
 }
 
-function WorkItemsTab({
+function DocumentsTab({
   live,
   liveModel,
   nav,
@@ -345,7 +345,7 @@ function WorkItemsTab({
 }): ReactElement | null {
   if (live === null) return null
   return (
-    <WorkItemList live={live} projection={liveModel.liveState.projection} emptyText={nav.tab.empty} />
+    <DocumentList live={live} projection={liveModel.liveState.projection} emptyText={nav.tab.empty} />
   )
 }
 
@@ -413,7 +413,7 @@ function PanelBody({
     <div className="cwl-panel-body" id={`cwl-panel-${tab.id}`} role="tabpanel" data-testid={`panel-body-${tab.id}`}>
       {tab.id === 'plan' ? <PlanTab live={live} liveModel={liveModel} nav={nav} demo={demo} /> : null}
       {tab.id === 'memory' ? <MemoryTab live={live} liveModel={liveModel} nav={nav} /> : null}
-      {tab.id === 'work-items' ? <WorkItemsTab live={live} liveModel={liveModel} nav={nav} /> : null}
+      {tab.id === 'documents' ? <DocumentsTab live={live} liveModel={liveModel} nav={nav} /> : null}
       {tab.id === 'activity' ? <ActivityTab live={live} liveModel={liveModel} nav={nav} /> : null}
       {tab.id === 'topics' ? <TopicsTab live={live} liveModel={liveModel} nav={nav} demo={demo} /> : null}
       {/* 主题页有演示数据时列表替换空状态；计划页 live 有投影时不再显示空状态。 */}
@@ -517,8 +517,8 @@ function LiveProjectMemory({
         return result.ok
       }}
       onOpenDecision={(record) => {
-        void live.workItem(record.workItemId).then((view) => {
-          openWorkItem(record.workItemId, view?.item.title ?? record.title)
+        void live.document(record.documentId).then((view) => {
+          openDocument(record.documentId, view?.item.title ?? record.title)
         })
       }}
     />

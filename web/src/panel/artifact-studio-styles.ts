@@ -52,7 +52,7 @@ export const ARTIFACT_STUDIO_CSS = `
 }
 .cwl-studio-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
-/* 未加 .cwl-studio 前缀的规则保留给 activity-stream 与 work-item-list 复用。 */
+/* 未加 .cwl-studio 前缀的规则保留给 activity-stream 与 document-list 复用。 */
 .cwl-studio-chip {
   display: inline-flex; align-items: center; gap: 6px;
   height: 28px; padding: 0 12px;
@@ -114,7 +114,7 @@ export const ARTIFACT_STUDIO_CSS = `
   flex-shrink: 0; height: 112px; box-sizing: border-box;
   overflow: hidden;
 }
-.cwl-studio-thumb[data-category="work-item"] { padding: 10px; background: var(--cwk-page); }
+.cwl-studio-thumb[data-category="document"] { padding: 10px; background: var(--cwk-page); }
 .cwl-studio-thumb[data-category="report"] { background: var(--cwk-accentSoft); }
 .cwl-studio-thumb[data-category="report"][data-subtype="重规划"] { background: var(--cwk-warnSoft); }
 .cwl-studio-thumb[data-category="decision"] { background: var(--cwl-model-soft); }
@@ -238,7 +238,7 @@ export const ARTIFACT_STUDIO_CSS = `
   grid-column: 1; grid-row: 1; width: 24px; height: 24px; border-radius: var(--cwk-radius-xs);
 }
 .cwl-studio-list .cwl-studio-thumb[data-category] { padding: 0; }
-.cwl-studio-list .cwl-studio-thumb[data-category="work-item"] { background: var(--cwk-surfaceMuted); color: var(--cwk-muted); }
+.cwl-studio-list .cwl-studio-thumb[data-category="document"] { background: var(--cwk-surfaceMuted); color: var(--cwk-muted); }
 .cwl-studio-list .cwl-studio-thumb[data-category="report"] { color: var(--cwl-selected-ink); }
 .cwl-studio-list .cwl-studio-thumb[data-subtype="重规划"] { color: var(--cwl-warn-ink); }
 .cwl-studio-list .cwl-studio-thumb[data-category="decision"] { color: var(--cwl-model); }

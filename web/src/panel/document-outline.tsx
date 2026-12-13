@@ -17,7 +17,7 @@ export function DocumentOutline({ entries, docked, docRef }: DocumentOutlineProp
 
   const jump = (index: number): void => {
     const heading = docRef.current?.querySelectorAll('.cwl-md :is(h1, h2, h3, h4, h5, h6)')[index]
-    const scroller = heading?.closest('.cwl-work-item-body')
+    const scroller = heading?.closest('.cwl-document-body')
     if (heading === undefined || !(scroller instanceof HTMLElement)) return
     scroller.scrollTo({ top: scroller.scrollTop + heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12 })
   }

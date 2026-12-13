@@ -1,6 +1,6 @@
 /**
  * 决策记录（P7，协议 1.4.0，模块 decision）。规则正文见 src/core/decision.ts 文件头；
- * 活动流、工作室条目的决策行见 activity.ts / studio.ts 文件头；计划投影里的 Task.workItemId 同步与
+ * 活动流、工作室条目的决策行见 activity.ts / studio.ts 文件头；计划投影里的 Task.documentId 同步与
  * host.suspended 见 plan-projection.ts 文件头。
  */
 import { readFileSync } from 'node:fs'
@@ -16,16 +16,16 @@ import {
   decisionTemplate,
   EMPTY_PROJECTION,
   EMPTY_STUDIO_ASSETS,
-  EMPTY_WORK_ITEMS,
+  EMPTY_DOCUMENTS,
   handleCoworkPlan,
   projectDecisions,
   projectEvents,
-  projectWorkItems,
+  projectDocuments,
   studioEntries,
   type Decisions,
   type PlanStore,
 } from '../../src/core/index.ts'
-import type { DomainEvent, ToolCaller, WorkItem } from '../../src/protocol/index.ts'
+import type { DomainEvent, ToolCaller, Document } from '../../src/protocol/index.ts'
 import { feature, plan, task } from '../fixtures/builders.ts'
 import { ruleOptions } from './pending.ts'
 
@@ -137,7 +137,7 @@ async function setup(): Promise<{ ports: MemoryPorts; store: PlanStore; decision
     ports,
     store,
     newDecisionId: () => `D${++d}`,
-    newWorkItemId: () => `DW${++w}`,
+    newDocumentId: () => `DW${++w}`,
     utcOffsetMinutes: 480,
   })
   return { ports, store, decisions }
@@ -210,14 +210,14 @@ test('propose → resolve：正文是工作项；落地后路径换目录；不�
     decision: { decisionId: 'D1', path: '.agents/notes/proposed/architecture/2026-12-06-D1.md' },
   })
   let events = await ports.events.read()
-  assert.deepEqual(events.slice(-2).map((event) => [event.type, event.actor]), [['workitem.created', 'master'], ['decision.proposed', 'master']])
-  const item = projectWorkItems(EMPTY_WORK_ITEMS, events).items.get('DW1') as WorkItem
+  assert.deepEqual(events.slice(-2).map((event) => [event.type, event.actor]), [['document.created', 'master'], ['decision.proposed', 'master']])
+  const item = projectDocuments(EMPTY_DOCUMENTS, events).items.get('DW1') as Document
   assert.equal(item.title, '决策：合并走模拟锁')
   assert.equal(item.taskId, null)
   assert.equal(item.planId, 'P1')
   assert.equal(item.text, PROPOSED)
   // 正文不挂到任务上
-  assert.equal((await store.snapshot()).tasks.get('T1')?.workItemId, null)
+  assert.equal((await store.snapshot()).tasks.get('T1')?.documentId, null)
 
   assert.equal((await decisions.resolve({ decisionId: 'D9', status: 'implemented', body: IMPLEMENTED })).summary, '记录不存在：D9')
   assert.match((await decisions.resolve({ decisionId: 'D1', status: 'implemented', body: PROPOSED })).summary, /^正文不合 implemented 骨架：/)
@@ -232,10 +232,10 @@ test('propose → resolve：正文是工作项；落地后路径换目录；不�
   })
   events = await ports.events.read()
   const last = events.slice(-2) as DomainEvent[]
-  assert.deepEqual(last.map((event) => event.type), ['workitem.revised', 'decision.resolved'])
+  assert.deepEqual(last.map((event) => event.type), ['document.revised', 'decision.resolved'])
   assert.deepEqual(last[1]?.payload, { decisionId: 'D1', status: 'implemented', revision: 2 })
-  assert.equal(projectWorkItems(EMPTY_WORK_ITEMS, events).items.get('DW1')?.text, IMPLEMENTED)
-  assert.equal(projectWorkItems(EMPTY_WORK_ITEMS, events).items.get('DW1')?.path, '.agents/notes/implemented/architecture/2026-12-06-D1.md')
+  assert.equal(projectDocuments(EMPTY_DOCUMENTS, events).items.get('DW1')?.text, IMPLEMENTED)
+  assert.equal(projectDocuments(EMPTY_DOCUMENTS, events).items.get('DW1')?.path, '.agents/notes/implemented/architecture/2026-12-06-D1.md')
 
   assert.equal(
     (await decisions.resolve({ decisionId: 'D1', status: 'rejected', body: REJECTED })).summary,
@@ -256,28 +256,28 @@ test('活动流与工作室：决策记录一条代表正文，类别「决策�
   await decisions.resolve({ decisionId: 'D1', status: 'rejected', body: REJECTED })
   const events = await ports.events.read()
   const plans = await store.snapshot()
-  const workItems = projectWorkItems(EMPTY_WORK_ITEMS, events)
-  const entries = activityEntries(events, { plans, workItems })
+  const documents = projectDocuments(EMPTY_DOCUMENTS, events)
+  const entries = activityEntries(events, { plans, documents })
   assert.deepEqual(
     entries.filter((entry) => entry.category === 'rule').map((entry) => [entry.label, entry.text, entry.detail, entry.taskId]),
     [['决策 · 驳回', '合并走模拟锁', '主会话 · 架构', 'T1'], ['决策 · 提案', '合并走模拟锁', '主会话 · 架构', 'T1']],
   )
   assert.equal(entries.some((entry) => entry.label === '资料 · 工作项'), false)
 
-  const studio = studioEntries({ plans, workItems, assets: EMPTY_STUDIO_ASSETS, decisions: projectDecisions(events) })
+  const studio = studioEntries({ plans, documents, assets: EMPTY_STUDIO_ASSETS, decisions: projectDecisions(events) })
   assert.deepEqual(studio.map((entry) => [entry.entryId, entry.category, entry.subtype, entry.subtitle, entry.linked]), [
     ['decision:D1', 'decision', '架构', '已驳回 · 2026-12-06', true],
   ])
-  assert.deepEqual(studio[0]?.target, { kind: 'work-item', workItemId: 'DW1' })
+  assert.deepEqual(studio[0]?.target, { kind: 'document', documentId: 'DW1' })
 })
 
-test('计划投影：workitem.created 同步 Task.workItemId（第一份为准）；host.suspended 进 suspensions', opts, () => {
-  const item = (workItemId: string, taskId: string | null): WorkItem => ({
-    workItemId,
+test('计划投影：document.created 同步 Task.documentId（第一份为准）；host.suspended 进 suspensions', opts, () => {
+  const item = (documentId: string, taskId: string | null): Document => ({
+    documentId,
     planId: 'P1',
     taskId,
-    title: workItemId,
-    path: `docs/${workItemId}.md`,
+    title: documentId,
+    path: `docs/${documentId}.md`,
     kind: 'markdown',
     text: 'x',
     revision: 1,
@@ -287,17 +287,17 @@ test('计划投影：workitem.created 同步 Task.workItemId（第一份为准�
   const envelope = { at: START, projectId: 'proj', actor: 'topic' as const }
   const events: DomainEvent[] = [
     { ...envelope, seq: 1, actor: 'plugin', type: 'plan.created', payload: { plan: plan({ rev: 2 }), features: [feature('F1')], tasks: [task('T1', 'F1'), task('T2', 'F1')] } },
-    { ...envelope, seq: 2, type: 'workitem.created', payload: { item: item('W1', 'T1') } },
-    { ...envelope, seq: 3, type: 'workitem.created', payload: { item: item('W2', 'T1') } },
-    { ...envelope, seq: 4, type: 'workitem.created', payload: { item: item('W3', 'T9') } },
-    { ...envelope, seq: 5, type: 'workitem.created', payload: { item: item('W4', null) } },
+    { ...envelope, seq: 2, type: 'document.created', payload: { item: item('W1', 'T1') } },
+    { ...envelope, seq: 3, type: 'document.created', payload: { item: item('W2', 'T1') } },
+    { ...envelope, seq: 4, type: 'document.created', payload: { item: item('W3', 'T9') } },
+    { ...envelope, seq: 5, type: 'document.created', payload: { item: item('W4', null) } },
     { ...envelope, seq: 6, actor: 'plugin', type: 'host.suspended', payload: { from: '2026-12-06T07:00:00.000Z', to: '2026-12-06T08:00:00.000Z' } },
     { ...envelope, seq: 7, actor: 'plugin', type: 'host.suspended', payload: { from: '2026-12-06T09:00:00.000Z', to: '2026-12-06T09:00:00.000Z' } },
   ]
   const projection = projectEvents(EMPTY_PROJECTION, events)
-  assert.equal(projection.tasks.get('T1')?.workItemId, 'W1')
+  assert.equal(projection.tasks.get('T1')?.documentId, 'W1')
   assert.equal(projection.tasks.get('T1')?.planRev, task('T1', 'F1').planRev)
-  assert.equal(projection.tasks.get('T2')?.workItemId, null)
+  assert.equal(projection.tasks.get('T2')?.documentId, null)
   assert.equal(projection.plans.get('P1')?.rev, 2)
   assert.deepEqual(projection.suspensions, [{ from: '2026-12-06T07:00:00.000Z', to: '2026-12-06T08:00:00.000Z' }])
   assert.deepEqual(EMPTY_PROJECTION.suspensions, [])

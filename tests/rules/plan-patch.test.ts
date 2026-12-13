@@ -67,7 +67,7 @@ function created(draft: TaskDraft, toRev = 4, policiesRev = 2): Task {
     attempts: 0,
     planRev: toRev,
     readySince: null,
-    workItemId: null,
+    documentId: null,
   }
 }
 

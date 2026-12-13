@@ -18,7 +18,7 @@ import {
   type SetStateAction,
 } from 'react'
 import { relocateAnchor } from '../../../src/core/index.ts'
-import type { AnnotationThread, Suggestion, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
+import type { AnnotationThread, Suggestion, DocumentAuthor, DocumentView } from '../../../src/protocol/index.ts'
 import { MarkdownText, type MarkdownHighlight } from '../host/markdown-text.tsx'
 import { blockRange, layoutCards, type CardSlot } from './annotation-map.ts'
 import { blockSource } from './block-edit.ts'
@@ -26,7 +26,7 @@ import { BlockEditor } from './block-editor.tsx'
 import { AttachmentList } from './comment-attachments.tsx'
 import { EditReplyBox } from './edit-reply-box.tsx'
 import { formatClock } from './plan-view-data.ts'
-import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
+import { documentErrorText, type DocumentActions } from './document-actions.ts'
 
 const PARSER = new MarkdownIt({ html: false })
 export const WIDE_MIN_PX = 1080
@@ -173,7 +173,7 @@ function locateSuggestions(
 
 /** 侧栏卡片、已解决/已脱离批注、正文高亮与第一条批注所在行。 */
 function buildAsideData(
-  view: WorkItemView,
+  view: DocumentView,
   text: string,
   revision: number,
   blocks: readonly TopBlock[],
@@ -198,21 +198,21 @@ function buildAsideData(
   }
 }
 
-function authorLabel(author: WorkItemAuthor, topicName: string | null): string {
+function authorLabel(author: DocumentAuthor, topicName: string | null): string {
   if (author === 'user') return '你'
   if (author === 'master') return '主控'
   return topicName ?? '主题'
 }
 
-function authorBadge(author: WorkItemAuthor): string {
+function authorBadge(author: DocumentAuthor): string {
   if (author === 'user') return '你'
   if (author === 'master') return '主'
   return '题'
 }
 
 export interface EditableDocumentProps {
-  readonly view: WorkItemView
-  readonly actions: WorkItemActions | null
+  readonly view: DocumentView
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes?: number
   readonly showThreads?: boolean
   readonly topicName?: string | null
@@ -296,7 +296,7 @@ function useDocumentLayout() {
 
 /** 侧栏卡片数据、目录当前项与默认激活卡片。 */
 function useAsideCards(
-  view: WorkItemView,
+  view: DocumentView,
   text: string,
   revision: number,
   blocks: readonly TopBlock[],
@@ -466,7 +466,7 @@ interface EditBlockProps {
   readonly text: string
   readonly revision: number
   readonly editing: TopBlock | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly error: string | null
   readonly blockHighlights: ReadonlyMap<number, MarkdownHighlight[]>
   readonly onSave: (nextText: string, baseRevision: number) => void
@@ -542,7 +542,7 @@ interface EditPaperProps {
   readonly editing: TopBlock | null
   readonly saving: boolean
   readonly error: string | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly blockHighlights: ReadonlyMap<number, MarkdownHighlight[]>
   readonly paperRef: RefObject<HTMLElement>
   readonly onSave: (nextText: string, baseRevision: number) => void
@@ -557,7 +557,7 @@ function EditPaper(props: EditPaperProps): ReactElement {
   return (
     <div className="cwl-edit-stage">
       <article className="cwl-edit-paper" ref={props.paperRef}>
-        <div className="cwl-edit-doc cwl-work-item-md" data-testid="editable-document" aria-busy={props.saving}>
+        <div className="cwl-edit-doc cwl-document-md" data-testid="editable-document" aria-busy={props.saving}>
           {props.blocks.map((block) => (
             <EditBlock
               key={`${block.lineStart}-${block.lineEnd}`}
@@ -587,7 +587,7 @@ interface EditThreadCardProps {
   readonly top: number
   readonly topicName: string | null
   readonly utcOffsetMinutes: number
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly busyCard: string | null
   readonly onActivate: (id: string) => void
   readonly onRegister: (id: string, el: HTMLElement | null) => void
@@ -667,7 +667,7 @@ interface EditSuggestionCardProps {
   readonly top: number
   readonly topicName: string | null
   readonly utcOffsetMinutes: number
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly busyCard: string | null
   readonly onActivate: (id: string) => void
   readonly onRegister: (id: string, el: HTMLElement | null) => void
@@ -772,7 +772,7 @@ interface EditAsideProps {
   readonly cardTops: ReadonlyMap<string, number>
   readonly topicName: string | null
   readonly utcOffsetMinutes: number
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly busyCard: string | null
   readonly cardError: string | null
   readonly resolved: readonly AnnotationThread[]
@@ -882,7 +882,7 @@ export function EditableDocument({
       },
       (reason: unknown) => {
         ui.setSaving(false)
-        ui.setError(workItemErrorText(reason))
+        ui.setError(documentErrorText(reason))
       },
     )
   }
@@ -895,7 +895,7 @@ export function EditableDocument({
       () => ui.setBusyCard(null),
       (reason: unknown) => {
         ui.setBusyCard(null)
-        ui.setCardError(workItemErrorText(reason))
+        ui.setCardError(documentErrorText(reason))
       },
     )
   }

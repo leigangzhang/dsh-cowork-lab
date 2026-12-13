@@ -11,7 +11,7 @@
  * TextAnchor 对应 line-range 的 quote / contextBefore / contextAfter / startLine / endLine，
  * 迁回时 line-range 锚点按本文件的规则重定位；其他锚点种类（图表节点、画布元素）P4 不动。
  *
- * P6 加两种工作项（WorkItem.kind）：
+ * P6 加两种工作项（Document.kind）：
  * - diagram：Mermaid 源码，由 Pele 渲染成 SVG。SVG 里节点、分组、连线都带 data-id（节点 id），不带行号；
  *   源码行号与元素 id 的双向映射由核心 diagram-map.ts 从源码算。批注和建议仍用文字锚点（改源码）；
  *   在图上点节点批注时，批注同时记下元素锚点（element），文字锚点取该节点定义所在行。
@@ -21,7 +21,7 @@
  *
  * 改动本文件属于协议变更（AGENTS.md「协议不可擅改」）。
  */
-import type { IsoTime, PlanId, RepoPath, SessionId, TaskId, WorkItemId } from './model.ts'
+import type { IsoTime, PlanId, RepoPath, SessionId, TaskId, DocumentId } from './model.ts'
 
 /** 锚点两侧各保留的上下文长度（UTF-16 码元）。 */
 export const ANCHOR_CONTEXT_CHARS = 32
@@ -49,11 +49,11 @@ export interface TextAnchor {
 export const ANCHOR_STATUSES = ['exact', 'moved', 'stale'] as const
 export type AnchorStatus = (typeof ANCHOR_STATUSES)[number]
 
-export type WorkItemAuthor = 'user' | 'master' | 'topic'
+export type DocumentAuthor = 'user' | 'master' | 'topic'
 
 /** 工作项种类（P6 加 diagram、canvas）。 */
-export const WORK_ITEM_KINDS = ['markdown', 'diagram', 'canvas'] as const
-export type WorkItemKind = (typeof WORK_ITEM_KINDS)[number]
+export const DOCUMENT_KINDS = ['markdown', 'diagram', 'canvas'] as const
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number]
 
 /**
  * 元素锚点（P6）：图表元素 id（Pele SVG 的 data-id：节点、分组、参与者；连线见 diagram-map.ts）
@@ -92,26 +92,26 @@ export interface ElementChange {
 /** 画布的按元素建议（P6）：一条建议带一组元素修改，整体接受或拒绝。 */
 export interface ElementSuggestion {
   readonly suggestionId: string
-  readonly workItemId: WorkItemId
+  readonly documentId: DocumentId
   readonly threadId: string | null
   /** 非空；同一 elementId 只出现一次。 */
   readonly changes: readonly ElementChange[]
-  readonly author: WorkItemAuthor
+  readonly author: DocumentAuthor
   readonly rationale: string
   readonly status: SuggestionStatus
   readonly createdAt: IsoTime
   readonly resolvedAt: IsoTime | null
 }
 
-export interface WorkItem {
-  readonly workItemId: WorkItemId
+export interface Document {
+  readonly documentId: DocumentId
   /** 产出它的计划与任务；手动打开的文档为 null。 */
   readonly planId: PlanId | null
   readonly taskId: TaskId | null
   readonly title: string
   readonly path: RepoPath
   /** P4 只有 markdown；P6 加 diagram（Mermaid 源码）、canvas（Excalidraw 场景 JSON）。 */
-  readonly kind: WorkItemKind
+  readonly kind: DocumentKind
   /** 当前全文（canvas 为场景 JSON 文本）。 */
   readonly text: string
   /** 版本号，从 1 开始，每次改动 + 1。 */
@@ -139,7 +139,7 @@ export type CommentAttachmentInput = Omit<CommentAttachment, 'attachmentId'>
 
 export interface AnnotationComment {
   readonly commentId: string
-  readonly author: WorkItemAuthor
+  readonly author: DocumentAuthor
   /** 有附件时可以是空串。 */
   readonly body: string
   readonly attachments?: readonly CommentAttachment[]
@@ -149,7 +149,7 @@ export interface AnnotationComment {
 /** 一条批注 = 锚点 + 讨论串。 */
 export interface AnnotationThread {
   readonly threadId: string
-  readonly workItemId: WorkItemId
+  readonly documentId: DocumentId
   /**
    * 最近一次重定位后的文字锚点；stale 时保留最后一次找到的锚点。
    * markdown、diagram 非 null；canvas 为 null（P6）。
@@ -176,12 +176,12 @@ export type SuggestionStatus = (typeof SUGGESTION_STATUSES)[number]
 /** 建议模式的一处修改：把锚点原文替换为 replacement（删除即空串；插入用「原文 + 新增」表达）。 */
 export interface Suggestion {
   readonly suggestionId: string
-  readonly workItemId: WorkItemId
+  readonly documentId: DocumentId
   /** 回应的批注；主题主动提出时为 null。 */
   readonly threadId: string | null
   readonly anchor: TextAnchor
   readonly replacement: string
-  readonly author: WorkItemAuthor
+  readonly author: DocumentAuthor
   /** 一句话说明为什么这样改；可以为空串。 */
   readonly rationale: string
   readonly status: SuggestionStatus
@@ -194,11 +194,11 @@ export const REVISION_SOURCES = ['user', 'suggestion', 'topic'] as const
 export type RevisionSource = (typeof REVISION_SOURCES)[number]
 
 /** 工作项事件的载荷；并入 events.ts 的 EventPayloads。 */
-export interface WorkItemEventPayloads {
-  'workitem.created': { readonly item: WorkItem }
+export interface DocumentEventPayloads {
+  'document.created': { readonly item: Document }
   /** 整篇替换；revision 必须是当前 + 1。 */
-  'workitem.revised': {
-    readonly workItemId: WorkItemId
+  'document.revised': {
+    readonly documentId: DocumentId
     readonly revision: number
     readonly text: string
     readonly source: RevisionSource
@@ -218,8 +218,8 @@ export interface WorkItemEventPayloads {
 }
 
 /** 面板读一个工作项的视图。 */
-export interface WorkItemView {
-  readonly item: WorkItem
+export interface DocumentView {
+  readonly item: Document
   /** 按锚点 startLine 升序（anchor 为 null 的按 0），同行按 createdAt。 */
   readonly threads: readonly AnnotationThread[]
   /** 文字建议，全部状态，按 createdAt。 */

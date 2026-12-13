@@ -3,18 +3,18 @@
  * 只处理批注（看、回复、解决）；主题的建议要对着正文看，留在阅读里处理。
  */
 import { useState, type ReactElement } from 'react'
-import type { AnnotationThread, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
+import type { AnnotationThread, DocumentAuthor, DocumentView } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { AttachmentList } from './comment-attachments.tsx'
 import { EditReplyBox } from './edit-reply-box.tsx'
 import { formatClock } from './plan-view-data.ts'
-import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
+import { documentErrorText, type DocumentActions } from './document-actions.ts'
 
-const AUTHOR: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主会话' }
+const AUTHOR: Readonly<Record<DocumentAuthor, string>> = { user: '你', topic: '主题', master: '主会话' }
 
 export function ThreadDrawer({ view, actions, utcOffsetMinutes }: {
-  readonly view: WorkItemView
-  readonly actions: WorkItemActions | null
+  readonly view: DocumentView
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
 }): ReactElement {
   const threads = view.threads.filter((thread) => !thread.resolved)
@@ -32,7 +32,7 @@ export function ThreadDrawer({ view, actions, utcOffsetMinutes }: {
 
 function DrawerThread({ thread, actions, utcOffsetMinutes }: {
   readonly thread: AnnotationThread
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
 }): ReactElement {
   const [busy, setBusy] = useState(false)
@@ -45,7 +45,7 @@ function DrawerThread({ thread, actions, utcOffsetMinutes }: {
       () => setBusy(false),
       (reason: unknown) => {
         setBusy(false)
-        setError(workItemErrorText(reason))
+        setError(documentErrorText(reason))
       },
     )
   }

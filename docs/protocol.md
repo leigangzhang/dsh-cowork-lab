@@ -1,4 +1,4 @@
-# 协议 v1.9.0
+# 协议 v2.0.0
 
 代码是权威：`src/protocol/`。本文说明结构和取舍，不重复字段注释。改动规则见 [AGENTS.md](../AGENTS.md) 第 2 节；只有 Claude 改协议。
 
@@ -16,8 +16,8 @@
 | `events.ts` | 事件目录（21 种，P2 加 `plan.run_params_changed`）、DomainEvent 信封、看门狗信号（P2 加 `approval_pending`、`WATCHDOG_ACTIONS`，`watchdog.signal` 载荷加 key / action / sessionId / dryRun / inboxItemId） |
 | `panel.ts` | 收件箱条目（P2 加可选 `sessionId`）、面板快照、HTTP 路由、SSE 事件、`PROTOCOL_VERSION` |
 | `defaults.ts` | 运行参数与预算的默认值 |
-| `observe.ts` | P8：运行态 `RuntimeView`（主题行 `TopicView`、`SESSION_STATES`、`TOPIC_GROUPS`、健康）、计划时间线 `PlanTimeline`（区间、轮换刻度、token 桶、按主题时间线）、项目记忆 `ProjectMemoryView`（`RuleView` 与 `PolicySource`、所有权、`PlanSummary`） |
-| `work-item.ts` | P4：工作项（Markdown 文档）、文字锚点 `TextAnchor`、批注串、建议、8 种工作项事件载荷、`WorkItemView` |
+| `observe.ts` | P8：运行态 `RuntimeView`（主题行 `TopicView`、`SESSION_STATES`、`TOPIC_GROUPS`、健康）、计划时间线 `PlanTimeline`（区间、轮换刻度、token 桶、按主题时间线）、项目记忆 `ProjectMemoryView`（`RuleView` 与 `PolicySource`、所有权、`PlanSummary`）、只读文档 `GeneratedDocSummary` / `GeneratedDocView`（plan / patch / contract / handoff） |
+| `document.ts` | P4：工作项（Markdown 文档）、文字锚点 `TextAnchor`、批注串、建议、8 种工作项事件载荷、`DocumentView` |
 
 前后端只从 `src/protocol/index.ts` 导入。协议只有类型和常量，不依赖 Node 或 DOM。
 
@@ -42,7 +42,7 @@
 2. reported 可以直接 done（只读任务或 reviewPolicy=none 的验收）；
 3. ready → pending（依赖被重新打开）。
 
-## 4. 工具（P0 四个，P5 加 cowork_work_item）
+## 4. 工具（P0 四个，P5 加 cowork_document）
 
 | 工具 | 调用者 | 门禁 |
 |---|---|---|
@@ -50,13 +50,13 @@
 | `cowork_plan_submit` | planner 子代理 | role=subagent，delegationDepth ≤ 1 |
 | `cowork_task_report` | topic | role=topic，delegationDepth=0 |
 | `cowork_message` | master | role=master，delegationDepth=0 |
-| `cowork_work_item` | topic | role=topic，delegationDepth=0；另按工作项检查权限（P5） |
+| `cowork_document` | topic | role=topic，delegationDepth=0；另按工作项检查权限（P5） |
 
 门禁表在 `TOOL_ACCESS`。子代理只能调 `cowork_plan_submit`，这条同时用来堵「子代理经 cowork_project_init takeOver 抢走 master」的漏洞：迁回时现有 cowork 工具入口也按同一个 `ToolCaller.delegationDepth` 加门禁。
 
 - `cowork_plan` 用 `action` 合并 9 个动作（P5 加 replan）；结果只回 id、版本、≤ 600 字的摘要，不回计划全文。
 - `cowork_task_report` 统一上报；`kind=done` 必带 `handoff`（摘要、HEAD、改动路径、命令与退出码、未决问题、产物引用），写进 `.dsh-cowork/handoffs/`。上报类型 `blocked` 对应消息总线的 `blocker`。
-- `cowork_work_item`（P5，2026-12-06 用户定）：主题对工作项的操作单独成工具，不借 `cowork_task_report`（上报说任务状态、驱动状态机与看门狗；建议说文档内容，常在任务完成后或没有任务的文档上发生）。action：`suggest`（≤ 20 条 SuggestionDraft，逐条入库，被拒的不影响其他）、`reply`（回复批注）。权限：工作项任务所属 Feature 绑定本主题，或这份文档上有批注「让主题修改」投给了本会话。lab 不受 dsh-cowork KI-49「新增 ≤ 5 个」限制，迁回时再调整那条规则。
+- `cowork_document`（P5，2026-12-06 用户定）：主题对工作项的操作单独成工具，不借 `cowork_task_report`（上报说任务状态、驱动状态机与看门狗；建议说文档内容，常在任务完成后或没有任务的文档上发生）。action：`suggest`（≤ 20 条 SuggestionDraft，逐条入库，被拒的不影响其他）、`reply`（回复批注）。权限：工作项任务所属 Feature 绑定本主题，或这份文档上有批注「让主题修改」投给了本会话。lab 不受 dsh-cowork KI-49「新增 ≤ 5 个」限制，迁回时再调整那条规则。
 - `cowork_message` 的 `verbatimUserQuote` 用于用户授权或决定的原话转发，正文前加「【用户原话转发】」，插件不改写。
 
 ## 5. 事件
@@ -67,19 +67,19 @@
 
 评审事件（1.11.0）：`review.recorded { taskId, verdict: pass | needs_revision, note, topicId, topicName, sessionId }`，由编排器的 `recordReview` 写在它引起的 `task.status_changed` 之前、同一次 append。计划投影把它当空操作；工作室用 `projectReviews` 生成「报告 · 评审」卡片。
 
-工作项事件（P4）：`workitem.created / revised`、`annotation.added / replied / resolved / asked`、`suggestion.proposed / resolved`。计划投影把它们当空操作，只推进 seq；由 `projectWorkItems` 单独折叠。`workitem.revised` 是整篇替换，revision 必须是当前 + 1，折叠时重定位该工作项的批注和待处理建议。
+工作项事件（P4）：`document.created / revised`、`annotation.added / replied / resolved / asked`、`suggestion.proposed / resolved`。计划投影把它们当空操作，只推进 seq；由 `projectDocuments` 单独折叠。`document.revised` 是整篇替换，revision 必须是当前 + 1，折叠时重定位该工作项的批注和待处理建议。
 
 补丁提案事件（P5）：`plan.patch_proposed { proposal }`（随后同一次 append 写收件箱 replan 条目）、`plan.patch_resolved { proposalId, status: applied | rejected | stale, toRev }`（applied 时同一次 append 里先写 plan.patched）。计划投影的 `proposals` 折叠它们；面板快照带 `patchProposals`，DAG 补丁预览叠加 status = open 的提案。
 
-图表与画布（P6）：`WorkItem.kind` 加 `diagram`（Mermaid 源码，Pele 渲染）和 `canvas`（Excalidraw 场景 JSON，规范化输出）。批注多一个元素锚点 `element`（`ElementAnchor { elementId, label, revision }`）：图表上点元素批注时同时有文字锚点（节点定义行）和元素锚点；画布批注只有元素锚点（`anchor` 为 null）。画布的模型修改走按元素建议 `suggestion.elements_proposed { suggestion: ElementSuggestion }`（一组 `ElementChange { elementId, baseVersion, element }`，整体接受或拒绝，接受与拒绝共用 `suggestion.resolved`）；用户保存走 `revise-canvas`，版本落后时按元素三方合并，两边都改的元素取用户这边并列进 conflicts。`WorkItemView` 多 `elementSuggestions`。
+图表与画布（P6）：`Document.kind` 加 `diagram`（Mermaid 源码，Pele 渲染）和 `canvas`（Excalidraw 场景 JSON，规范化输出）。批注多一个元素锚点 `element`（`ElementAnchor { elementId, label, revision }`）：图表上点元素批注时同时有文字锚点（节点定义行）和元素锚点；画布批注只有元素锚点（`anchor` 为 null）。画布的模型修改走按元素建议 `suggestion.elements_proposed { suggestion: ElementSuggestion }`（一组 `ElementChange { elementId, baseVersion, element }`，整体接受或拒绝，接受与拒绝共用 `suggestion.resolved`）；用户保存走 `revise-canvas`，版本落后时按元素三方合并，两边都改的元素取用户这边并列进 conflicts。`DocumentView` 多 `elementSuggestions`。
 
 插话（P7，1.3.0）：用户中途插话由 master 分成三类（`InterjectionKind`：decision / policy / request），经 `cowork_plan { action: 'interject' }` 交给插件直接执行，不先问。事件 `interjection.classified { interjection }`（`Interjection.effect`：forwarded 转发给任务的主题会话 / policy_added 记为规则，同一次 append 先写 `plan.policy_changed` / replan_requested 交规划器）与 `interjection.revoked { interjectionId }`。活动流条目带 `revoke` 时可撤回：转发的任务未结束、规则总可以、新需求在之后没有 `plan.patched` 前。规则见 `src/core/interjection.ts`。
 
-决策记录（P7，1.4.0）：照搬 dsh-cowork `.agents/notes/` 的生命周期（`DECISION_STATUSES` proposed → implemented / rejected）与六个类别（`DECISION_CLASSES`）。`DecisionRecord` 只存元数据，正文是一份 markdown 工作项（可批注、提建议）。事件 `decision.proposed { decision }`（同一次 append 先写正文的 `workitem.created`，工作项 taskId 为 null，不占任务的 workItemId）与 `decision.resolved { decisionId, status, revision }`（同一次 append 先写骨架重写的 `workitem.revised`，带新 `path`）。master 经 `cowork_plan` 的 `decision_propose` / `decision_resolve` 写入，结果带 `decision { decisionId, path }`；骨架不合就拒。落地后不原地改，推翻用新记录的 `supersedes`。工作室「决策记录」类别、活动流「决策 · 提案 / 落地 / 驳回」由它生成。规则见 `src/core/decision.ts`，写法见 `skills/decision-record/SKILL.md`。
+决策记录（P7，1.4.0）：照搬 dsh-cowork `.agents/notes/` 的生命周期（`DECISION_STATUSES` proposed → implemented / rejected）与六个类别（`DECISION_CLASSES`）。`DecisionRecord` 只存元数据，正文是一份 markdown 工作项（可批注、提建议）。事件 `decision.proposed { decision }`（同一次 append 先写正文的 `document.created`，工作项 taskId 为 null，不占任务的 documentId）与 `decision.resolved { decisionId, status, revision }`（同一次 append 先写骨架重写的 `document.revised`，带新 `path`）。master 经 `cowork_plan` 的 `decision_propose` / `decision_resolve` 写入，结果带 `decision { decisionId, path }`；骨架不合就拒。落地后不原地改，推翻用新记录的 `supersedes`。工作室「决策记录」类别、活动流「决策 · 提案 / 落地 / 驳回」由它生成。规则见 `src/core/decision.ts`，写法见 `skills/decision-record/SKILL.md`。
 
-`workitem.revised` 加可选 `path`（1.4.0）：给了就同时移动工作项路径。
+`document.revised` 加可选 `path`（1.4.0）：给了就同时移动工作项路径。
 
-计划投影（1.4.0）：`workitem.created` 的 item.taskId 指向的任务还没有 workItemId 时，同步 `Task.workItemId`（P4 待定的「关联方式」按技术方案定为创建时同步；计划 rev 不变）；`host.suspended` 折叠进 `Projection.suspensions`，`PanelSnapshot.suspensions` 带出，面板的运行观测按活跃时间算（补上 P3 的协议缺口）。
+计划投影（1.4.0）：`document.created` 的 item.taskId 指向的任务还没有 documentId 时，同步 `Task.documentId`（P4 待定的「关联方式」按技术方案定为创建时同步；计划 rev 不变）；`host.suspended` 折叠进 `Projection.suspensions`，`PanelSnapshot.suspensions` 带出，面板的运行观测按活跃时间算（补上 P3 的协议缺口）。
 
 会话巡检（P7，1.5.0）：`WATCHDOG_SIGNALS` 加 `session_pattern`，`WATCHDOG_ACTIONS` 加 `hint`（steer 一句提醒给会话），`watchdog.signal` 加可选 `rule`（`SESSION_RULES`：R1 轮询等待、R2 盲目重试、R3 环境阻塞反复、R6 写已废止的过程文件、R7 仓库开关 / 越权合并、R8 上下文过大、R9 git 身份异常、R10 密钥外泄风险；R4、R5 仍在 `evaluateLeases`，R11 不做）。端口 `SessionHost.recentToolCalls(sessionId, limit)` 给出 `SessionToolCall`；`ApprovalSignal`（asked / decided / host_restarted）由适配器按 `core/approval-tracker.ts` 折叠成 `ObservedSession.pendingApprovalSince`（补 P2 的数据源缺口）。规则见 `src/core/session-inspect.ts`。
 
@@ -99,10 +99,10 @@
 - **完成度与合并队列**：`cowork_task_report` 的 progress（0–1）进 `assignment.progress.progress` 与 `Assignment.progress`；`PlanTimeline.mergeQueue` 给出 merge_ready 任务的先后。
 - **分钟估时**：`TaskEstimate.minutes?`；`taskEstimateMinutes` 缺省按规模；甘特条长、派发时限、`TaskObservation.estimateMinutes` 都用它。
 - **禁开时段显示为规则**：`ProjectMemoryView.runParamRules`。
-- **只读文档**：计划全文、补丁差异、任务契约（带上一版差异）、交接（`message.posted` 的 kind = done 载荷另带 `handoff`）。`GET /documents`、`GET /documents/:docId`，类型 `DocumentSummary`、`DocumentView`、`DiffLine`。规则见 `policy-check.ts`、`notifications.ts`、`documents.ts`。
+- **只读文档**：计划全文、补丁差异、任务契约（带上一版差异）、交接（`message.posted` 的 kind = done 载荷另带 `handoff`）。`GET /generated-docs`、`GET /generated-docs/:docId`，类型 `GeneratedDocSummary`、`GeneratedDocView`、`DiffLine`。规则见 `policy-check.ts`、`notifications.ts`、`generated-docs.ts`。
 
 1.9.0（P8 第三批，工作室与编辑器的逻辑部分）：
-- **图表与画布导出进工作室**：`STUDIO_ASSET_SOURCES` 加 `export`，`StudioAsset.exportOf?: ExportRef { workItemId, revision, format }`，`EXPORT_FORMATS = svg | png`（图表只 svg）。`POST /work-items/:workItemId/export` 登记一条资料，位置 `exports/<文件名>-r<版本>.<格式>`；图片由宿主在面板渲染后写到该位置，协议只登记。工作室里 subtype 为「导出」。
+- **图表与画布导出进工作室**：`STUDIO_ASSET_SOURCES` 加 `export`，`StudioAsset.exportOf?: ExportRef { documentId, revision, format }`，`EXPORT_FORMATS = svg | png`（图表只 svg）。`POST /documents/:documentId/export` 登记一条资料，位置 `exports/<文件名>-r<版本>.<格式>`；图片由宿主在面板渲染后写到该位置，协议只登记。工作室里 subtype 为「导出」。
 - **素材库**：`GET /studio/library` → `LibraryItem[]`，资料里的图片（png / jpg / jpeg / gif / svg / webp），带插入正文用的 `![标题](位置)`。
 - **Markdown 编辑工具**：`OutlineEntry`（目录）；`markdownOutline`、`toggleTaskItem`（复选框）、`markdownTable`（表格网格）、`imageMarkdown`（正文内嵌图）都是纯函数，改正文仍走工作项 revise。块手柄、/ 菜单是编辑器界面，不进协议。
 - 图表标签头并成三段（阅读 / 编辑 / 源码，修订并进阅读）是纯界面改动，沿用 `SuggestionView`，协议不变。规则见 `studio-export.ts`、`markdown-tools.ts`。
@@ -112,9 +112,9 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 ## 6. 面板接口与 SSE
 
 - HTTP 路由（`PanelRoutes`）：`GET /snapshot`、`GET /plans/:planId`、`GET /activity`、`POST /inbox/:itemId/resolve`、`POST /plans/:planId/run-params`、`GET /events`（SSE）。每个请求带宿主给的 `sessionId`。
-- P4 工作项路由：`GET /work-items/:workItemId`（右侧栏标签打开时读一次 `WorkItemView`）、`POST /work-items/:workItemId/annotations`、`POST /annotations/:threadId/replies | resolve | ask`、`POST /suggestions/:suggestionId/resolve`、`POST /work-items/:workItemId/revise`（带 baseRevision，过期拒绝）。
-- P6 路由：`POST /work-items/:workItemId/element-annotations`（图表、画布上点元素批注）、`POST /work-items/:workItemId/revise-canvas`（画布保存，回 `{ revision, mergedFrom, conflicts }`）。
-- P7 路由（1.1.0）：`POST /work-items/:workItemId/convert-to-canvas`（图表「转为画布」：面板把 Mermaid 换算成 Excalidraw 场景 JSON 后提交，核心建新的 canvas 工作项，回 `{ workItemId }`）。
+- P4 工作项路由：`GET /documents/:documentId`（右侧栏标签打开时读一次 `DocumentView`）、`POST /documents/:documentId/annotations`、`POST /annotations/:threadId/replies | resolve | ask`、`POST /suggestions/:suggestionId/resolve`、`POST /documents/:documentId/revise`（带 baseRevision，过期拒绝）。
+- P6 路由：`POST /documents/:documentId/element-annotations`（图表、画布上点元素批注）、`POST /documents/:documentId/revise-canvas`（画布保存，回 `{ revision, mergedFrom, conflicts }`）。
+- P7 路由（1.1.0）：`POST /documents/:documentId/convert-to-canvas`（图表「转为画布」：面板把 Mermaid 换算成 Excalidraw 场景 JSON 后提交，核心建新的 canvas 工作项，回 `{ documentId }`）。
 - P7 路由（1.3.0）：`POST /interjections/:interjectionId/revoke`（活动流「撤回」；不能撤回时回 `unknown` / `already_revoked` / `not_revocable`）。
 - SSE 事件名 `cowork.plan.events`；载荷 `PanelStreamEvent`：`hello`（带协议版本和 seq）→ `event`（领域事件原样推送）/ `resync`（要求重拉快照）/ `heartbeat`（15 秒）。
 - 断线重连：先 `GET /snapshot`，再从快照的 `seq` 之后续传。
@@ -136,7 +136,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 运行参数（`run-params.ts`，P2）：`effectiveRunParams(defaults, plan)` 浅合并并给出被覆盖的键；`validateRunParams` 字段级校验；`setRunParams` = `POST /plans/:planId/run-params`，写 `plan.run_params_changed`（整体替换计划覆盖，rev + 1）。
 - 消息总线（`bus.ts`，P2）：`classifyMessage` → record / inject / wake / inbox / deliver；blocker 只进收件箱不唤醒 master（与 P1 一致）；`takeWakeBatch` 去重（dedupeKey 留最新）、排序（优先级 → 时间）、60 秒窗口合批、每批 ≤ 5。
 - 文字锚点（`text-anchor.ts`，P4）：`anchorFromRange`（原文 + 前后各 32 码元 + 行号 + 版本）；`relocateAnchor`（找原文的全部候选，按前后文匹配长度打分，同分取离原行号最近、再取靠前；exact / moved / stale）；`applySuggestion`；`suggestionSegments`（待处理建议叠在原文上，重叠的后来者进 conflicts，找不到的进 stale）。
-- 工作项（`work-item.ts`，P4）：`projectWorkItems` 严格折叠工作项事件；`workItemView`；`createWorkItemCommands` 七条命令（addAnnotation、reply、resolveThread、askTopic、propose、resolveSuggestion、revise），被拒抛 `WorkItemError(code)`。接受建议在同一次 append 里先写 `suggestion.resolved` 再写 `workitem.revised`。「让主题修改」排队投给主题会话，要求用建议模式。
+- 工作项（`document.ts`，P4）：`projectDocuments` 严格折叠工作项事件；`documentView`；`createDocumentCommands` 七条命令（addAnnotation、reply、resolveThread、askTopic、propose、resolveSuggestion、revise），被拒抛 `DocumentError(code)`。接受建议在同一次 append 里先写 `suggestion.resolved` 再写 `document.revised`。「让主题修改」排队投给主题会话，要求用建议模式。
 - 补丁计算（`plan-patch.ts`，P5）：`planPatch(input, patch, ctx)` 纯函数。整份拒绝 stale_rev / plan_closed；逐个操作作用在工作副本上，「可编辑」= pending / ready / replanning（cancel 只拒绝 done / cancelled）；split / merge 取消原任务并把下游依赖改指新任务；补丁后用 validatePlanDraft 复核（warning 只留涉及新增或变化任务的）并查 cancelled_dependency。结果：toRev、新增 Feature、新增或内容变化的任务快照、状态转换（取消、replanning → pending、ready 多了未完成前驱 → pending，cause 一律 patch_applied）、释放在途 assignment、批准原因（manual / high_risk / cancels_active / replan_budget；draft 计划不需要批准，auto 只看预算）。
 - 补丁入库（`plan-submit.ts`，P5）：`createPatchCommands` 的 `submitPatch`（不需要批准 → plan.patched + assignment.released + task.status_changed；需要批准 → plan.patch_proposed + 收件箱 replan 条目，操作 apply_patch / reject_patch）与 `resolveProposal`（批准时按当前快照重算，计划已变则提案 stale）；`handlePlanSubmit` = cowork_plan_submit（P5 第一批只收 kind = patch）。
 - 重规划（`replan.ts`，P5）：`cowork_plan { action: 'replan', planId, reason, taskIds? }` 不改计划，只回 `plannerBrief`（计划快照、原因、可改范围、提交格式）；master 派生 planner 子代理，子代理 cowork_plan_submit(kind=patch)。补丁应用后 `patchNotices` 给被取消任务的会话 steer 一句话；未被取消的在跑任务不打断。
@@ -145,9 +145,9 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 
 - 图表源码映射（`diagram-map.ts`，P6）：Pele SVG 只带 `data-id`（节点、分组、参与者 id；连线 `L_<起点>_<终点>_<序号>`），不带行号。`diagramSourceMap` 从 Mermaid 源码（flowchart、sequence）算出元素的定义行与出现行；`elementsAtLine`（源码 → 图）、`resolveDiagramElement`（图 → 源码，连线去掉序号按整对映射）、`elementDefinitionRange`（元素批注的文字锚点）。
 - 画布场景（`canvas-scene.ts`，P6）：`parseCanvasScene` / `serializeCanvasScene`（规范化：丢软删除元素、固定外壳）；`checkElementChanges` / `applyElementChanges`（按 version 判断元素是否已变）；`mergeCanvasScenes`（按元素三方合并）。
-- `cowork_work_item` P6 加 `suggest_elements { workItemId, changes, rationale, threadId }`：画布按元素提一条建议；`suggest` 对画布逐条回 wrong_kind。
-- 工作室与工作项阶段（`studio.ts`，P6 补充，协议 `src/protocol/studio.ts`）：左侧主区 Cowork 标签是 Artifact 工作室，条目来自工作项、重规划提案与评审结果（报告）和资料（`StudioAsset`，role input / output，source upload / link / file）。资料事件 `studio.asset_added` / `studio.asset_removed` / `studio.asset_updated`，接口 `GET /studio`、`POST /studio/assets`、`POST /studio/assets/:assetId/update`（资料卡「编辑」：角色、标题、地址）、`POST /studio/assets/:assetId/remove`。`workItemStage` 把工作项分到 confirm / feedback / active / done（右侧「工作项」标签按它分组）。决策记录类别由决策记录（`decision.ts`，P7 1.4.0）填。
-- 工作项确认（`work-item.ts` 第五条，P6 补充）：`POST /work-items/:workItemId/confirm { revision }` 写 `workitem.confirmed`；`WorkItemView.confirmedRevision` 等于当前版本即「已完成」，改版后回到其他阶段。
+- `cowork_document` P6 加 `suggest_elements { documentId, changes, rationale, threadId }`：画布按元素提一条建议；`suggest` 对画布逐条回 wrong_kind。
+- 工作室与工作项阶段（`studio.ts`，P6 补充，协议 `src/protocol/studio.ts`）：左侧主区 Cowork 标签是 Artifact 工作室，条目来自工作项、重规划提案与评审结果（报告）和资料（`StudioAsset`，role input / output，source upload / link / file）。资料事件 `studio.asset_added` / `studio.asset_removed` / `studio.asset_updated`，接口 `GET /studio`、`POST /studio/assets`、`POST /studio/assets/:assetId/update`（资料卡「编辑」：角色、标题、地址）、`POST /studio/assets/:assetId/remove`。`documentStage` 把工作项分到 confirm / feedback / active / done（右侧「工作项」标签按它分组）。决策记录类别由决策记录（`decision.ts`，P7 1.4.0）填。
+- 工作项确认（`document.ts` 第五条，P6 补充）：`POST /documents/:documentId/confirm { revision }` 写 `document.confirmed`；`DocumentView.confirmedRevision` 等于当前版本即「已完成」，改版后回到其他阶段。
 - 活动流（`activity.ts`，P6 补充）：`activityEntries(events, ctx)` 从事件日志生成右侧「活动」标签的条目（category plan / topic / merge / asset / rule），只读。
 
 ## 8. 版本
@@ -160,7 +160,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 只改注释或文档：升修订号。
 - 改名、删字段、改枚举含义、改事件载荷形状：升主版本，**要先问用户**。
 
-版本记录：
+版本记录（2.0.0 之前的行保留当时的名字）：
 
 | 版本 | 日期 | 改动 |
 |---|---|---|
@@ -177,5 +177,6 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 | 1.10.0 | 2026-12-12 | 收件箱权限审批与处理结果（用户定）：`INBOX_KINDS` 加 `approval`、`ApprovalRequest`、`APPROVAL_DECISIONS`、`InboxItem.approval?` / `resolution?`；端口 `ObservedSession.pendingApproval?`、`ApprovalSignal.tool? / command?`、`SessionHost.decideApproval?`。审批只在用户点「允许一次 / 拒绝」时转给宿主，插件从不自动代答；宿主不支持时仍只给「打开会话」。规则见 `src/core/reconcile.ts`、`inbox-resolve.ts`、`approval-tracker.ts` |
 | 1.12.0 | 2026-12-13 | 批注附件（用户定）：`AnnotationComment.attachments`、`CommentAttachment`，三条批注路由的请求体带 `attachments`；有附件时正文可以为空。每条最多 6 个、单个 ≤ 2 MiB，地址只收 data:、http(s): 和站内路径。迁回时宿主先上传文件再传地址 |
 | 1.11.0 | 2026-12-12 | 评审结果事件（用户定）：`REVIEW_VERDICTS`、事件 `review.recorded`；工作室多出「评审」报告卡片。规则见 `src/core/orchestrator.ts`、`studio.ts` |
+| 2.0.0 | 2026-12-13 | 改名（用户定，工单 T-0067）：只读文档让出 `Document*`——`DOCUMENT_KINDS / DocumentKind → GENERATED_DOC_KINDS / GeneratedDocKind`、`DocumentSummary / DocumentView → GeneratedDocSummary / GeneratedDocView`、`documentList / documentView / DocumentsInput → generatedDocList / generatedDocView / GeneratedDocsInput`、`documents.ts / documents.test.ts → generated-docs.ts / generated-docs.test.ts`、`GET /documents（/:docId）→ GET /generated-docs（/:docId）`、列表响应字段 `documents → docs`；work item → document——`WorkItem* / WORK_ITEM* / …WorkItem… → Document* / DOCUMENT* / …Document…`、`workItem… / workItemId → document… / documentId`、事件 `workitem.* → document.*`、工具 `cowork_work_item / CoworkWorkItem* → cowork_document / CoworkDocument*`、路由 `/work-items… / :workItemId → /documents… / :documentId`、文件名 / CSS 类名 / testid 的 `work-item` / `workitem → document`。`docId` 与界面中文不变 |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。

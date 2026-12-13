@@ -10,7 +10,7 @@
  */
 import { useEffect, useState, type ReactElement } from 'react'
 import { DEFAULT_RUN_PARAMS, type ActivityCategory, type ActivityEntry, type IsoTime, type StudioTarget } from '../../../src/protocol/index.ts'
-import { mainAreaNavigation, openCoworkPanel, openWorkItem } from '../host/host-sim.ts'
+import { mainAreaNavigation, openCoworkPanel, openDocument } from '../host/host-sim.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import type { LiveCore } from './live.ts'
@@ -32,7 +32,7 @@ export const ACTIVITY_RECENT = 7
 const TARGET_LABEL: Readonly<Record<StudioTarget['kind'], string>> = {
   inbox: '收件箱',
   plan: '计划',
-  'work-item': '查看',
+  'document': '查看',
   asset: '工作室',
 }
 
@@ -107,10 +107,10 @@ function followEntry(live: LiveCore | null, entry: ActivityEntry): void {
     case 'asset':
       mainAreaNavigation.open('cowork')
       return
-    case 'work-item':
+    case 'document':
       if (live === null) return
-      void live.workItem(target.workItemId).then((view) => {
-        openWorkItem(target.workItemId, view?.item.title ?? target.workItemId)
+      void live.document(target.documentId).then((view) => {
+        openDocument(target.documentId, view?.item.title ?? target.documentId)
       })
   }
 }

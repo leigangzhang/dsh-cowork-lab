@@ -4,7 +4,7 @@
  * Pele 的 SVG 通过 --pele-* 变量接上同一套 token，选中高亮用 data-highlighted 标记。
  */
 export const DIAGRAM_CSS = `
-.cwl-work-item-body-diagram { padding: 0; overflow: hidden; display: flex; }
+.cwl-document-body-diagram { padding: 0; overflow: hidden; display: flex; }
 .cwl-diagram {
   flex: 1; min-width: 0; min-height: 0;
   display: flex; flex-direction: column;

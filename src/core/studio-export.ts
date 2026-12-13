@@ -3,17 +3,17 @@
  * 图片本身由宿主在面板里渲染（Mermaid → SVG，Excalidraw → SVG / PNG）后写到 location；这里只登记资料、给出位置。
  *
  * 一、exportLocation(item, format)：`exports/<文件名>-r<revision>.<format>`，文件名 = item.path 最后一个 '/' 之后的部分
- *  去掉最后一个 '.' 及之后（没有 '.' 就整段）；去完为空用 workItemId。
+ *  去掉最后一个 '.' 及之后（没有 '.' 就整段）；去完为空用 documentId。
  *
- * 二、createExportCommand({ projectId, ports, newAssetId }).exportWorkItem({ workItemId, format, role? }) = POST /work-items/:workItemId/export：
- *  读整个事件日志，工作项用 projectWorkItems(EMPTY_WORK_ITEMS, events)，资料用 projectStudioAssets(EMPTY_STUDIO_ASSETS, events)。按顺序：
+ * 二、createExportCommand({ projectId, ports, newAssetId }).exportDocument({ documentId, format, role? }) = POST /documents/:documentId/export：
+ *  读整个事件日志，工作项用 projectDocuments(EMPTY_DOCUMENTS, events)，资料用 projectStudioAssets(EMPTY_STUDIO_ASSETS, events)。按顺序：
  *  1. 工作项不存在 → 抛 ExportError('unknown_item')；
  *  2. kind 是 markdown → 'not_exportable'；kind 是 diagram 且 format 不是 svg → 'unsupported_format'；
  *     format 不在 EXPORT_FORMATS 里 → 'unsupported_format'；
- *  3. 已有资料的 exportOf 与 { workItemId, revision: item.revision, format } 相同 → 'duplicate'；
+ *  3. 已有资料的 exportOf 与 { documentId, revision: item.revision, format } 相同 → 'duplicate'；
  *  4. asset = { assetId: newAssetId(), role: role ?? 'output', source: 'export', title: `<item.title> · r<revision>`,
  *     location: exportLocation(item, format), sessionId: null, taskId: item.taskId, createdAt: now,
- *     exportOf: { workItemId, revision: item.revision, format } }；
+ *     exportOf: { documentId, revision: item.revision, format } }；
  *     另一条资料（不论来源）的 location 与它相同 → 'duplicate'。
  *  5. 一次 append studio.asset_added { asset }（actor 'user'，at = clock.now()），写入后推送 → { assetId }。
  *
@@ -30,13 +30,13 @@ import {
   type ProjectId,
   type StudioAsset,
   type StudioAssetRole,
-  type WorkItem,
-  type WorkItemId,
+  type Document,
+  type DocumentId,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
 import { imageMarkdown } from './markdown-tools.ts'
 import { EMPTY_STUDIO_ASSETS, projectStudioAssets } from './studio.ts'
-import { EMPTY_WORK_ITEMS, projectWorkItems } from './work-item.ts'
+import { EMPTY_DOCUMENTS, projectDocuments } from './document.ts'
 
 export const EXPORT_ERROR_CODES = ['unknown_item', 'not_exportable', 'unsupported_format', 'duplicate'] as const
 export type ExportErrorCode = (typeof EXPORT_ERROR_CODES)[number]
@@ -50,11 +50,11 @@ export class ExportError extends Error {
   }
 }
 
-export function exportLocation(item: Pick<WorkItem, 'workItemId' | 'path' | 'revision'>, format: ExportFormat): string {
+export function exportLocation(item: Pick<Document, 'documentId' | 'path' | 'revision'>, format: ExportFormat): string {
   const segment = item.path.slice(item.path.lastIndexOf('/') + 1)
   const dot = segment.lastIndexOf('.')
   const stem = dot >= 0 ? segment.slice(0, dot) : segment
-  const name = stem === '' ? item.workItemId : stem
+  const name = stem === '' ? item.documentId : stem
   return `exports/${name}-r${item.revision}.${format}`
 }
 
@@ -65,8 +65,8 @@ export interface ExportCommandDeps {
 }
 
 export interface ExportCommand {
-  exportWorkItem(input: {
-    readonly workItemId: WorkItemId
+  exportDocument(input: {
+    readonly documentId: DocumentId
     readonly format: ExportFormat
     readonly role?: StudioAssetRole
   }): Promise<{ readonly assetId: string }>
@@ -74,17 +74,17 @@ export interface ExportCommand {
 
 export function createExportCommand(deps: ExportCommandDeps): ExportCommand {
   return {
-    exportWorkItem: async ({ workItemId, format, role }) => {
+    exportDocument: async ({ documentId, format, role }) => {
       const events = await deps.ports.events.read()
-      const workItems = projectWorkItems(EMPTY_WORK_ITEMS, events)
+      const documents = projectDocuments(EMPTY_DOCUMENTS, events)
       const assets = projectStudioAssets(EMPTY_STUDIO_ASSETS, events)
 
-      const item = workItems.items.get(workItemId)
+      const item = documents.items.get(documentId)
       if (item === undefined) {
-        throw new ExportError('unknown_item', `工作项不存在：${workItemId}`)
+        throw new ExportError('unknown_item', `工作项不存在：${documentId}`)
       }
       if (item.kind === 'markdown') {
-        throw new ExportError('not_exportable', `markdown 工作项不能导出：${workItemId}`)
+        throw new ExportError('not_exportable', `markdown 工作项不能导出：${documentId}`)
       }
       if (item.kind === 'diagram' && format !== 'svg') {
         throw new ExportError('unsupported_format', `图表只能导出 SVG：${format}`)
@@ -98,11 +98,11 @@ export function createExportCommand(deps: ExportCommandDeps): ExportCommand {
         const exported = asset.exportOf
         if (
           exported !== undefined
-          && exported.workItemId === workItemId
+          && exported.documentId === documentId
           && exported.revision === revision
           && exported.format === format
         ) {
-          throw new ExportError('duplicate', `同一版同一格式已经导出过：${workItemId} r${revision} ${format}`)
+          throw new ExportError('duplicate', `同一版同一格式已经导出过：${documentId} r${revision} ${format}`)
         }
       }
 
@@ -122,7 +122,7 @@ export function createExportCommand(deps: ExportCommandDeps): ExportCommand {
         sessionId: null,
         taskId: item.taskId,
         createdAt: now,
-        exportOf: { workItemId, revision, format },
+        exportOf: { documentId, revision, format },
       }
       const event: NewDomainEvent = {
         at: now,

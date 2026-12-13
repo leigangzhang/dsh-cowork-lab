@@ -1,27 +1,27 @@
 /**
  * 面板侧的工作项数据（T-0030）：读 live 核心的工作项视图，并订阅模拟 SSE。
  *
- * 首次读 `live.workItem(id)`；之后收到工作项 / 批注 / 建议事件就重读。原型直接重读整份视图，
+ * 首次读 `live.document(id)`；之后收到工作项 / 批注 / 建议事件就重读。原型直接重读整份视图，
  * 不做增量折叠：一个工作项的批注与建议量很小。读取期间再来的事件记一个脏标记，读完后补一次。
  */
 import { useEffect, useState } from 'react'
-import type { WorkItemId, WorkItemView } from '../../../src/protocol/index.ts'
+import type { DocumentId, DocumentView } from '../../../src/protocol/index.ts'
 import type { SimulatedEventStream } from '../host/host-sim.ts'
 import type { LiveCore } from './live.ts'
 
-export interface WorkItemState {
-  readonly view: WorkItemView | null
+export interface DocumentState {
+  readonly view: DocumentView | null
   readonly loaded: boolean
 }
 
-const INITIAL: WorkItemState = { view: null, loaded: false }
+const INITIAL: DocumentState = { view: null, loaded: false }
 
-export function useWorkItem(
+export function useDocument(
   live: LiveCore,
-  workItemId: WorkItemId,
+  documentId: DocumentId,
   stream: SimulatedEventStream,
-): WorkItemState {
-  const [state, setState] = useState<WorkItemState>(INITIAL)
+): DocumentState {
+  const [state, setState] = useState<DocumentState>(INITIAL)
 
   useEffect(() => {
     let disposed = false
@@ -35,7 +35,7 @@ export function useWorkItem(
         return
       }
       loading = true
-      void live.workItem(workItemId).then(
+      void live.document(documentId).then(
         (view) => {
           if (disposed) return
           loading = false
@@ -61,14 +61,14 @@ export function useWorkItem(
       }
       if (event.type !== 'event') return
       const type = event.event.type
-      if (type.startsWith('workitem.') || type.startsWith('annotation.') || type.startsWith('suggestion.')) load()
+      if (type.startsWith('document.') || type.startsWith('annotation.') || type.startsWith('suggestion.')) load()
     })
 
     return () => {
       disposed = true
       unsubscribe()
     }
-  }, [live, workItemId, stream])
+  }, [live, documentId, stream])
 
   return state
 }

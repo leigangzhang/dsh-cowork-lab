@@ -49,9 +49,9 @@ test('活动流：类别筛选', async ({ page }) => {
 
 test('活动流：链接跳转到工作项、计划与左侧工作室', async ({ page }) => {
   await openActivity(page)
-  const workItemRow = page.locator('.cwl-act-row', { hasText: '列表视图 有新建议' }).first()
-  await workItemRow.getByRole('button', { name: '查看' }).click()
-  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveAttribute('aria-selected', 'true')
+  const documentRow = page.locator('.cwl-act-row', { hasText: '列表视图 有新建议' }).first()
+  await documentRow.getByRole('button', { name: '查看' }).click()
+  await expect(page.getByTestId('sidebar-tab-document:W1')).toHaveAttribute('aria-selected', 'true')
 
   await page.getByTestId('sidebar-tab-cowork').click()
   await expect(page.getByTestId('activity-stream')).toBeVisible()

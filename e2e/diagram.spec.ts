@@ -17,7 +17,7 @@ async function openDiagram(page: Page): Promise<void> {
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
   await page.getByTestId('plan-view-tab-list').click()
   await page.getByTestId('plan-list-task-T3').hover()
-  await page.getByTestId('plan-open-work-item-T3').click()
+  await page.getByTestId('plan-open-document-T3').click()
   await expect(page.getByTestId('diagram-view')).toBeVisible()
   await expect(page.getByTestId('diagram-svg').locator('svg')).toBeVisible()
 }
@@ -121,7 +121,7 @@ test('元素批注：选中节点批注后 SVG 上出现圆点，点开显示讨
   await expect(dot).toBeVisible()
   await expect(dot).toHaveText('1')
   // 右栏含 1 条元素批注 + 1 条待处理建议（共 2 项）。
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 2')
+  await expect(page.getByTestId('document-thread-count')).toHaveText('批注 2')
 
   await dot.click()
   await expect(page.getByTestId('diagram-threads')).toBeVisible()
@@ -142,15 +142,15 @@ test('元素批注：选中节点批注后 SVG 上出现圆点，点开显示讨
 test('转为画布：新开画布标签，场景有节点与箭头；源码出错时按钮禁用', async ({ page }) => {
   await openDiagram(page)
   await page.getByTestId('diagram-convert').click()
-  const tab = page.getByTestId('sidebar-tab-work-item:W2-canvas')
+  const tab = page.getByTestId('sidebar-tab-document:W2-canvas')
   await expect(tab).toHaveAttribute('aria-selected', 'true')
   await expect(tab).toContainText('实时推送流程（画布）')
-  await expect(page.getByTestId('work-item-path')).toHaveText('docs/p6-runtime-flow.excalidraw')
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
+  await expect(page.getByTestId('document-path')).toHaveText('docs/p6-runtime-flow.excalidraw')
+  await expect(page.getByTestId('document-revision')).toHaveText('r1')
   await expect(page.getByTestId('canvas-view')).toBeVisible()
 
   // 回到图表，把源码改坏后不能再转。
-  await page.getByTestId('sidebar-tab-work-item:W2').click()
+  await page.getByTestId('sidebar-tab-document:W2').click()
   await breakSource(page)
   await expect(page.getByTestId('diagram-convert')).toBeDisabled()
 })
@@ -173,7 +173,7 @@ test('源码编辑：改源码后预览防抖更新，保存后版本 +1', async
 
   await page.getByTestId('diagram-source-save').click()
   await expect(page.getByTestId('diagram-source-status')).toHaveText('已保存 · r2')
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
 })
 
 test('源码编辑：语法错误保留旧图，放弃恢复原文', async ({ page }) => {
@@ -213,11 +213,11 @@ test('源码编辑：有未处理建议时提示，版本落后不自动覆盖',
   await expect(page.getByTestId('suggestion-accept-SG-diagram-demo')).toHaveCount(0)
   await page.getByTestId('diagram-mode-source').click()
   await expect(source).toContainText('我的草稿')
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
 
   await page.getByTestId('diagram-source-save').click()
   await expect(page.getByTestId('diagram-source-error')).toHaveText('文档已被修改，请先放弃或复制你的改动')
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
 
   await page.getByTestId('diagram-source-discard').click()
   await expect(page.getByTestId('diagram-source-error')).toHaveCount(0)
@@ -232,7 +232,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
       await page.getByTestId('plan-view-tab-list').click()
       await page.getByTestId('plan-list-task-T3').hover()
-      await page.getByTestId('plan-open-work-item-T3').click()
+      await page.getByTestId('plan-open-document-T3').click()
       await expect(page.getByTestId('diagram-svg').locator('svg')).toBeVisible()
       await expect(page.getByTestId('diagram-view')).toHaveAttribute('data-mode', 'preview')
       await expect(page).toHaveScreenshot(`diagram-preview-${theme}-${size}.png`, { fullPage: true })
@@ -244,7 +244,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
       await page.getByTestId('plan-view-tab-list').click()
       await page.getByTestId('plan-list-task-T3').hover()
-      await page.getByTestId('plan-open-work-item-T3').click()
+      await page.getByTestId('plan-open-document-T3').click()
       await expect(page.getByTestId('diagram-svg').locator('svg')).toBeVisible()
       await page.getByTestId('diagram-mode-split').click()
       await expect(page.getByTestId('diagram-source-pane')).toBeVisible()
@@ -257,7 +257,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
       await page.getByTestId('plan-view-tab-list').click()
       await page.getByTestId('plan-list-task-T3').hover()
-      await page.getByTestId('plan-open-work-item-T3').click()
+      await page.getByTestId('plan-open-document-T3').click()
       await expect(page.getByTestId('diagram-svg').locator('svg')).toBeVisible()
       await breakSource(page)
       await expect(page).toHaveScreenshot(`diagram-error-${theme}-${size}.png`, { fullPage: true })
@@ -269,7 +269,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
       await page.getByTestId('plan-view-tab-list').click()
       await page.getByTestId('plan-list-task-T3').hover()
-      await page.getByTestId('plan-open-work-item-T3').click()
+      await page.getByTestId('plan-open-document-T3').click()
       await expect(page.getByTestId('diagram-svg').locator('svg')).toBeVisible()
       await page.getByTestId('diagram-mode-split').click()
       await page.getByTestId('diagram-source-input').click()

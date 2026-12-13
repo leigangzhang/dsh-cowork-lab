@@ -29,8 +29,8 @@
  * | project.run_params_changed | P7（1.5.0）：projectRunParams = 载荷 runParams（整体替换） |
  * | plan.deadline_changed | P8（1.7.0）：deadline、rev 取载荷，updatedAt = at；计划不存在则抛错 |
  * | host.suspended | P7（1.4.0）：to > from 时 { from, to } 追加到 suspensions（按 seq 顺序）；否则无 |
- * | workitem.created | P7（1.4.0）：item.taskId 非 null、任务在投影里且 workItemId 为 null 时 task.workItemId = item.workItemId（计划 rev、任务 planRev 不变；同一任务第一份工作项为准）；否则无 |
- * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* / session.observed / project.convention_changed / notification.read / review.recorded | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
+ * | document.created | P7（1.4.0）：item.taskId 非 null、任务在投影里且 documentId 为 null 时 task.documentId = item.documentId（计划 rev、任务 planRev 不变；同一任务第一份工作项为准）；否则无 |
+ * | message.* / timer.* / watchdog.signal / 其余 document.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* / session.observed / project.convention_changed / notification.read / review.recorded | 无（这些不在 Projection 里；工作项见 document-projection.ts） |
  */
 import type {
   Assignment,
@@ -140,7 +140,7 @@ type AssignmentEvent = Extract<
 >
 type AssignmentProgressEvent = Extract<DomainEvent, { type: 'assignment.progress' }>
 type InboxEvent = Extract<DomainEvent, { type: 'inbox.item_added' | 'inbox.item_resolved' }>
-type MiscEvent = Extract<DomainEvent, { type: 'host.suspended' | 'workitem.created' | 'project.run_params_changed' }>
+type MiscEvent = Extract<DomainEvent, { type: 'host.suspended' | 'document.created' | 'project.run_params_changed' }>
 type IgnoredEvent = Extract<
   DomainEvent,
   {
@@ -158,7 +158,7 @@ type IgnoredEvent = Extract<
       | 'watchdog.signal'
       | 'decision.proposed'
       | 'decision.resolved'
-      | 'workitem.revised'
+      | 'document.revised'
       | 'annotation.added'
       | 'annotation.replied'
       | 'annotation.resolved'
@@ -166,7 +166,7 @@ type IgnoredEvent = Extract<
       | 'suggestion.proposed'
       | 'suggestion.elements_proposed'
       | 'review.recorded'
-      | 'workitem.confirmed'
+      | 'document.confirmed'
       | 'studio.asset_added'
       | 'studio.asset_removed'
       | 'studio.asset_updated'
@@ -209,13 +209,13 @@ const INBOX_EVENT_TYPES: Readonly<Record<InboxEvent['type'], true>> = {
 
 const MISC_EVENT_TYPES: Readonly<Record<MiscEvent['type'], true>> = {
   'host.suspended': true,
-  'workitem.created': true,
+  'document.created': true,
   'project.run_params_changed': true,
 }
 
 /**
  * 这些事件不在 Projection 里，只推进 seq。
- * 其余工作项事件由 work-item-projection.ts 折叠（P4）。
+ * 其余工作项事件由 document-projection.ts 折叠（P4）。
  * P8（1.7.0）：会话观测与项目约定不在 Projection 里（见 plan-timeline.ts、project-memory.ts）。
  */
 const IGNORED_EVENT_TYPES: Readonly<Record<IgnoredEvent['type'], true>> = {
@@ -232,7 +232,7 @@ const IGNORED_EVENT_TYPES: Readonly<Record<IgnoredEvent['type'], true>> = {
   'watchdog.signal': true,
   'decision.proposed': true,
   'decision.resolved': true,
-  'workitem.revised': true,
+  'document.revised': true,
   'annotation.added': true,
   'annotation.replied': true,
   'annotation.resolved': true,
@@ -240,7 +240,7 @@ const IGNORED_EVENT_TYPES: Readonly<Record<IgnoredEvent['type'], true>> = {
   'suggestion.proposed': true,
   'suggestion.elements_proposed': true,
   'review.recorded': true,
-  'workitem.confirmed': true,
+  'document.confirmed': true,
   'studio.asset_added': true,
   'studio.asset_removed': true,
   'studio.asset_updated': true,
@@ -523,11 +523,11 @@ function foldMiscEvent(state: FoldState, event: MiscEvent): void {
         state.suspensions.push({ from: event.payload.from, to: event.payload.to })
       }
       break
-    case 'workitem.created': {
+    case 'document.created': {
       const taskId = event.payload.item.taskId
       const task = taskId === null ? undefined : state.tasks.get(taskId)
-      if (task !== undefined && task.workItemId === null) {
-        state.tasks.set(task.taskId, { ...task, workItemId: event.payload.item.workItemId })
+      if (task !== undefined && task.documentId === null) {
+        state.tasks.set(task.taskId, { ...task, documentId: event.payload.item.documentId })
       }
       break
     }

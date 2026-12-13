@@ -13,7 +13,7 @@
  *    - reuse / create / rotate：assignmentId = newAssignmentId()，依次追加
  *      a. assignment.reserved，assignment = {
  *           assignmentId, taskId, topicId: create 为 null、否则取路由结果的 topicId, sessionId: null,
- *           workItemId: task.workItemId, state: 'reserved', lockedPaths: reservation.lockedPaths,
+ *           documentId: task.documentId, state: 'reserved', lockedPaths: reservation.lockedPaths,
  *           reservedAt: now, dispatchedAt: null, startedAt: null,
  *           leaseUntil: now + params.deadlines.dispatchToStartMinutes 分钟（ISO，毫秒精度，同 Date#toISOString）,
  *           deadlines: { ...params.deadlines, startToDoneMinutes: taskEstimateMinutes(estimate) × 2（P8：规划器给了 minutes 就用它） },
@@ -158,7 +158,7 @@ export function planDispatchRound(input: DispatchRoundInput): DispatchRound {
       taskId: task.taskId,
       topicId: route.kind === 'create' ? null : route.topicId,
       sessionId: null,
-      workItemId: task.workItemId,
+      documentId: task.documentId,
       state: 'reserved',
       lockedPaths: reservation.lockedPaths,
       reservedAt: input.now,

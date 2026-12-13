@@ -186,7 +186,7 @@ test('项目记忆（?decisions=1）：决策计数与打开正文工作项', as
   await expect(page.getByTestId('project-memory-decision-D2')).toContainText('功能')
   await expect(page.getByTestId('project-memory-decision-D2')).toContainText('决策记录（工作项）')
   await page.getByTestId('project-memory-decision-open-D3').click()
-  await expect(page.getByTestId('sidebar-tab-work-item:DW3')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('sidebar-tab-document:DW3')).toHaveAttribute('aria-selected', 'true')
 })
 
 for (const theme of ['light', 'dark'] as const) {
