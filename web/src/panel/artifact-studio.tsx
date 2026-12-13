@@ -580,9 +580,11 @@ export function ArtifactStudio({
               ariaPressed={category === entry.id}
               onClick={() => setCategory(entry.id)}
             >
-              {entry.label}
-              <span className="cwl-studio-chip-count">
-                {entry.id === 'all' ? entries.length : counts.get(entry.id) ?? 0}
+              <span>
+                {entry.label}{' '}
+                <span className="cwl-studio-chip-count">
+                  {entry.id === 'all' ? entries.length : counts.get(entry.id) ?? 0}
+                </span>
               </span>
             </Button>
           ))}
@@ -727,9 +729,15 @@ export function ArtifactStudio({
                         variant="ghost"
                         className="cwl-studio-action"
                         testId={`studio-source-${entry.entryId}`}
-                        onClick={() => openEntry(entry)}
+                        onClick={() => {
+                          if (entry.subtype === '评审' && entry.sessionId !== null) {
+                            openCoworkPanel('topics')
+                          } else {
+                            openEntry(entry)
+                          }
+                        }}
                       >
-                        打开来源
+                        {entry.subtype === '评审' ? '打开来源' : entry.target.kind === 'plan' ? '打开计划' : '打开来源'}
                       </Button>
                     ) : null}
                     {entry.category === 'decision' ? (
