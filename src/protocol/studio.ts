@@ -10,7 +10,7 @@
  *
  * 改动本文件属于协议变更（AGENTS.md「协议不可擅改」）。
  */
-import type { IsoTime, PlanId, SessionId, TaskId, WorkItemId } from './model.ts'
+import type { IsoTime, PlanId, SessionId, TaskId, DocumentId } from './model.ts'
 
 // ---------------------------------------------------------------------------
 // 输入与输出资料
@@ -45,7 +45,7 @@ export const EXPORT_FORMATS = ['svg', 'png'] as const
 export type ExportFormat = (typeof EXPORT_FORMATS)[number]
 
 export interface ExportRef {
-  readonly workItemId: WorkItemId
+  readonly documentId: DocumentId
   readonly revision: number
   readonly format: ExportFormat
 }
@@ -71,7 +71,7 @@ export interface StudioEventPayloads {
   /** 用户在资料卡上点「编辑」后保存：整条替换（assetId、source、sessionId、taskId、createdAt 不变）。 */
   'studio.asset_updated': { readonly asset: StudioAsset }
   /** 用户在工作项标签上点「确认」：确认的是这个版本；之后再改版就不再算已确认。 */
-  'workitem.confirmed': { readonly workItemId: WorkItemId; readonly revision: number }
+  'document.confirmed': { readonly documentId: DocumentId; readonly revision: number }
 }
 
 // ---------------------------------------------------------------------------
@@ -79,12 +79,12 @@ export interface StudioEventPayloads {
 // ---------------------------------------------------------------------------
 
 /** 工作室的种类筛选。decision（决策记录）由 decision.proposed / resolved 填（P7，1.4.0）。 */
-export const STUDIO_CATEGORIES = ['report', 'decision', 'work-item', 'output', 'input'] as const
+export const STUDIO_CATEGORIES = ['report', 'decision', 'document', 'output', 'input'] as const
 export type StudioCategory = (typeof STUDIO_CATEGORIES)[number]
 
 /** 「查看」打开什么。 */
 export type StudioTarget =
-  | { readonly kind: 'work-item'; readonly workItemId: WorkItemId }
+  | { readonly kind: 'document'; readonly documentId: DocumentId }
   | { readonly kind: 'plan'; readonly planId: PlanId }
   | { readonly kind: 'asset'; readonly assetId: string }
   | { readonly kind: 'inbox'; readonly itemId: string }
@@ -114,8 +114,8 @@ export interface StudioEntry {
 // ---------------------------------------------------------------------------
 
 /** confirm：待确认；feedback：需反馈；active：进行中；done：已完成（列表里折叠）。 */
-export const WORK_ITEM_STAGES = ['confirm', 'feedback', 'active', 'done'] as const
-export type WorkItemStage = (typeof WORK_ITEM_STAGES)[number]
+export const DOCUMENT_STAGES = ['confirm', 'feedback', 'active', 'done'] as const
+export type DocumentStage = (typeof DOCUMENT_STAGES)[number]
 
 // ---------------------------------------------------------------------------
 // 活动流

@@ -140,7 +140,7 @@ const T = 'one two three four'
 function suggestion(id: string, anchor: TextAnchor, replacement: string, createdAt: string, status: Suggestion['status'] = 'open'): Suggestion {
   return {
     suggestionId: id,
-    workItemId: 'W1',
+    documentId: 'W1',
     threadId: null,
     anchor,
     replacement,

@@ -1,15 +1,15 @@
 /**
- * 只读文档（P8，模块 documents）：计划全文、补丁差异、任务契约、交接。规则正文见 src/core/documents.ts 的文件头。
+ * 只读文档（P8，模块 generated-docs）：计划全文、补丁差异、任务契约、交接。规则正文见 src/core/generated-docs.ts 的文件头。
  * 期望值是规则的定义，DSH 补实现时不得修改（见 AGENTS.md）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { contractMarkdown, documentList, documentView, EMPTY_PROJECTION, lineDiff, type Projection } from '../../src/core/index.ts'
+import { contractMarkdown, generatedDocList, generatedDocView, EMPTY_PROJECTION, lineDiff, type Projection } from '../../src/core/index.ts'
 import type { DomainEvent, EventActor, PatchProposal, TaskHandoff } from '../../src/protocol/index.ts'
 import { feature, message, plan, task } from '../fixtures/builders.ts'
 import { ruleOptions } from './pending.ts'
 
-const opts = ruleOptions('documents')
+const opts = ruleOptions('generated-docs')
 const T0 = Date.parse('2026-12-10T10:00:00.000Z')
 const at = (min: number): string => new Date(T0 + min * 60_000).toISOString()
 let seq = 0
@@ -64,8 +64,8 @@ const input = { projection, events: EVENTS }
 
 const T2_TEXT = '# 契约 · T2 export API\n\n## 目标\n完成任务\n\n## 验收\n- 导出 CSV\n- 导出 JSON\n\n## 写集合\n- src/export/\n\n估计：M · 50000 token · 45 分 · 风险 low · 评审 independent'
 
-test('documentList：四种文档，按时间降序', opts, () => {
-  assert.deepEqual(documentList(input), [
+test('generatedDocList：四种文档，按时间降序', opts, () => {
+  assert.deepEqual(generatedDocList(input), [
     { docId: 'patch:PR1', kind: 'patch', title: '补丁 v3：T4 停滞 3 轮', planId: 'P1', taskId: null, at: at(6) },
     { docId: 'plan:P1', kind: 'plan', title: '计划 v2 · 导出功能', planId: 'P1', taskId: null, at: at(5) },
     { docId: 'handoff:M1', kind: 'handoff', title: '交接 · T1', planId: 'P1', taskId: 'T1', at: at(4) },
@@ -74,15 +74,15 @@ test('documentList：四种文档，按时间降序', opts, () => {
   ])
 })
 
-test('documentView：计划全文', opts, () => {
-  const doc = documentView('plan:P1', input)
+test('generatedDocView：计划全文', opts, () => {
+  const doc = generatedDocView('plan:P1', input)
   assert.equal(doc?.text, '# 计划 v2 · 导出功能\n\n状态：active · 批准：manual\n\n## 后端 export API\n- T1 schema 扩展（done）\n- T2 export API（running），依赖 T1\n\n## 文档\n（没有任务）')
   assert.equal(doc?.diff, null)
   assert.deepEqual(doc?.refs, [])
 })
 
-test('documentView：补丁差异先删后加', opts, () => {
-  const doc = documentView('patch:PR1', input)
+test('generatedDocView：补丁差异先删后加', opts, () => {
+  const doc = generatedDocView('patch:PR1', input)
   assert.equal(doc?.text, '# 补丁 v3\n\nT4 停滞 3 轮\n\n状态：open')
   assert.deepEqual(doc?.diff, [
     { op: 'remove', text: 'T4' },
@@ -93,23 +93,23 @@ test('documentView：补丁差异先删后加', opts, () => {
 
 test('contractMarkdown 与契约文档的差异（有上一版才有 diff）', opts, () => {
   assert.equal(contractMarkdown(T2), T2_TEXT)
-  const doc = documentView('contract:T2', input)
+  const doc = generatedDocView('contract:T2', input)
   assert.equal(doc?.text, T2_TEXT)
   const lines = T2_TEXT.split('\n')
   assert.deepEqual(doc?.diff, lines.map((text) => ({ op: text === '- 导出 JSON' ? 'add' : 'same', text })))
-  assert.equal(documentView('contract:T1', input)?.diff, null)
+  assert.equal(generatedDocView('contract:T1', input)?.diff, null)
   assert.equal(
     contractMarkdown(task('T9', 'FA', { title: '只读调研', contract: { outOfScope: ['src/'], outputs: ['调研报告'] } })),
     '# 契约 · T9 只读调研\n\n## 目标\n完成任务\n\n## 验收\n（未列出）\n\n## 写集合\n（只读）\n\n## 不改\n- src/\n\n## 产物\n- 调研报告\n\n估计：M · 50000 token · 风险 low · 评审 independent',
   )
 })
 
-test('documentView：交接；未知 id 为 null', opts, () => {
-  const doc = documentView('handoff:M1', input)
+test('generatedDocView：交接；未知 id 为 null', opts, () => {
+  const doc = generatedDocView('handoff:M1', input)
   assert.equal(doc?.text, '# 交接 · T1\n\n完成\n\nHEAD：abc123\n\n## 改动\n- src/a.ts\n\n## 命令\n- npm run check → 0\n\n## 未决问题\n（无）')
   assert.deepEqual(doc?.refs, HANDOFF.outputs)
-  assert.equal(documentView('handoff:M2', input), null)
-  assert.equal(documentView('nope', input), null)
+  assert.equal(generatedDocView('handoff:M2', input), null)
+  assert.equal(generatedDocView('nope', input), null)
 })
 
 test('lineDiff：改一行 = 先删后加', opts, () => {

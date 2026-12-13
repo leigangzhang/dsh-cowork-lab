@@ -27,7 +27,7 @@
  *    dependsOn 替换：只改未取消的任务；替换后去重，保留首次出现的位置；替换出来的 id 与任务自身相同的去掉。
  *
  * 三、新任务（add / split / merge 的 TaskDraft）：{ ...draft, planId, contract: { ...draft.contract, policiesRev: plan.policiesRev },
- *    status: 'pending', gate: risk = high ? 'pending' : 'none', attempts: 0, planRev: toRev, readySince: null, workItemId: null }。
+ *    status: 'pending', gate: risk = high ? 'pending' : 'none', attempts: 0, planRev: toRev, readySince: null, documentId: null }。
  *    新 Feature：{ ...draft, planId, topicId: draft.topicId ?? null, status: 'pending' }。
  *
  * 四、补丁后校验（所有操作之后）：
@@ -275,7 +275,7 @@ function createTask(state: PatchState, draft: TaskDraft): Task {
     attempts: 0,
     planRev: state.toRev,
     readySince: null,
-    workItemId: null,
+    documentId: null,
   }
 }
 

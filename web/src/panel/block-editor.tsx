@@ -1,7 +1,7 @@
 /**
  * 块内编辑器（T-0031）：点开一个块后，用 CodeMirror 6 编辑它的 Markdown 源码行。
  *
- * 组件是独立的，还没接进 `work-item-tab.tsx`（Claude 在那边写批注层）。保存时：
+ * 组件是独立的，还没接进 `document-tab.tsx`（Claude 在那边写批注层）。保存时：
  * `onSave(replaceBlock(text, lineStart, lineEnd, draft), revision)`；内容没变等同取消。
  * 工具条只放 Markdown 能表达的格式，外观全部走 `var(--cwk-*)`（样式在 block-editor-styles.ts）。
  */

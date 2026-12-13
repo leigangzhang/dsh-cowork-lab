@@ -34,8 +34,8 @@ import {
   type ReactElement,
   type RefObject,
 } from 'react'
-import type { AnnotationThread, CanvasElement, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
-import { canvasElementLabel, parseCanvasScene, WorkItemError, type CanvasScene } from '../../../src/core/index.ts'
+import type { AnnotationThread, CanvasElement, DocumentAuthor, DocumentView } from '../../../src/protocol/index.ts'
+import { canvasElementLabel, parseCanvasScene, DocumentError, type CanvasScene } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { AttachmentList, AttachmentTray, useAttachments } from './comment-attachments.tsx'
 import { CommentInput } from './comment-input.tsx'
@@ -44,7 +44,7 @@ import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { formatClock } from './plan-view-data.ts'
 import { CanvasMiniature, thumbnailModel, type ThumbnailModel } from './canvas-thumbnail.tsx'
 import { hitTestCanvasElement, numberField } from './canvas-geometry.ts'
-import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
+import { documentErrorText, type DocumentActions } from './document-actions.ts'
 
 type ExcalidrawModule = typeof import('@excalidraw/excalidraw')
 
@@ -56,8 +56,8 @@ const SAVE_DEBOUNCE_MS = 800
 const SIDE_BY_SIDE_MIN_WIDTH = 900
 const STYLE_SELECTOR = 'style[data-cwl-css="excalidraw"]'
 
-const AUTHOR_LABEL: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
-const AUTHOR_AVATAR: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '题', master: '主' }
+const AUTHOR_LABEL: Readonly<Record<DocumentAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
+const AUTHOR_AVATAR: Readonly<Record<DocumentAuthor, string>> = { user: '你', topic: '题', master: '主' }
 
 interface CanvasViewport {
   readonly scrollX: number
@@ -248,8 +248,8 @@ function initialDataFor(scene: CanvasScene, viewport: CanvasViewport): Excalidra
 }
 
 export interface CanvasViewProps {
-  readonly view: WorkItemView
-  readonly actions: WorkItemActions | null
+  readonly view: DocumentView
+  readonly actions: DocumentActions | null
   readonly task?: { readonly taskId: string; readonly title: string } | null
   readonly utcOffsetMinutes: number
   readonly openThreads?: number
@@ -260,7 +260,7 @@ export interface CanvasViewProps {
   readonly onBack?: (() => void) | null
 }
 
-type CanvasSuggestion = WorkItemView['elementSuggestions'][number]
+type CanvasSuggestion = DocumentView['elementSuggestions'][number]
 
 function useCanvasShellState(text: string, revision: number) {
   const [darkTheme, setDarkTheme] = useState(readDarkTheme)
@@ -745,7 +745,7 @@ function useCanvasCallbacks(input: {
 
 function deriveCanvasSelection(input: {
   readonly threads: readonly AnnotationThread[]
-  readonly suggestions: WorkItemView['elementSuggestions']
+  readonly suggestions: DocumentView['elementSuggestions']
   readonly elementsById: ReadonlyMap<string, CanvasElement>
   readonly threadGroups: ReadonlyMap<string, AnnotationThread[]>
   readonly openThreadCount?: number
@@ -1000,11 +1000,11 @@ function useCanvasController(props: CanvasViewProps) {
         }
       }
     } catch (reason) {
-      if (reason instanceof WorkItemError && reason.code === 'no_change') {
+      if (reason instanceof DocumentError && reason.code === 'no_change') {
         dirtyRef.current = false
         setDirty(false)
       } else {
-        setSaveError(workItemErrorText(reason))
+        setSaveError(documentErrorText(reason))
       }
     } finally {
       savingRef.current = false
@@ -1139,7 +1139,7 @@ function useCanvasController(props: CanvasViewProps) {
       },
       (reason: unknown) => {
         setAnnotationBusy(false)
-        setAnnotationError(workItemErrorText(reason))
+        setAnnotationError(documentErrorText(reason))
       },
     )
   }
@@ -1155,7 +1155,7 @@ function useCanvasController(props: CanvasViewProps) {
       },
       (reason: unknown) => {
         setBusySuggestionId(null)
-        setSaveError(workItemErrorText(reason))
+        setSaveError(documentErrorText(reason))
       },
     )
   }
@@ -1170,7 +1170,7 @@ function useCanvasController(props: CanvasViewProps) {
       const sceneElements = api.getSceneElements()
       const appState = api.getAppState()
       const files = api.getFiles()
-      const baseName = item.path.replace(/^.*\//, '').replace(/\.excalidraw$/i, '') || item.workItemId
+      const baseName = item.path.replace(/^.*\//, '').replace(/\.excalidraw$/i, '') || item.documentId
       if (kind === 'png') {
         const blob = await loaded.exportToBlob({
           elements: sceneElements,
@@ -1198,7 +1198,7 @@ function useCanvasController(props: CanvasViewProps) {
         URL.revokeObjectURL(url)
       }
     } catch (reason: unknown) {
-      setSaveError(workItemErrorText(reason))
+      setSaveError(documentErrorText(reason))
     } finally {
       setExportBusy(false)
     }
@@ -1533,7 +1533,7 @@ function CanvasExportControl({
 }
 
 interface CanvasHeaderProps {
-  readonly item: WorkItemView['item']
+  readonly item: DocumentView['item']
   readonly mode: 'view' | 'edit'
   readonly ready: boolean
   readonly loaded: boolean
@@ -1542,7 +1542,7 @@ interface CanvasHeaderProps {
   readonly confirmed: boolean
   readonly confirming: boolean
   readonly confirmError: string | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly onBack: (() => void) | null
   readonly onConfirm: (() => void) | null
   readonly onChooseMode: (next: 'view' | 'edit') => void
@@ -1567,13 +1567,13 @@ function CanvasHeader(props: CanvasHeaderProps): ReactElement {
           </svg>
         </button>
         <h1 className="cwl-canvas-title">{props.item.title}</h1>
-        <span className="cwl-canvas-path" data-testid="work-item-path">{props.item.path}</span>
+        <span className="cwl-canvas-path" data-testid="document-path">{props.item.path}</span>
         <span className="cwl-canvas-head-tools">
           <CanvasModeSwitch mode={props.mode} onChooseMode={props.onChooseMode} />
           <Button
             variant="secondary"
             className="cwl-canvas-head-btn cwl-canvas-confirm-btn"
-            testId="work-item-confirm"
+            testId="document-confirm"
             disabled={props.actions === null || props.confirmed || props.confirming || props.onConfirm === null}
             onClick={() => props.onConfirm?.()}
           >
@@ -1590,7 +1590,7 @@ function CanvasHeader(props: CanvasHeaderProps): ReactElement {
         </span>
       </header>
       {props.confirmError === null ? null : (
-        <p className="cwl-work-item-error" role="alert" data-testid="work-item-error">{props.confirmError}</p>
+        <p className="cwl-document-error" role="alert" data-testid="document-error">{props.confirmError}</p>
       )}
     </>
   )
@@ -1717,7 +1717,7 @@ function CanvasDrawingToolbar({ activeTool, onSelectTool }: CanvasDrawingToolbar
 
 interface CanvasStylePanelProps {
   readonly selectedElement: CanvasElement
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly onUpdateStyle: (patch: Record<string, unknown>) => void
   readonly onAnnotate: () => void
 }
@@ -1993,7 +1993,7 @@ function CanvasThreadDots({
 
 interface CanvasElementDetailProps {
   readonly selectedElement: CanvasElement
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly onAnnotate: () => void
 }
 
@@ -2088,7 +2088,7 @@ function CanvasAnnotationCompose({
 interface CanvasThreadsPanelProps {
   readonly elementId: string
   readonly threads: readonly AnnotationThread[]
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
   readonly onClose: () => void
 }
@@ -2160,7 +2160,7 @@ interface CanvasStageProps {
   readonly activeTool: CanvasTool
   readonly onSelectTool: (tool: CanvasTool) => void
   readonly selectedElement: CanvasElement | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly onUpdateStyle: (patch: Record<string, unknown>) => void
   readonly onAnnotate: () => void
   readonly viewport: CanvasViewport
@@ -2296,12 +2296,12 @@ interface CanvasSidebarProps {
   readonly threadCount: number
   readonly ready: boolean
   readonly activeThreads: readonly AnnotationThread[]
-  readonly openSuggestions: WorkItemView['elementSuggestions']
-  readonly staleSuggestions: WorkItemView['elementSuggestions']
+  readonly openSuggestions: DocumentView['elementSuggestions']
+  readonly staleSuggestions: DocumentView['elementSuggestions']
   readonly staleThreads: readonly AnnotationThread[]
   readonly openElementId: string | null
   readonly firstUnresolvedThreadId: string | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly taskTitle: string | null
   readonly utcOffsetMinutes: number
   readonly hoveredSuggestionId: string | null
@@ -2327,7 +2327,7 @@ function CanvasSidebarTabs(props: {
         role="tab"
         variant="ghost"
         className="cwl-canvas-side-tab"
-        testId="work-item-thread-count"
+        testId="document-thread-count"
         ariaSelected={props.sideTab === 'annotations'}
         onClick={() => props.onSelectTab('annotations')}
       >
@@ -2375,7 +2375,7 @@ function CanvasActiveThreads(props: {
   readonly activeThreads: readonly AnnotationThread[]
   readonly openElementId: string | null
   readonly firstUnresolvedThreadId: string | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly onLocateElements: (elementIds: readonly string[]) => void
 }): ReactElement {
   return (
@@ -2407,7 +2407,7 @@ function CanvasSuggestionCard(props: {
   readonly utcOffsetMinutes: number
   readonly hovered: boolean
   readonly ready: boolean
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly busy: boolean
   readonly dirty: boolean
   readonly saving: boolean
@@ -2478,13 +2478,13 @@ function CanvasSuggestionCard(props: {
 }
 
 function CanvasSuggestionList(props: {
-  readonly openSuggestions: WorkItemView['elementSuggestions']
-  readonly staleSuggestions: WorkItemView['elementSuggestions']
+  readonly openSuggestions: DocumentView['elementSuggestions']
+  readonly staleSuggestions: DocumentView['elementSuggestions']
   readonly taskTitle: string | null
   readonly utcOffsetMinutes: number
   readonly hoveredSuggestionId: string | null
   readonly ready: boolean
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly busySuggestionId: string | null
   readonly dirty: boolean
   readonly saving: boolean
@@ -2517,7 +2517,7 @@ function CanvasSuggestionList(props: {
 
 function CanvasStaleThreads(props: {
   readonly staleThreads: readonly AnnotationThread[]
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
 }): ReactElement {
   return (
@@ -2537,12 +2537,12 @@ function CanvasStaleThreads(props: {
 
 function CanvasAnnotationsPanel(props: {
   readonly activeThreads: readonly AnnotationThread[]
-  readonly openSuggestions: WorkItemView['elementSuggestions']
-  readonly staleSuggestions: WorkItemView['elementSuggestions']
+  readonly openSuggestions: DocumentView['elementSuggestions']
+  readonly staleSuggestions: DocumentView['elementSuggestions']
   readonly staleThreads: readonly AnnotationThread[]
   readonly openElementId: string | null
   readonly firstUnresolvedThreadId: string | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly taskTitle: string | null
   readonly utcOffsetMinutes: number
   readonly hoveredSuggestionId: string | null
@@ -2609,7 +2609,7 @@ function CanvasSidebarFooter(props: {
   return (
     <footer className="cwl-canvas-side-foot">
       <span>
-        {props.saving ? '保存中…' : props.dirty ? '未保存' : '已保存'} · <span data-testid="work-item-revision">r{props.revision}</span> · 实时
+        {props.saving ? '保存中…' : props.dirty ? '未保存' : '已保存'} · <span data-testid="document-revision">r{props.revision}</span> · 实时
       </span>
       <span>导出的 PNG / SVG 进 Artifact 工作室</span>
     </footer>
@@ -2660,7 +2660,7 @@ function CanvasThread({
   utcOffsetMinutes,
 }: {
   readonly thread: AnnotationThread
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
 }): ReactElement {
   const [reply, setReply] = useState('')
@@ -2676,7 +2676,7 @@ function CanvasThread({
       () => setBusy(false),
       (reason: unknown) => {
         setBusy(false)
-        setError(workItemErrorText(reason))
+        setError(documentErrorText(reason))
       },
     )
   }
@@ -2761,7 +2761,7 @@ function hasReplyContent(reply: string, attachments: ReturnType<typeof useAttach
   return !attachments.reading && (reply.trim() !== '' || attachments.list.length > 0)
 }
 
-function sidebarThreadAuthor(thread: AnnotationThread): WorkItemAuthor {
+function sidebarThreadAuthor(thread: AnnotationThread): DocumentAuthor {
   return thread.comments[0]?.author ?? 'user'
 }
 
@@ -2870,7 +2870,7 @@ function SidebarThreadCard({
 }: {
   readonly thread: AnnotationThread
   readonly active: boolean
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly onSelect: () => void
 }): ReactElement {
   const [reply, setReply] = useState('')
@@ -2889,7 +2889,7 @@ function SidebarThreadCard({
       () => setBusy(false),
       (reason: unknown) => {
         setBusy(false)
-        setError(workItemErrorText(reason))
+        setError(documentErrorText(reason))
       },
     )
   }

@@ -1,5 +1,5 @@
 /**
- * 新工具的参数与结果。P0 定了四个；P5 加第五个 cowork_work_item（2026-12-06 用户定：主题对工作项的操作单独成工具，
+ * 新工具的参数与结果。P0 定了四个；P5 加第五个 cowork_document（2026-12-06 用户定：主题对工作项的操作单独成工具，
  * 不借 cowork_task_report；lab 里不受 dsh-cowork KI-49「新增 ≤ 5 个」的限制，迁回时再调整那条规则）。同类动作仍用 action 合并。
  *
  * | 工具                | 调用者           | 作用 |
@@ -8,7 +8,7 @@
  * | cowork_plan_submit  | planner 子代理   | 提交计划或补丁（插件校验后入库） |
  * | cowork_task_report  | topic            | 统一上报：progress / done / blocked / question / conflict / replan-request |
  * | cowork_message      | master           | 向主题发 answer / steer / cancel |
- * | cowork_work_item    | topic            | 对工作项：suggest（建议模式提交修改）/ reply（回复批注），P5；suggest_elements（画布按元素建议），P6 |
+ * | cowork_document    | topic            | 对工作项：suggest（建议模式提交修改）/ reply（回复批注），P5；suggest_elements（画布按元素建议），P6 |
  *
  * 工具入口按调用者的 delegationDepth 加门禁：子代理（depth ≥ 1）只能调用
  * cowork_plan_submit，堵住子代理经 cowork_project_init takeOver 抢走 master 的漏洞。
@@ -31,12 +31,12 @@ import type {
   TaskId,
   TaskStatus,
   TopicId,
-  WorkItemId,
+  DocumentId,
 } from './model.ts'
 import type { PlanDraft, PlanIssue, PlanPatch } from './patch.ts'
-import type { ElementChange, TextAnchor } from './work-item.ts'
+import type { ElementChange, TextAnchor } from './document.ts'
 
-export const TOOL_NAMES = ['cowork_plan', 'cowork_plan_submit', 'cowork_task_report', 'cowork_message', 'cowork_work_item'] as const
+export const TOOL_NAMES = ['cowork_plan', 'cowork_plan_submit', 'cowork_task_report', 'cowork_message', 'cowork_document'] as const
 export type ToolName = (typeof TOOL_NAMES)[number]
 
 /** 调用者身份，由宿主适配器从工具调用上下文得出。 */
@@ -56,7 +56,7 @@ export const TOOL_ACCESS: Readonly<Record<ToolName, { readonly roles: readonly T
     cowork_plan_submit: { roles: ['subagent'], maxDepth: 1 },
     cowork_task_report: { roles: ['topic'], maxDepth: 0 },
     cowork_message: { roles: ['master'], maxDepth: 0 },
-    cowork_work_item: { roles: ['topic'], maxDepth: 0 },
+    cowork_document: { roles: ['topic'], maxDepth: 0 },
   })
 
 // ---------------------------------------------------------------------------
@@ -241,11 +241,11 @@ export interface CoworkMessageResult {
 export const VERBATIM_USER_MARK = '【用户原话转发】'
 
 // ---------------------------------------------------------------------------
-// cowork_work_item（topic，P5）
+// cowork_document（topic，P5）
 // ---------------------------------------------------------------------------
 
 /** 一次 suggest 最多带的建议数。 */
-export const WORK_ITEM_SUGGEST_MAX = 20
+export const DOCUMENT_SUGGEST_MAX = 20
 
 /** 一条建议：锚点（主题读到的文档版本里的原文 + 上下文 + 行号）+ 替换文本。 */
 export interface SuggestionDraft {
@@ -259,10 +259,10 @@ export interface SuggestionDraft {
 }
 
 /** 一次 suggest_elements 最多带的元素修改数（P6）。 */
-export const WORK_ITEM_ELEMENT_CHANGES_MAX = 50
+export const DOCUMENT_ELEMENT_CHANGES_MAX = 50
 
-export type CoworkWorkItemParams =
-  | { readonly action: 'suggest'; readonly workItemId: WorkItemId; readonly suggestions: readonly SuggestionDraft[] }
+export type CoworkDocumentParams =
+  | { readonly action: 'suggest'; readonly documentId: DocumentId; readonly suggestions: readonly SuggestionDraft[] }
   | { readonly action: 'reply'; readonly threadId: string; readonly body: string }
   /**
    * P6：画布按元素提一条建议（一组元素修改，用户整体接受或拒绝）。
@@ -270,14 +270,14 @@ export type CoworkWorkItemParams =
    */
   | {
       readonly action: 'suggest_elements'
-      readonly workItemId: WorkItemId
+      readonly documentId: DocumentId
       readonly changes: readonly ElementChange[]
       readonly rationale: string
       readonly threadId: string | null
     }
 
-/** 单条被拒的原因；与核心 WorkItemError 的代码同名，另加 not_permitted、too_many。 */
-export const WORK_ITEM_TOOL_ERRORS = [
+/** 单条被拒的原因；与核心 DocumentError 的代码同名，另加 not_permitted、too_many。 */
+export const DOCUMENT_TOOL_ERRORS = [
   'not_permitted',
   'too_many',
   'unknown_item',
@@ -293,9 +293,9 @@ export const WORK_ITEM_TOOL_ERRORS = [
   'duplicate_element',
   'stale_element',
 ] as const
-export type WorkItemToolError = (typeof WORK_ITEM_TOOL_ERRORS)[number]
+export type DocumentToolError = (typeof DOCUMENT_TOOL_ERRORS)[number]
 
-export interface CoworkWorkItemResult {
+export interface CoworkDocumentResult {
   /** 全部成功为 true；有任一条被拒为 false（其余照收）。 */
   readonly ok: boolean
   /** suggest：每条建议一项，按参数顺序；reply、suggest_elements：一项（index 0）。 */
@@ -303,7 +303,7 @@ export interface CoworkWorkItemResult {
     readonly index: number
     /** suggest / suggest_elements 成功时的 suggestionId，reply 成功时的 commentId；被拒为 null。 */
     readonly id: string | null
-    readonly error: WorkItemToolError | null
+    readonly error: DocumentToolError | null
   }[]
   /** ≤ 600 字符。 */
   readonly summary: string

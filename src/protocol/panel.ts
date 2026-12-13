@@ -23,16 +23,16 @@ import type {
   SessionId,
   Task,
   TaskId,
-  WorkItemId,
+  DocumentId,
 } from './model.ts'
 import type { DomainEvent } from './events.ts'
 import type { PatchProposal } from './patch.ts'
-import type { DocumentSummary, DocumentView, NotificationsView, PlanTimeline, ProjectMemoryView, RuntimeView } from './observe.ts'
+import type { GeneratedDocSummary, GeneratedDocView, NotificationsView, PlanTimeline, ProjectMemoryView, RuntimeView } from './observe.ts'
 import type { ActivityCategory, ExportFormat, LibraryItem, StudioAsset, StudioAssetRole, StudioEntry, StudioTarget } from './studio.ts'
-import type { CommentAttachmentInput, ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
+import type { CommentAttachmentInput, ElementAnchor, TextAnchor, DocumentView } from './document.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）；1.10.0：收件箱权限审批条目与处理结果；1.11.0：评审结果事件；1.12.0：批注附件。 */
-export const PROTOCOL_VERSION = '1.12.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）；1.10.0：收件箱权限审批条目与处理结果；1.11.0：评审结果事件；1.12.0：批注附件；2.0.0：work item 改名为 document，只读文档改名为 generated doc（P8）。 */
+export const PROTOCOL_VERSION = '2.0.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。
@@ -162,8 +162,8 @@ export interface PanelRoutes {
     readonly response: { readonly ok: boolean; readonly rev: number }
   }
   /** P4：工作项在宿主右侧栏标签里打开时读一次，之后靠 SSE 的工作项事件折叠。 */
-  'GET /work-items/:workItemId': { readonly query: { readonly sessionId: SessionId }; readonly response: WorkItemView }
-  'POST /work-items/:workItemId/annotations': {
+  'GET /documents/:documentId': { readonly query: { readonly sessionId: SessionId }; readonly response: DocumentView }
+  'POST /documents/:documentId/annotations': {
     readonly body: {
       readonly sessionId: SessionId
       readonly anchor: TextAnchor
@@ -190,7 +190,7 @@ export interface PanelRoutes {
     readonly response: { readonly revision: number }
   }
   /** 用户在编辑态保存（块内编辑）；baseRevision 不是当前版本时拒绝。 */
-  'POST /work-items/:workItemId/revise': {
+  'POST /documents/:documentId/revise': {
     readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
     readonly response: { readonly revision: number }
   }
@@ -214,7 +214,7 @@ export interface PanelRoutes {
     readonly response: { readonly ok: boolean }
   }
   /** 1.9.0：图表 / 画布的当前版导出进工作室（规则见 src/core/studio-export.ts）。role 缺省 output。 */
-  'POST /work-items/:workItemId/export': {
+  'POST /documents/:documentId/export': {
     readonly body: { readonly sessionId: SessionId; readonly format: ExportFormat; readonly role?: StudioAssetRole }
     readonly response: { readonly assetId: string }
   }
@@ -226,7 +226,7 @@ export interface PanelRoutes {
     readonly response: { readonly ok: boolean }
   }
   /** P6 补充：工作项标签上的「确认」；revision 不是当前版本时拒绝。 */
-  'POST /work-items/:workItemId/confirm': {
+  'POST /documents/:documentId/confirm': {
     readonly body: { readonly sessionId: SessionId; readonly revision: number }
     readonly response: { readonly ok: boolean }
   }
@@ -234,12 +234,12 @@ export interface PanelRoutes {
    * P7（1.1.0）：图表「转为画布」。Mermaid → Excalidraw 在面板里换算，text 是 Excalidraw 场景 JSON；
    * baseRevision 不是图表当前版本时拒绝。回新建的 canvas 工作项 id。
    */
-  'POST /work-items/:workItemId/convert-to-canvas': {
+  'POST /documents/:documentId/convert-to-canvas': {
     readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
-    readonly response: { readonly workItemId: WorkItemId }
+    readonly response: { readonly documentId: DocumentId }
   }
   /** P6：在图表或画布上点元素批注。 */
-  'POST /work-items/:workItemId/element-annotations': {
+  'POST /documents/:documentId/element-annotations': {
     readonly body: { readonly sessionId: SessionId; readonly element: ElementAnchor; readonly body: string; readonly attachments?: readonly CommentAttachmentInput[] }
     readonly response: { readonly threadId: string }
   }
@@ -247,7 +247,7 @@ export interface PanelRoutes {
    * P6：画布保存。baseRevision 落后时按元素三方合并（基准 = baseRevision 的场景），不拒绝；
    * 两边都改了的元素取用户这边，id 列进 conflicts。mergedFrom 是合并用的基准版本，没合并为 null。
    */
-  'POST /work-items/:workItemId/revise-canvas': {
+  'POST /documents/:documentId/revise-canvas': {
     readonly body: { readonly sessionId: SessionId; readonly baseRevision: number; readonly text: string }
     readonly response: { readonly revision: number; readonly mergedFrom: number | null; readonly conflicts: readonly string[] }
   }
@@ -300,11 +300,11 @@ export interface PanelRoutes {
     readonly response: { readonly ok: boolean; readonly readUpToSeq: number }
   }
   /** P8（1.8.0）：只读文档列表（计划全文、补丁差异、任务契约、交接），按 at 降序；可按 planId、taskId、kind 过滤。 */
-  'GET /documents': {
+  'GET /generated-docs': {
     readonly query: { readonly sessionId: SessionId; readonly planId?: PlanId; readonly taskId?: TaskId; readonly kind?: string }
-    readonly response: { readonly documents: readonly DocumentSummary[] }
+    readonly response: { readonly docs: readonly GeneratedDocSummary[] }
   }
-  'GET /documents/:docId': { readonly query: { readonly sessionId: SessionId }; readonly response: DocumentView }
+  'GET /generated-docs/:docId': { readonly query: { readonly sessionId: SessionId }; readonly response: GeneratedDocView }
   'GET /events': {
     readonly query: { readonly sessionId: SessionId; readonly after?: number }
     /** text/event-stream，每条 data 是一个 {@link PanelStreamEvent}。 */

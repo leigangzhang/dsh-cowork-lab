@@ -2,7 +2,7 @@
  * ?demo=design（Antigravity 第 0 步 foundation）：按设计稿 13 块画板构造的演示数据。
  *
  * 与 ?demo=live 走完全相同的核心与事件（createMemoryPorts + createPlanStore + createOrchestrator +
- * createReconciler + createInboxResolver + createPatchCommands + createDecisions + createWorkItemCommands +
+ * createReconciler + createInboxResolver + createPatchCommands + createDecisions + createDocumentCommands +
  * createStudioCommands），不绕过协议；时钟固定在设计稿的 19:24（UTC+8，2026-12-10T11:24:00.000Z）。
  *
  * 计划 v2「导出功能」：
@@ -30,10 +30,10 @@ import {
   createRunParamsCommand,
   createSessionObserver,
   createStudioCommands,
-  createWorkItemCommands,
+  createDocumentCommands,
   effectiveRunParams,
   EMPTY_STUDIO_ASSETS,
-  EMPTY_WORK_ITEMS,
+  EMPTY_DOCUMENTS,
   handleCoworkPlan,
   InterjectionError,
   notificationsView,
@@ -44,16 +44,16 @@ import {
   projectRunParamsDefaults,
   projectReviews,
   projectStudioAssets,
-  projectWorkItems,
+  projectDocuments,
   runParamChanges,
   runtimeView,
   serializeCanvasScene,
   studioEntries,
-  workItemView,
+  documentView,
   type InboxResolver,
   type PatchCommands,
   type PlanStore,
-  type WorkItemProjection,
+  type DocumentProjection,
 } from '../../../src/core/index.ts'
 import {
   DEFAULT_RUN_PARAMS,
@@ -80,9 +80,9 @@ import {
   type Suggestion,
   type TaskDraft,
   type ToolCaller,
-  type WorkItem,
-  type WorkItemId,
-  type WorkItemView,
+  type Document,
+  type DocumentId,
+  type DocumentView,
 } from '../../../src/protocol/index.ts'
 import type { SimulatedEventStream } from '../host/host-sim.ts'
 import { MemoryTopicDirectory } from '../host/memory-topics.ts'
@@ -103,9 +103,9 @@ function atLocal(hh: number, mm: number, day = 10): IsoTime {
   return `2026-12-${String(day).padStart(2, '0')}T${hhStr}:${mmStr}:00.000Z`
 }
 
-const W1_ID: WorkItemId = 'W1'
-const W2_ID: WorkItemId = 'W2'
-const W3_ID: WorkItemId = 'W3'
+const W1_ID: DocumentId = 'W1'
+const W2_ID: DocumentId = 'W2'
+const W3_ID: DocumentId = 'W3'
 
 /**
  * Studio.dc.html 右半边默认可见的 7 条活动（420×776，下面还有「更早 9 条」）。
@@ -117,7 +117,7 @@ const W3_ID: WorkItemId = 'W3'
 const DESIGN_ACTIVITY: readonly ActivityEntry[] = [
   { seq: 1006, at: atLocal(19, 24), category: 'plan', label: '计划 · L2', text: '补丁 v3 已生成，等你审核', detail: '规划器', planId: PLAN_ID, taskId: null, target: { kind: 'inbox', itemId: 'I3' } },
   { seq: 1005, at: atLocal(19, 21), category: 'plan', label: '计划 · 裁决', text: 'schema.ts 冲突按排序处理', detail: '你 · 收件箱', planId: PLAN_ID, taskId: null, target: null },
-  { seq: 1004, at: atLocal(19, 18), category: 'asset', label: '资料 · 报告', text: '评审报告：T2 export API · pass', detail: 'reviewer 子代理', planId: PLAN_ID, taskId: 'T2', target: { kind: 'work-item', workItemId: W2_ID } },
+  { seq: 1004, at: atLocal(19, 18), category: 'asset', label: '资料 · 报告', text: '评审报告：T2 export API · pass', detail: 'reviewer 子代理', planId: PLAN_ID, taskId: 'T2', target: { kind: 'document', documentId: W2_ID } },
   { seq: 1003, at: atLocal(19, 5), category: 'rule', label: '规则', text: 'r2 生效，送达 2/2 个在跑会话', detail: '你 · 主会话 · 项目记忆', planId: PLAN_ID, taskId: null, target: null },
   { seq: 1002, at: atLocal(18, 58), category: 'merge', label: '合并', text: '导出 API 合入 main · a1c9e02', detail: '主题「导出 API」· 按许可自行合并', planId: PLAN_ID, taskId: 'T1', target: null },
   { seq: 1001, at: atLocal(18, 52), category: 'plan', label: '计划 · L1 自动', text: 'T3 并入 T2', detail: '调度器', planId: PLAN_ID, taskId: null, target: null },
@@ -822,7 +822,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     ports,
     store,
     newDecisionId: () => `D${++decisionSeq}`,
-    newWorkItemId: () => `DW${decisionSeq}`,
+    newDocumentId: () => `DW${decisionSeq}`,
     utcOffsetMinutes: DEFAULT_RUN_PARAMS.utcOffsetMinutes,
   })
   const reconciler = createReconciler({ projectId: PROJECT_ID, ports, store, newInboxItemId })
@@ -874,12 +874,12 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
   let commentSeq = 0
   let suggestionSeq = 0
   let assetSeq = 0
-  const readWorkItems = async (): Promise<WorkItemProjection> => projectWorkItems(
-    EMPTY_WORK_ITEMS,
+  const readDocuments = async (): Promise<DocumentProjection> => projectDocuments(
+    EMPTY_DOCUMENTS,
     await ports.events.read(),
   )
 
-  const resolveSession = async (item: WorkItem): Promise<SessionId | null> => {
+  const resolveSession = async (item: Document): Promise<SessionId | null> => {
     const projection = await store.snapshot()
     const candidates = [...projection.assignments.values()].filter(
       (assignment) => assignment.taskId === item.taskId && assignment.sessionId !== null,
@@ -894,7 +894,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     return pool.at(-1)?.sessionId ?? null
   }
 
-  const workItems = createWorkItemCommands({
+  const documents = createDocumentCommands({
     projectId: PROJECT_ID,
     ports,
     newThreadId: () => `TH${++threadSeq}`,
@@ -928,17 +928,17 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     ports.sessions.sessions.set(sessionId, { ...session, ...patch })
   }
 
-  const linkWorkItem = async (taskId: string, workItem: WorkItem): Promise<void> => {
+  const linkDocument = async (taskId: string, doc: Document): Promise<void> => {
     const snap = await store.snapshot()
     if (!snap.tasks.has(taskId)) throw new Error(`design 种子任务不存在：${taskId}`)
     const now = ports.clock.now()
-    // plan-projection.ts 会在 workitem.created 时自动绑定 task.workItemId，不增加 plan.rev。
+    // plan-projection.ts 会在 document.created 时自动绑定 task.documentId，不增加 plan.rev。
     const created = await ports.events.append([{
       at: now,
       projectId: PROJECT_ID,
-      type: 'workitem.created',
+      type: 'document.created',
       actor: 'topic',
-      payload: { item: workItem },
+      payload: { item: doc },
     }])
     for (const event of created) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
@@ -1488,7 +1488,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     await memoryCommands.addConvention({ text: '计划补丁先提案，批准后再应用', paths: [] })
   }
 
-  const seedWorkItemDocs = async (t2: SeedDispatch, t4: SeedDispatch): Promise<{ itemNow: IsoTime; isEditScene: boolean }> => {
+  const seedDocumentDocs = async (t2: SeedDispatch, t4: SeedDispatch): Promise<{ itemNow: IsoTime; isEditScene: boolean }> => {
     // 19:12 看门狗复查（T5 询问 10 分钟无回应 → suspect 进收件箱，12 分钟前）+ 创建 3 个工作项及批注建议
     ports.clock.set(atLocal(19, 12))
     updateSession(t2.sessionId, { running: true, totalTokens: 280_000, contextTokens: 150_000, contextWindow: 350_000, lastEventAt: atLocal(19, 12) })
@@ -1508,8 +1508,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     const w3At = studioScene ? atLocal(18, 1) : itemNow
     const isEditScene = designScene() === 'work-item-edit'
     const w1Text = isEditScene ? W1_EDIT_DOC : W1_DOC
-    await linkWorkItem('T5', {
-      workItemId: W1_ID,
+    await linkDocument('T5', {
+      documentId: W1_ID,
       planId: PLAN_ID,
       taskId: 'T5',
       title: isEditScene ? '导出功能使用说明' : '导出文档',
@@ -1523,16 +1523,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     // 设计稿的状态行是 r14：正文不变，只把修订号推到 14，后面批注的锚点按这个版本记。
     if (studioScene) ports.clock.set(w1At)
     for (let revision = 2; revision <= 14; revision++) {
-      await workItems.revise({
-        workItemId: W1_ID,
+      await documents.revise({
+        documentId: W1_ID,
         baseRevision: revision - 1,
         text: revision % 2 === 0 ? `${w1Text}\n` : w1Text,
         source: 'user',
       })
     }
     if (studioScene) ports.clock.set(itemNow)
-    await linkWorkItem('T2', {
-      workItemId: W2_ID,
+    await linkDocument('T2', {
+      documentId: W2_ID,
       planId: PLAN_ID,
       taskId: 'T2',
       title: '导出流程图',
@@ -1545,16 +1545,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     })
     if (studioScene) ports.clock.set(w2At)
     for (let rev = 2; rev <= W2_REVISION; rev++) {
-      await workItems.revise({
-        workItemId: W2_ID,
+      await documents.revise({
+        documentId: W2_ID,
         baseRevision: rev - 1,
         text: W2_DIAGRAM_REVISIONS[rev - 1]!,
         source: 'user',
       })
     }
     if (studioScene) ports.clock.set(itemNow)
-    await linkWorkItem('T4', {
-      workItemId: W3_ID,
+    await linkDocument('T4', {
+      documentId: W3_ID,
       planId: PLAN_ID,
       taskId: 'T4',
       title: '导出对话框草图',
@@ -1566,8 +1566,8 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       updatedAt: w3At,
     })
     if (studioScene) {
-      await linkWorkItem('T1', {
-        workItemId: 'W4',
+      await linkDocument('T1', {
+        documentId: 'W4',
         planId: PLAN_ID,
         taskId: 'T1',
         title: 'schema 扩展说明',
@@ -1588,16 +1588,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       const bomAt = W1_EDIT_DOC.indexOf(W1_QUOTE_BOM)
       const mailAt = W1_EDIT_DOC.indexOf(W1_QUOTE_MAIL)
       const resolvedAt = W1_EDIT_DOC.indexOf('超过 10 万行时分批导出')
-      const { threadId: doneThread } = await workItems.addAnnotation({
-        workItemId: W1_ID,
+      const { threadId: doneThread } = await documents.addAnnotation({
+        documentId: W1_ID,
         anchor: anchorFromRange(W1_EDIT_DOC, resolvedAt, resolvedAt + '超过 10 万行时分批导出'.length, 14),
         body: '补一下大文件分批导出的提示。',
         author: 'user',
       })
-      await workItems.resolveThread({ threadId: doneThread, resolved: true })
+      await documents.resolveThread({ threadId: doneThread, resolved: true })
       ports.clock.set(atLocal(19, 28))
-      await workItems.propose({
-        workItemId: W1_ID,
+      await documents.propose({
+        documentId: W1_ID,
         anchor: anchorFromRange(W1_EDIT_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
         replacement: '站内通知',
         author: 'topic',
@@ -1605,14 +1605,14 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         rationale: '「邮件」改为「站内通知」：通知方式按产品规范统一。',
       })
       ports.clock.set(atLocal(19, 30))
-      const { threadId: w1Thread } = await workItems.addAnnotation({
-        workItemId: W1_ID,
+      const { threadId: w1Thread } = await documents.addAnnotation({
+        documentId: W1_ID,
         anchor: anchorFromRange(W1_EDIT_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
         body: '为什么要带 BOM？在表格下补一句说明。',
         author: 'user',
       })
       ports.clock.set(atLocal(19, 31))
-      await workItems.reply({
+      await documents.reply({
         threadId: w1Thread,
         body: 'Excel 打开中文 CSV 需要 BOM，否则会乱码。我在表格下加一句，正在修改。',
         author: 'topic',
@@ -1623,27 +1623,27 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       const bomAt = W1_DOC.indexOf(W1_QUOTE_BOM)
       const mailAt = W1_DOC.indexOf(W1_QUOTE_MAIL)
       const tableTailAt = W1_DOC.indexOf(W1_QUOTE_TABLE_TAIL)
-      const { threadId: w1Thread } = await workItems.addAnnotation({
-        workItemId: W1_ID,
+      const { threadId: w1Thread } = await documents.addAnnotation({
+        documentId: W1_ID,
         anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
         body: '为什么要带 BOM？补一句说明。',
         author: 'user',
       })
-      await workItems.reply({
+      await documents.reply({
         threadId: w1Thread,
         body: '已补充，见表格下方建议。',
         author: 'topic',
       })
-      await workItems.propose({
-        workItemId: W1_ID,
+      await documents.propose({
+        documentId: W1_ID,
         anchor: anchorFromRange(W1_DOC, tableTailAt, tableTailAt + W1_QUOTE_TABLE_TAIL.length, 14),
         replacement: `${W1_QUOTE_TABLE_TAIL}\n\n${BOM_NOTE}`,
         author: 'topic',
         threadId: w1Thread,
         rationale: '新增 BOM 说明',
       })
-      await workItems.propose({
-        workItemId: W1_ID,
+      await documents.propose({
+        documentId: W1_ID,
         anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
         replacement: '站内通知',
         author: 'topic',
@@ -1658,7 +1658,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     const diagSuggestAt = W2_DIAGRAM.indexOf(W2_SUGGEST_QUOTE)
     const diagSuggestion: Suggestion = {
       suggestionId: 'SG-design-diagram',
-      workItemId: W2_ID,
+      documentId: W2_ID,
       threadId: null,
       anchor: anchorFromRange(W2_DIAGRAM, diagSuggestAt, diagSuggestAt + W2_SUGGEST_QUOTE.length, W2_REVISION),
       replacement: 'D --> F[站内通知]\n  F --> G[完成]',
@@ -1680,7 +1680,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     const diagNodeAt = W2_DIAGRAM.indexOf('E[直接下载]')
     const diagThread: AnnotationThread = {
       threadId: 'TH-design-diagram',
-      workItemId: W2_ID,
+      documentId: W2_ID,
       anchor: anchorFromRange(W2_DIAGRAM, diagNodeAt, diagNodeAt + 'E[直接下载]'.length, W2_REVISION),
       element: { elementId: 'E', label: '节点 E · 直接下载', revision: W2_REVISION },
       anchorStatus: 'exact',
@@ -1709,7 +1709,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     // W3 画布元素批注 + 按元素建议
     const canvasSuggestion: ElementSuggestion = {
       suggestionId: 'SG-design-canvas',
-      workItemId: W3_ID,
+      documentId: W3_ID,
       threadId: null,
       changes: [
         { elementId: 'btn-export', baseVersion: 1, element: { ...BTN_EXPORT, backgroundColor: '#175cd3' } },
@@ -1732,7 +1732,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
 
     const canvasThread: AnnotationThread = {
       threadId: 'TH-design-canvas',
-      workItemId: W3_ID,
+      documentId: W3_ID,
       anchor: null,
       element: { elementId: 'filter-check', label: '元素 · 仅导出当前筛选', revision: 1 },
       anchorStatus: 'exact',
@@ -2139,7 +2139,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     await seedDecisions(t2, t4)
     await seedPolicyR2()
     await seedConventions()
-    const { itemNow, isEditScene } = await seedWorkItemDocs(t2, t4)
+    const { itemNow, isEditScene } = await seedDocumentDocs(t2, t4)
     await seedW1Annotations(itemNow, isEditScene)
     await seedDiagramAnnotations(itemNow)
     await seedCanvasAnnotations(itemNow)
@@ -2264,28 +2264,28 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       return runParams.setRunParams(planId, patch)
     },
 
-    workItems,
+    documents,
     studioCommands,
 
-    async workItem(workItemId) {
-      return workItemView(await readWorkItems(), workItemId)
+    async document(documentId) {
+      return documentView(await readDocuments(), documentId)
     },
 
-    async workItemsForTask(taskId) {
-      const projection = await readWorkItems()
+    async documentsForTask(taskId) {
+      const projection = await readDocuments()
       return [...projection.items.values()].filter((item) => item.taskId === taskId)
     },
 
-    async workItemViews() {
-      const projection = await readWorkItems()
-      const views: WorkItemView[] = []
+    async documentViews() {
+      const projection = await readDocuments()
+      const views: DocumentView[] = []
       for (const item of projection.items.values()) {
-        const view = workItemView(projection, item.workItemId)
+        const view = documentView(projection, item.documentId)
         if (view !== null) views.push(view)
       }
       return views.sort((left, right) => (
         Date.parse(right.item.updatedAt) - Date.parse(left.item.updatedAt)
-        || left.item.workItemId.localeCompare(right.item.workItemId)
+        || left.item.documentId.localeCompare(right.item.documentId)
       ))
     },
 
@@ -2293,11 +2293,11 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       const events = await ports.events.read()
       const plans = await store.snapshot()
       const assets = projectStudioAssets(EMPTY_STUDIO_ASSETS, events)
-      const workItemProjection = projectWorkItems(EMPTY_WORK_ITEMS, events)
-      const entries = studioEntries({ plans, workItems: workItemProjection, assets, decisions: projectDecisions(events), reviews: projectReviews(events) })
-      const views: WorkItemView[] = []
-      for (const item of workItemProjection.items.values()) {
-        const view = workItemView(workItemProjection, item.workItemId)
+      const documentProjection = projectDocuments(EMPTY_DOCUMENTS, events)
+      const entries = studioEntries({ plans, documents: documentProjection, assets, decisions: projectDecisions(events), reviews: projectReviews(events) })
+      const views: DocumentView[] = []
+      for (const item of documentProjection.items.values()) {
+        const view = documentView(documentProjection, item.documentId)
         if (view !== null) views.push(view)
       }
       return { assets, entries, views }
@@ -2308,7 +2308,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       const events = await ports.events.read()
       const entries = activityEntries(
         events,
-        { plans: await store.snapshot(), workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) },
+        { plans: await store.snapshot(), documents: projectDocuments(EMPTY_DOCUMENTS, events) },
       )
       return [
         ...entries.filter((entry) => entry.seq > seededSeq),

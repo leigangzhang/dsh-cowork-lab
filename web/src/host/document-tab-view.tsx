@@ -1,21 +1,21 @@
 /**
- * 宿主标签里的工作项加载器（T-0030）：把 useWorkItem 接到 WorkItemTab。
- * 放在 host/ 是因为它是模拟宿主的部分；面板侧的 WorkItemTab 保持纯展示、只吃 WorkItemView。
+ * 宿主标签里的工作项加载器（T-0030）：把 useDocument 接到 DocumentTab。
+ * 放在 host/ 是因为它是模拟宿主的部分；面板侧的 DocumentTab 保持纯展示、只吃 DocumentView。
  */
 import { useCallback, useMemo, type ReactElement } from 'react'
-import { DEFAULT_RUN_PARAMS, type Feature, type Task, type TopicView, type WorkItemId } from '../../../src/protocol/index.ts'
+import { DEFAULT_RUN_PARAMS, type Feature, type Task, type TopicView, type DocumentId } from '../../../src/protocol/index.ts'
 import { useLivePanel, type LiveCore, type LiveProjectionState } from '../panel/live.ts'
-import { useWorkItem } from '../panel/work-item-data.ts'
-import { WorkItemTab } from '../panel/work-item-tab.tsx'
-import { workItemActions } from '../panel/work-item-actions.ts'
-import { useWorkItemSummaries } from '../panel/work-item-list.tsx'
+import { useDocument } from '../panel/document-data.ts'
+import { DocumentTab } from '../panel/document-tab.tsx'
+import { documentActions } from '../panel/document-actions.ts'
+import { useDocumentSummaries } from '../panel/document-list.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import { openCoworkPanel, openWorkItem, type SimulatedEventStream } from './host-sim.ts'
+import { openCoworkPanel, openDocument, type SimulatedEventStream } from './host-sim.ts'
 
-export interface WorkItemTabHostProps {
+export interface DocumentTabHostProps {
   readonly live: LiveCore
   readonly stream: SimulatedEventStream
-  readonly workItemId: WorkItemId
+  readonly documentId: DocumentId
 }
 
 type PanelProjection = LiveProjectionState['projection']
@@ -46,22 +46,22 @@ function taskRefOf(task: Task | null): { readonly taskId: string; readonly title
   return task === null ? null : { taskId: task.taskId, title: task.title }
 }
 
-export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostProps): ReactElement {
-  const state = useWorkItem(live, workItemId, stream)
-  const actions = useMemo(() => workItemActions(live.workItems, workItemId), [live, workItemId])
+export function DocumentTabHost({ live, stream, documentId }: DocumentTabHostProps): ReactElement {
+  const state = useDocument(live, documentId, stream)
+  const actions = useMemo(() => documentActions(live.documents, documentId), [live, documentId])
   const panel = useLivePanel(stream, live)
-  const summaries = useWorkItemSummaries(live, panel.projection)
+  const summaries = useDocumentSummaries(live, panel.projection)
   // 正文里的图表链接：按路径找到对应工作项，在右侧栏开它的标签（与工作项列表同一入口）。
   const openPath = useCallback((path: string): void => {
     const hit = summaries?.find((entry) => entry.view.item.path === path)
-    if (hit !== undefined) openWorkItem(hit.view.item.workItemId, hit.view.item.title)
+    if (hit !== undefined) openDocument(hit.view.item.documentId, hit.view.item.title)
   }, [summaries])
   if (!state.loaded) {
-    return <p className="cwl-work-item-loading" data-testid="work-item-loading">正在读取文档…</p>
+    return <p className="cwl-document-loading" data-testid="document-loading">正在读取文档…</p>
   }
   if (state.view === null) {
     return (
-      <EmptyState className="cwl-empty" role="status" testId="work-item-missing">
+      <EmptyState className="cwl-empty" role="status" testId="document-missing">
         工作项不存在或已被删除。
       </EmptyState>
     )
@@ -71,14 +71,14 @@ export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostPro
   const topic = findTopic(panel.runtime, feature)
   const topicName = topic?.title ?? null
   return (
-    <WorkItemTab
+    <DocumentTab
       view={state.view}
       actions={actions}
       task={taskRefOf(task)}
       topicName={topicName}
       topicActive={isTopicActive(topic, task)}
       topicTitle={topicName}
-      onBack={() => openCoworkPanel('work-items')}
+      onBack={() => openCoworkPanel('documents')}
       utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes}
       onOpenPath={openPath}
     />

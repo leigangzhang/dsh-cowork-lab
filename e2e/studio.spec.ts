@@ -27,14 +27,14 @@ test('工作室：类别齐全、计数与代表卡片', async ({ page }) => {
   await expect(page.getByTestId('studio-category-all')).toContainText('8')
   await expect(page.getByTestId('studio-category-report')).toContainText('1')
   await expect(page.getByTestId('studio-category-decision')).toContainText('0')
-  await expect(page.getByTestId('studio-category-work-item')).toContainText('4')
+  await expect(page.getByTestId('studio-category-document')).toContainText('4')
   await expect(page.getByTestId('studio-category-output')).toContainText('1')
   await expect(page.getByTestId('studio-category-input')).toContainText('2')
 
-  await expect(page.getByTestId('studio-card-work-item:W1')).toContainText('列表视图设计')
-  await expect(page.getByTestId('studio-card-work-item:W1')).toContainText('工作项 · 文档')
-  await expect(page.getByTestId('studio-card-work-item:W2')).toContainText('图表')
-  await expect(page.getByTestId('studio-card-work-item:W3')).toContainText('画布')
+  await expect(page.getByTestId('studio-card-document:W1')).toContainText('列表视图设计')
+  await expect(page.getByTestId('studio-card-document:W1')).toContainText('工作项 · 文档')
+  await expect(page.getByTestId('studio-card-document:W2')).toContainText('图表')
+  await expect(page.getByTestId('studio-card-document:W3')).toContainText('画布')
   await expect(page.getByTestId('studio-card-report:PP1')).toContainText('报告 · 重规划')
   await expect(page.getByTestId('studio-card-output:SA1')).toContainText('输出 · HTML')
   await expect(page.getByTestId('studio-card-output:SA1')).toContainText('已关联会话')
@@ -51,7 +51,7 @@ test('工作室：类别筛选', async ({ page }) => {
   await expect(cards).toHaveCount(1)
   await expect(page.getByTestId('studio-card-report:PP1')).toBeVisible()
 
-  await page.getByTestId('studio-category-work-item').click()
+  await page.getByTestId('studio-category-document').click()
   await expect(cards).toHaveCount(4)
 
   await page.getByTestId('studio-category-output').click()
@@ -81,8 +81,8 @@ test('工作室：网格 / 列表切换', async ({ page }) => {
 test('工作室：文档与图表缩略图是渲染结果，不显示源码', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
-  await expect(page.getByTestId('studio-card-work-item:W1').locator('.cwl-studio-doc h1')).toBeVisible()
-  await expect(page.getByTestId('studio-card-work-item:W2').locator('.cwl-studio-diagram svg')).toBeVisible()
+  await expect(page.getByTestId('studio-card-document:W1').locator('.cwl-studio-doc h1')).toBeVisible()
+  await expect(page.getByTestId('studio-card-document:W2').locator('.cwl-studio-diagram svg')).toBeVisible()
   await expect(page.locator('.cwl-studio-md')).toHaveCount(0)
 })
 
@@ -156,13 +156,13 @@ test('工作室：拖文件进来登记为未绑定输入资料', async ({ page 
 test('工作室：点工作项在右侧栏打开工作项标签；打开来源切到计划并选中对应任务', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
-  await expect(page.getByTestId('studio-open-work-item:W1')).toHaveText('查看')
-  await expect(page.getByTestId('studio-source-work-item:W1')).toHaveText('打开来源')
-  await page.getByTestId('studio-source-work-item:W1').click()
+  await expect(page.getByTestId('studio-open-document:W1')).toHaveText('查看')
+  await expect(page.getByTestId('studio-source-document:W1')).toHaveText('打开来源')
+  await page.getByTestId('studio-source-document:W1').click()
   await expect(page.getByTestId('dag-detail')).toBeVisible()
   await expect(page.getByTestId('dag-detail')).toContainText('T4')
-  await page.getByTestId('studio-open-work-item:W1').click()
-  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveAttribute('aria-selected', 'true')
+  await page.getByTestId('studio-open-document:W1').click()
+  await expect(page.getByTestId('sidebar-tab-document:W1')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('annotated-document')).toBeVisible()
 })
 
@@ -221,7 +221,7 @@ test('工作室：空状态', async ({ page }) => {
   await openStudio(page, '&studio=empty')
   await expect(page.getByTestId('studio-empty')).toBeVisible()
   await expect(page.getByTestId('studio-empty')).toContainText('工作室里还没有条目')
-  await expect(page.getByTestId('studio-card-work-item:W1')).toHaveCount(0)
+  await expect(page.getByTestId('studio-card-document:W1')).toHaveCount(0)
 })
 
 test('资料编辑：改标题后卡片更新；没改动提示', async ({ page }) => {
@@ -275,7 +275,7 @@ test('工作室：决策记录类别（P7 第 8 项，&decisions=1）', async ({
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page, '&decisions=1')
   await expect(page.getByTestId('studio-category-decision')).toContainText('3')
-  await expect(page.getByTestId('studio-category-work-item')).toContainText('4')
+  await expect(page.getByTestId('studio-category-document')).toContainText('4')
   await page.getByTestId('studio-category-decision').click()
   const cards = page.locator('[data-testid^="studio-card-"]')
   await expect(cards).toHaveCount(3)
@@ -285,7 +285,7 @@ test('工作室：决策记录类别（P7 第 8 项，&decisions=1）', async ({
   await expect(page.getByTestId('studio-card-decision:D3')).toContainText('提案')
 
   await page.getByTestId('studio-open-decision:D1').first().click()
-  await expect(page.getByTestId('sidebar-tab-work-item:DW1')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('sidebar-tab-document:DW1')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('host-sidebar')).toContainText('.agents/notes/implemented/architecture/')
   await expect(page.getByTestId('host-sidebar')).toContainText('考虑过的替代方案')
 
@@ -302,7 +302,7 @@ test('工作室：决策记录类别（P7 第 8 项，&decisions=1）', async ({
   await expect(page.getByTestId('project-memory-decision-D2')).toContainText('已驳回')
   await expect(page.getByTestId('project-memory-decision-D2')).toContainText('功能')
   await page.getByTestId('project-memory-decision-open-D3').click()
-  await expect(page.getByTestId('sidebar-tab-work-item:DW3')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('sidebar-tab-document:DW3')).toHaveAttribute('aria-selected', 'true')
 })
 
 for (const theme of ['light', 'dark'] as const) {
@@ -311,7 +311,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize(viewport)
       await page.goto(`/?hb=0&demo=live&main=cowork&theme=${theme}`)
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
-      await expect(page.getByTestId('studio-card-work-item:W1')).toBeVisible()
+      await expect(page.getByTestId('studio-card-document:W1')).toBeVisible()
       await expect(page.getByTestId('studio-card-input:SA3')).toBeVisible()
       await page.mouse.move(0, 0)
       await expect(page).toHaveScreenshot(`studio-default-${theme}-${size}.png`, { fullPage: true })

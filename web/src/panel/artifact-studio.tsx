@@ -11,7 +11,7 @@
  *   报告「查看 / 打开来源」；决策「查看 / 项目记忆」；输出「预览 / 下载 / 删除」；
  *   输入「查看（链接为打开）/ 编辑 / 删除」。「+ 添加资料」表单，拖文件进来登记为未绑定输入资料
  *   （原型不存文件内容）。
- * - 工作项标签复用 host-sim 的 openWorkItem；报告切到右侧 Cowork 面板的计划 / 收件箱。
+ * - 工作项标签复用 host-sim 的 openDocument；报告切到右侧 Cowork 面板的计划 / 收件箱。
  */
 import {
   useEffect,
@@ -27,7 +27,7 @@ import { render as renderDiagram } from 'pele'
 import type {
   StudioAsset,
   StudioEntry,
-  WorkItemView,
+  DocumentView,
 } from '../../../src/protocol/index.ts'
 import {
   DEFAULT_RUN_PARAMS,
@@ -38,7 +38,7 @@ import {
   parseCanvasScene,
   StudioError,
 } from '../../../src/core/index.ts'
-import { openCoworkPanel, openWorkItem } from '../host/host-sim.ts'
+import { openCoworkPanel, openDocument } from '../host/host-sim.ts'
 import { AddAssetDialog } from './add-asset-dialog.tsx'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip, type ChipTone } from '../shared/ui/chip.tsx'
@@ -53,7 +53,7 @@ import { MarkdownText } from '../host/markdown-text.tsx'
 const CATEGORY_LABEL: Readonly<Record<StudioCategory, string>> = {
   report: '报告',
   decision: '决策记录',
-  'work-item': '工作项',
+  'document': '工作项',
   output: '输出',
   input: '输入',
 }
@@ -61,7 +61,7 @@ const CATEGORY_LABEL: Readonly<Record<StudioCategory, string>> = {
 const CATEGORY_TONE: Readonly<Record<StudioCategory, ChipTone>> = {
   report: 'accent',
   decision: 'model',
-  'work-item': 'neutral',
+  'document': 'neutral',
   output: 'ok',
   input: 'neutral',
 }
@@ -70,7 +70,7 @@ const CATEGORY_FILTERS = [
   { id: 'all', label: '全部' },
   { id: 'report', label: '报告' },
   { id: 'decision', label: '决策记录' },
-  { id: 'work-item', label: '工作项' },
+  { id: 'document', label: '工作项' },
   { id: 'output', label: '输出' },
   { id: 'input', label: '输入' },
 ] as const
@@ -104,14 +104,14 @@ function makeInert(element: HTMLDivElement | null): void {
   element?.setAttribute('inert', '')
 }
 
-function idPrefixOf(workItemId: string): string {
-  const safe = workItemId.replace(/[^A-Za-z0-9_-]/g, '')
+function idPrefixOf(documentId: string): string {
+  const safe = documentId.replace(/[^A-Za-z0-9_-]/g, '')
   return `cwl-studio-${safe === '' ? 'item' : safe}`
 }
 
 /** 整份能画就画整份；末尾有语法错误时画最长的有效前缀；都不行返回 null。 */
-function diagramThumbnail(text: string, workItemId: string): string | null {
-  const idPrefix = idPrefixOf(workItemId)
+function diagramThumbnail(text: string, documentId: string): string | null {
+  const idPrefix = idPrefixOf(documentId)
   try {
     return renderDiagram(text, { links: false, images: false, idPrefix }).svg
   } catch {
@@ -119,11 +119,11 @@ function diagramThumbnail(text: string, workItemId: string): string | null {
   }
 }
 
-function StudioThumbnail({ view }: { readonly view: WorkItemView }): ReactElement {
+function StudioThumbnail({ view }: { readonly view: DocumentView }): ReactElement {
   const { item } = view
   const diagram = useMemo(
-    () => (item.kind === 'diagram' ? diagramThumbnail(item.text, item.workItemId) : null),
-    [item.kind, item.text, item.workItemId],
+    () => (item.kind === 'diagram' ? diagramThumbnail(item.text, item.documentId) : null),
+    [item.kind, item.text, item.documentId],
   )
   const canvas = useMemo(() => {
     if (item.kind !== 'canvas') return null
@@ -207,10 +207,10 @@ function Thumbnail({
   asset,
 }: {
   readonly entry: StudioEntry
-  readonly view: WorkItemView | undefined
+  readonly view: DocumentView | undefined
   readonly asset: StudioAsset | undefined
 }): ReactElement {
-  if (entry.category === 'work-item') {
+  if (entry.category === 'document') {
     return view === undefined
       ? <span className="cwl-studio-file" data-tone="neutral">工作项</span>
       : <StudioThumbnail view={view} />
@@ -239,10 +239,10 @@ const ICON_PATHS = {
 /** 列表行首的类型图标：缩略图在一行高里看不清，只标类型。 */
 function TypeIcon({ entry, view, asset }: {
   readonly entry: StudioEntry
-  readonly view: WorkItemView | undefined
+  readonly view: DocumentView | undefined
   readonly asset: StudioAsset | undefined
 }): ReactElement {
-  const kind: keyof typeof ICON_PATHS = entry.category === 'work-item'
+  const kind: keyof typeof ICON_PATHS = entry.category === 'document'
     ? view?.item.kind === 'diagram' ? 'diagram' : view?.item.kind === 'canvas' ? 'canvas' : 'document'
     : entry.category === 'report' ? 'report'
       : entry.category === 'decision' ? 'decision'
@@ -255,7 +255,7 @@ function TypeIcon({ entry, view, asset }: {
 }
 
 /** 搜索用的文件名：资料取地址最后一段，工作项与决策记录取正文路径最后一段。 */
-function fileNameOf(view: WorkItemView | undefined, asset: StudioAsset | undefined): string {
+function fileNameOf(view: DocumentView | undefined, asset: StudioAsset | undefined): string {
   if (asset !== undefined) return fileLabel(asset)
   const path = view?.item.path ?? ''
   return path.slice(path.lastIndexOf('/') + 1)
@@ -353,7 +353,7 @@ function renderStudioFilterBar(model: StudioFilterBarModel): ReactElement {
 
 interface StudioCardModel {
   readonly assets: LiveStudioSnapshot['assets']
-  readonly viewById: ReadonlyMap<string, WorkItemView>
+  readonly viewById: ReadonlyMap<string, DocumentView>
   readonly view: StudioView
   readonly utcOffsetMinutes: number
   readonly editId: string | null
@@ -377,7 +377,7 @@ interface StudioCardModel {
 
 function renderStudioCard(entry: StudioEntry, model: StudioCardModel): ReactElement {
   const asset = entry.target.kind === 'asset' ? model.assets.assets.get(entry.target.assetId) : undefined
-  const itemView = entry.target.kind === 'work-item' ? model.viewById.get(entry.target.workItemId) : undefined
+  const itemView = entry.target.kind === 'document' ? model.viewById.get(entry.target.documentId) : undefined
   const isDeleting = model.deleteId === entry.entryId
   const chipTone: ChipTone = entry.category === 'report' && entry.subtype === '重规划'
     ? 'warn'
@@ -472,7 +472,7 @@ function renderStudioEditForm(entry: StudioEntry, model: StudioCardModel): React
 function renderStudioCardSummary(
   entry: StudioEntry,
   asset: StudioAsset | undefined,
-  itemView: WorkItemView | undefined,
+  itemView: DocumentView | undefined,
   model: StudioCardModel,
   isDeleting: boolean,
 ): ReactElement {
@@ -498,12 +498,12 @@ function openReportSource(entry: StudioEntry, openEntry: (entry: StudioEntry) =>
 
 function renderStudioPrimaryActions(
   entry: StudioEntry,
-  itemView: WorkItemView | undefined,
+  itemView: DocumentView | undefined,
   model: StudioCardModel,
 ): ReactElement {
   return (
     <>
-      {entry.category === 'work-item' || entry.category === 'report' || entry.category === 'decision' ? (
+      {entry.category === 'document' || entry.category === 'report' || entry.category === 'decision' ? (
         <Button
           variant="ghost"
           className="cwl-studio-action"
@@ -513,7 +513,7 @@ function renderStudioPrimaryActions(
           查看
         </Button>
       ) : null}
-      {entry.category === 'work-item' && itemView?.item.taskId != null ? (
+      {entry.category === 'document' && itemView?.item.taskId != null ? (
         <Button
           variant="ghost"
           className="cwl-studio-action"
@@ -774,7 +774,7 @@ function useStudioEditState(): StudioEditState {
 interface StudioSnapshotView {
   readonly entries: readonly StudioEntry[]
   readonly assets: LiveStudioSnapshot['assets']
-  readonly viewById: ReadonlyMap<string, WorkItemView>
+  readonly viewById: ReadonlyMap<string, DocumentView>
   readonly counts: ReadonlyMap<string, number>
   readonly filtered: readonly StudioEntry[]
 }
@@ -812,8 +812,8 @@ function useStudioSnapshotView(
   const entries = forceEmpty ? [] : snapshot?.entries ?? []
   const assets = snapshot?.assets ?? EMPTY_STUDIO_ASSETS
   const viewById = useMemo(() => {
-    const map = new Map<string, WorkItemView>()
-    for (const itemView of snapshot?.views ?? []) map.set(itemView.item.workItemId, itemView)
+    const map = new Map<string, DocumentView>()
+    for (const itemView of snapshot?.views ?? []) map.set(itemView.item.documentId, itemView)
     return map
   }, [snapshot])
 
@@ -829,7 +829,7 @@ function useStudioSnapshotView(
       if (category !== 'all' && entry.category !== category) return false
       if (needle === '') return true
       const asset = entry.target.kind === 'asset' ? assets.assets.get(entry.target.assetId) : undefined
-      const itemView = entry.target.kind === 'work-item' ? viewById.get(entry.target.workItemId) : undefined
+      const itemView = entry.target.kind === 'document' ? viewById.get(entry.target.documentId) : undefined
       return `${entry.title}\n${fileNameOf(itemView, asset)}`.toLowerCase().includes(needle)
     })
   }, [entries, category, query, assets, viewById])
@@ -975,8 +975,8 @@ export function ArtifactStudio({
   }
 
   const openEntry = (entry: StudioEntry): void => {
-    if (entry.target.kind === 'work-item') {
-      openWorkItem(entry.target.workItemId, entry.title)
+    if (entry.target.kind === 'document') {
+      openDocument(entry.target.documentId, entry.title)
       return
     }
     if (entry.target.kind === 'inbox') {

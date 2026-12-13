@@ -12,7 +12,7 @@ import {
   createSessionInspector,
   detectSessionPatterns,
   EMPTY_APPROVALS,
-  EMPTY_WORK_ITEMS,
+  EMPTY_DOCUMENTS,
   foldApprovalSignal,
   pendingApprovalSince,
   projectRunParamsDefaults,
@@ -153,7 +153,7 @@ test('inspect：hint 投给会话、alert 进收件箱；按 key 去重；dry-ru
   assert.equal(alert?.title, 'T1 仓库开关或越权合并：改仓库开关或自行合并 / 强推')
   assert.equal(alert?.sessionId, session)
 
-  const entries = activityEntries(await ports.events.read(), { plans: snapshot, workItems: EMPTY_WORK_ITEMS })
+  const entries = activityEntries(await ports.events.read(), { plans: snapshot, documents: EMPTY_DOCUMENTS })
   assert.deepEqual(entries.filter((e) => e.label.startsWith('看门狗')).map((e) => [e.label, e.detail]).slice(0, 2), [
     ['看门狗 · R7', '看门狗 · 进收件箱'],
     ['看门狗 · R1', '看门狗 · 已提醒会话'],
@@ -206,6 +206,6 @@ test('项目级运行参数默认：校验、整体替换、计划覆盖叠在�
   assert.deepEqual(snapshot.projectRunParams, { maxActiveTopics: 2, autonomy: 'auto' })
   assert.deepEqual(projectRunParamsDefaults(snapshot.projectRunParams), { ...DEFAULT_RUN_PARAMS, maxActiveTopics: 2, autonomy: 'auto' })
   assert.equal(projectRunParamsDefaults({}), DEFAULT_RUN_PARAMS)
-  const entries = activityEntries(await ports.events.read(), { plans: snapshot, workItems: EMPTY_WORK_ITEMS })
+  const entries = activityEntries(await ports.events.read(), { plans: snapshot, documents: EMPTY_DOCUMENTS })
   assert.equal(entries[0]?.text, '项目默认运行参数已更新，覆盖 2 项')
 })

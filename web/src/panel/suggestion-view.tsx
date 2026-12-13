@@ -4,19 +4,19 @@
  * 与前一条建议重叠的（conflicts）不能直接接受：先处理前一条，它会重新排位。
  */
 import { useMemo, useState, type ReactElement } from 'react'
-import type { Suggestion, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
+import type { Suggestion, DocumentAuthor, DocumentView } from '../../../src/protocol/index.ts'
 import { suggestionSegments } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { formatClock } from './plan-view-data.ts'
-import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
+import { documentErrorText, type DocumentActions } from './document-actions.ts'
 
-const AUTHOR_LABEL: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
+const AUTHOR_LABEL: Readonly<Record<DocumentAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
 
 export interface SuggestionViewProps {
-  readonly view: WorkItemView
-  readonly actions: WorkItemActions | null
+  readonly view: DocumentView
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
 }
 
@@ -36,7 +36,7 @@ export function SuggestionView({ view, actions, utcOffsetMinutes }: SuggestionVi
       () => setBusy(null),
       (reason: unknown) => {
         setBusy(null)
-        setError({ id: suggestion.suggestionId, text: workItemErrorText(reason) })
+        setError({ id: suggestion.suggestionId, text: documentErrorText(reason) })
       },
     )
   }

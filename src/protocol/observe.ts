@@ -290,8 +290,8 @@ export interface NotificationsView {
 // 五、只读文档（P8，协议 1.8.0）：计划全文、补丁差异、任务契约、交接，由事件自动生成，不可编辑、不可批注
 // ---------------------------------------------------------------------------
 
-export const DOCUMENT_KINDS = ['plan', 'patch', 'contract', 'handoff'] as const
-export type DocumentKind = (typeof DOCUMENT_KINDS)[number]
+export const GENERATED_DOC_KINDS = ['plan', 'patch', 'contract', 'handoff'] as const
+export type GeneratedDocKind = (typeof GENERATED_DOC_KINDS)[number]
 
 /** 差异行：补丁预览与契约变化用。 */
 export interface DiffLine {
@@ -299,10 +299,10 @@ export interface DiffLine {
   readonly text: string
 }
 
-export interface DocumentSummary {
+export interface GeneratedDocSummary {
   /** `plan:<planId>`、`patch:<proposalId>`、`contract:<taskId>`、`handoff:<msgId>`。 */
   readonly docId: string
-  readonly kind: DocumentKind
+  readonly kind: GeneratedDocKind
   readonly title: string
   readonly planId: PlanId | null
   readonly taskId: TaskId | null
@@ -310,8 +310,8 @@ export interface DocumentSummary {
   readonly at: IsoTime
 }
 
-/** GET /documents/:docId 的结果。 */
-export interface DocumentView extends DocumentSummary {
+/** GET /generated-docs/:docId 的结果。 */
+export interface GeneratedDocView extends GeneratedDocSummary {
   /** Markdown 正文。 */
   readonly text: string
   /** patch：补丁前后的任务清单差异；contract：上一版契约到当前版的差异，没有上一版为 null；其余为 null。 */

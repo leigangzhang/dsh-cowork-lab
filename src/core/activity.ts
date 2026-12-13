@@ -2,7 +2,7 @@
  * 活动流（P6 补充）：右侧 Cowork 面板「活动」标签的条目，从事件日志生成；只追加、只读。
  * 规则以 tests/rules/activity.test.ts（模块 activity）为准。
  *
- * activityEntries(events, ctx) → ActivityEntry[]：ctx.plans / ctx.workItems 是折叠完全部事件后的投影，用来查标题。
+ * activityEntries(events, ctx) → ActivityEntry[]：ctx.plans / ctx.documents 是折叠完全部事件后的投影，用来查标题。
  * 逐条事件按下表生成 0 或 1 条，结果按 seq 降序（新的在前）。表外的事件不生成。
  *
  * 记号：
@@ -28,21 +28,21 @@
  * | task.status_changed，to = blocked | topic | 主题 | `任务(taskId) 受阻` | note ?? '' | 同上 | null |
  * | assignment.dispatched，route = rotate | topic | 主题 | `任务(assignment.taskId) 轮换到新会话` | '' | 同上 | null |
  * | assignment.dispatched，route = create | topic | 主题 | `任务(assignment.taskId) 新开主题会话` | '' | 同上 | null |
- * | workitem.created | asset | 资料 · 工作项 | item.title | 新工作项 | item.planId / item.taskId | work-item |
- * | suggestion.proposed、suggestion.elements_proposed | asset | 资料 · 建议 | `<工作项标题> 有新建议` | 截(rationale) | 工作项的 planId / taskId | work-item |
- * | workitem.confirmed | asset | 资料 · 确认 | `<工作项标题> 已确认，r<revision>` | '' | 工作项的 planId / taskId | work-item |
- * | decision.proposed（P7，1.4.0） | rule | 决策 · 提案 | 截(decision.title) | 类别名（见下） | decision.planId / decision.taskId | work-item（decision.workItemId） |
- * | decision.resolved（P7） | rule | 决策 · 落地（implemented）/ 决策 · 驳回（rejected） | 截(记录标题) | 类别名 | 记录的 planId / taskId | work-item |
+ * | document.created | asset | 资料 · 工作项 | item.title | 新工作项 | item.planId / item.taskId | document |
+ * | suggestion.proposed、suggestion.elements_proposed | asset | 资料 · 建议 | `<工作项标题> 有新建议` | 截(rationale) | 工作项的 planId / taskId | document |
+ * | document.confirmed | asset | 资料 · 确认 | `<工作项标题> 已确认，r<revision>` | '' | 工作项的 planId / taskId | document |
+ * | decision.proposed（P7，1.4.0） | rule | 决策 · 提案 | 截(decision.title) | 类别名（见下） | decision.planId / decision.taskId | document（decision.documentId） |
+ * | decision.resolved（P7） | rule | 决策 · 落地（implemented）/ 决策 · 驳回（rejected） | 截(记录标题) | 类别名 | 记录的 planId / taskId | document |
  * | project.run_params_changed（P7，1.5.0） | rule | 运行参数 · 项目默认 | `项目默认运行参数已更新，覆盖 <runParams 里非 undefined 的键数> 项` | '' | null / null | null |
  * | watchdog.signal，kind = session_pattern（P7，1.5.0） | topic | 看门狗 · <rule> | 截(evidence 第一行) | action = hint → `已提醒会话`；alert → `进收件箱`；dry-run 时 `只记录` | null / taskId | inbox（inboxItemId 非 null 时），否则 null |
  * | studio.asset_added | asset | 资料 · 输入（role input）/ 资料 · 输出（output） | asset.title | sessionId 为 null → 未绑定，否则 已关联会话 | null / asset.taskId | asset |
  *
  * 其余 task.status_changed、assignment.dispatched（route = reuse）、assignment 不在 ctx 里的都不生成。
- * 工作项不在 ctx.workItems 里时，工作项标题用 workItemId，planId / taskId 为 null。
+ * 工作项不在 ctx.documents 里时，工作项标题用 documentId，planId / taskId 为 null。
  * 每条：seq、at 取事件；detail 按上面「记号」拼。
  * P7：interjection.classified 生成的条目在 revocableIds(events, ctx.plans.tasks)（interjection.ts）里时带 revoke { interjectionId }，
  * 其他条目不带 revoke 字段。interjection.revoked 找不到对应 classified 时不生成。
- * P7（1.4.0）：决策记录正文的 workitem.created（workItemId 是某条 decision.proposed 的 workItemId）不生成，由 decision.proposed 那条代表；
+ * P7（1.4.0）：决策记录正文的 document.created（documentId 是某条 decision.proposed 的 documentId）不生成，由 decision.proposed 那条代表；
  * decision.resolved 找不到记录时不生成。类别名：feature 功能、bug-fix 缺陷修复、simplification 简化、architecture 架构、
  * process 流程、testing 测试。
  */
@@ -58,7 +58,7 @@ import type {
 import { DECISION_CLASS_NAMES, projectDecisions } from './decision.ts'
 import { revocableIds } from './interjection.ts'
 import type { Projection } from './plan-projection.ts'
-import type { WorkItemProjection } from './work-item.ts'
+import type { DocumentProjection } from './document.ts'
 
 const ACTOR_NAMES: Record<EventActor, string> = {
   user: '你',
@@ -85,11 +85,11 @@ const TITLE_CHARS = 40
 
 type ActivityContext = {
   readonly plans: Projection
-  readonly workItems: WorkItemProjection
+  readonly documents: DocumentProjection
   readonly revocable: ReadonlySet<string>
   readonly interjections: ReadonlyMap<string, Interjection>
   readonly decisions: ReturnType<typeof projectDecisions>
-  readonly decisionWorkItems: ReadonlySet<string>
+  readonly decisionDocuments: ReadonlySet<string>
 }
 
 type InterjectionEvent = Extract<DomainEvent, { type: 'interjection.classified' | 'interjection.revoked' }>
@@ -114,10 +114,10 @@ type AssetEvent = Extract<
   DomainEvent,
   {
     type:
-      | 'workitem.created'
+      | 'document.created'
       | 'suggestion.proposed'
       | 'suggestion.elements_proposed'
-      | 'workitem.confirmed'
+      | 'document.confirmed'
       | 'studio.asset_added'
   }
 >
@@ -144,7 +144,7 @@ function positionedEntry(event: DomainEvent, fields: ActivityFields): ActivityEn
 
 function activityContext(
   events: readonly DomainEvent[],
-  ctx: { readonly plans: Projection; readonly workItems: WorkItemProjection },
+  ctx: { readonly plans: Projection; readonly documents: DocumentProjection },
 ): ActivityContext {
   const revocable = revocableIds(events, ctx.plans.tasks)
   const interjections = new Map<string, Interjection>()
@@ -156,17 +156,17 @@ function activityContext(
   const decisions = projectDecisions(events)
   return {
     plans: ctx.plans,
-    workItems: ctx.workItems,
+    documents: ctx.documents,
     revocable,
     interjections,
     decisions,
-    decisionWorkItems: new Set([...decisions.values()].map((record) => record.workItemId)),
+    decisionDocuments: new Set([...decisions.values()].map((record) => record.documentId)),
   }
 }
 
 export function activityEntries(
   events: readonly DomainEvent[],
-  ctx: { readonly plans: Projection; readonly workItems: WorkItemProjection },
+  ctx: { readonly plans: Projection; readonly documents: DocumentProjection },
 ): ActivityEntry[] {
   const context = activityContext(events, ctx)
   const entries: ActivityEntry[] = []
@@ -212,10 +212,10 @@ function isDecisionEvent(event: DomainEvent): event is DecisionEvent {
 }
 
 function isAssetEvent(event: DomainEvent): event is AssetEvent {
-  return event.type === 'workitem.created'
+  return event.type === 'document.created'
     || event.type === 'suggestion.proposed'
     || event.type === 'suggestion.elements_proposed'
-    || event.type === 'workitem.confirmed'
+    || event.type === 'document.confirmed'
     || event.type === 'studio.asset_added'
 }
 
@@ -444,19 +444,19 @@ function decisionActivity(event: DecisionEvent, context: ActivityContext): Activ
     detail: detail(event.actor, DECISION_CLASS_NAMES[record.class]),
     planId: record.planId,
     taskId: record.taskId,
-    target: { kind: 'work-item', workItemId: record.workItemId },
+    target: { kind: 'document', documentId: record.documentId },
   })
 }
 
 function assetActivity(event: AssetEvent, context: ActivityContext): ActivityEntry | null {
   switch (event.type) {
-    case 'workitem.created':
-      return workitemCreatedActivity(event, context)
+    case 'document.created':
+      return documentCreatedActivity(event, context)
     case 'suggestion.proposed':
     case 'suggestion.elements_proposed':
       return suggestionActivity(event, context)
-    case 'workitem.confirmed':
-      return confirmedWorkItemActivity(event, context)
+    case 'document.confirmed':
+      return confirmedDocumentActivity(event, context)
     case 'studio.asset_added':
       return studioAssetActivity(event)
     default:
@@ -464,12 +464,12 @@ function assetActivity(event: AssetEvent, context: ActivityContext): ActivityEnt
   }
 }
 
-function workitemCreatedActivity(
-  event: Extract<DomainEvent, { type: 'workitem.created' }>,
+function documentCreatedActivity(
+  event: Extract<DomainEvent, { type: 'document.created' }>,
   context: ActivityContext,
 ): ActivityEntry | null {
   const { item } = event.payload
-  if (context.decisionWorkItems.has(item.workItemId)) return null
+  if (context.decisionDocuments.has(item.documentId)) return null
   return positionedEntry(event, {
     category: 'asset',
     label: '资料 · 工作项',
@@ -477,7 +477,7 @@ function workitemCreatedActivity(
     detail: detail(event.actor, '新工作项'),
     planId: item.planId,
     taskId: item.taskId,
-    target: { kind: 'work-item', workItemId: item.workItemId },
+    target: { kind: 'document', documentId: item.documentId },
   })
 }
 
@@ -485,33 +485,33 @@ function suggestionActivity(
   event: Extract<DomainEvent, { type: 'suggestion.proposed' | 'suggestion.elements_proposed' }>,
   context: ActivityContext,
 ): ActivityEntry {
-  const { workItemId, rationale } = event.payload.suggestion
-  const item = context.workItems.items.get(workItemId)
+  const { documentId, rationale } = event.payload.suggestion
+  const item = context.documents.items.get(documentId)
   return positionedEntry(event, {
     category: 'asset',
     label: '资料 · 建议',
-    text: `${item?.title ?? workItemId} 有新建议`,
+    text: `${item?.title ?? documentId} 有新建议`,
     detail: detail(event.actor, truncate(rationale)),
     planId: item?.planId ?? null,
     taskId: item?.taskId ?? null,
-    target: { kind: 'work-item', workItemId },
+    target: { kind: 'document', documentId },
   })
 }
 
-function confirmedWorkItemActivity(
-  event: Extract<DomainEvent, { type: 'workitem.confirmed' }>,
+function confirmedDocumentActivity(
+  event: Extract<DomainEvent, { type: 'document.confirmed' }>,
   context: ActivityContext,
 ): ActivityEntry {
-  const { workItemId, revision } = event.payload
-  const item = context.workItems.items.get(workItemId)
+  const { documentId, revision } = event.payload
+  const item = context.documents.items.get(documentId)
   return positionedEntry(event, {
     category: 'asset',
     label: '资料 · 确认',
-    text: `${item?.title ?? workItemId} 已确认，r${revision}`,
+    text: `${item?.title ?? documentId} 已确认，r${revision}`,
     detail: detail(event.actor, ''),
     planId: item?.planId ?? null,
     taskId: item?.taskId ?? null,
-    target: { kind: 'work-item', workItemId },
+    target: { kind: 'document', documentId },
   })
 }
 

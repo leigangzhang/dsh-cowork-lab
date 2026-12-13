@@ -3,7 +3,7 @@
  *
  * - 头部：返回按钮、标题、文件路径、图表类型胶囊、三段视图切换（预览 / 分栏 / 源码）、「批注 N」开关。
  * - 左栏源码：CodeMirror（Mermaid 语法高亮，可编辑），待处理建议行淡绿底；输入停顿 300ms 重渲染预览。
- *   未保存时出现「保存 / 放弃」，保存走 workItemActions.revise；版本落后只报错，不自动覆盖。
+ *   未保存时出现「保存 / 放弃」，保存走 documentActions.revise；版本落后只报错，不自动覆盖。
  * - 中栏预览：Pele `render(source, { links: false, images: false, idPrefix })` 出 SVG；颜色经
  *   `--pele-*` 变量接 `--cwk-*` / `--cwl-*` token。工具条提供缩放 / 适应 / 导出 / 转为画布；
  *   渲染失败保留上一次成功的 SVG（降低不透明度）。
@@ -46,13 +46,13 @@ import {
   type ReactElement,
   type WheelEvent,
 } from 'react'
-import type { AnnotationThread, Suggestion, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
+import type { AnnotationThread, Suggestion, DocumentAuthor, DocumentView } from '../../../src/protocol/index.ts'
 import {
   diagramSourceMap,
   elementsAtLine,
   resolveDiagramElement,
   suggestionSegments,
-  WorkItemError,
+  DocumentError,
   type DiagramElement,
 } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
@@ -62,8 +62,8 @@ import { Chip } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { formatClock } from './plan-view-data.ts'
 import { mermaidToCanvasScene } from './diagram-to-canvas.ts'
-import { openWorkItem } from '../host/host-sim.ts'
-import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
+import { openDocument } from '../host/host-sim.ts'
+import { documentErrorText, type DocumentActions } from './document-actions.ts'
 import { mermaid } from './mermaid-language.ts'
 
 export const DIAGRAM_VIEW_MODES = [
@@ -84,8 +84,8 @@ const ZOOM_MIN = 0.25
 const ZOOM_MAX = 3
 const ZOOM_STEP = 0.1
 
-const AUTHOR_LABEL: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
-const AUTHOR_BADGE: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '题', master: '主' }
+const AUTHOR_LABEL: Readonly<Record<DocumentAuthor, string>> = { user: '你', topic: '主题', master: '主控' }
+const AUTHOR_BADGE: Readonly<Record<DocumentAuthor, string>> = { user: '你', topic: '题', master: '主' }
 const KIND_LABEL: Readonly<Record<DiagramElement['kind'], string>> = {
   node: '节点',
   cluster: '分组',
@@ -195,10 +195,10 @@ function failureText(failure: RenderFailure): string {
 
 /** 保存源码失败时的文案；版本落后不自动覆盖，提示用户放弃或复制。 */
 function saveErrorText(reason: unknown): string {
-  if (reason instanceof WorkItemError && reason.code === 'stale_revision') {
+  if (reason instanceof DocumentError && reason.code === 'stale_revision') {
     return '文档已被修改，请先放弃或复制你的改动'
   }
-  return workItemErrorText(reason)
+  return documentErrorText(reason)
 }
 
 /** 从待处理建议的 anchor 找出对应的源码行号，供左栏淡绿底高亮。 */
@@ -389,9 +389,9 @@ const SOURCE_THEME: Extension = EditorView.theme({
 })
 
 export interface DiagramViewProps {
-  readonly view: WorkItemView
+  readonly view: DocumentView
   /** null：只读（没有接上命令）。 */
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly topicTitle?: string | null
   readonly showThreads?: boolean
   readonly onToggleThreads?: () => void
@@ -435,8 +435,8 @@ export function DiagramView({
 }
 
 type DiagramControllerProps = {
-  readonly view: WorkItemView
-  readonly actions: WorkItemActions | null
+  readonly view: DocumentView
+  readonly actions: DocumentActions | null
   readonly topicTitle: string | null
   readonly showThreads: boolean
   readonly onToggleThreads: (() => void) | undefined
@@ -523,7 +523,7 @@ type DiagramPreviewPaneModel = {
 type DiagramThreadsListModel = {
   readonly threads: readonly AnnotationThread[]
   readonly activeThreadId: string | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
 }
 
@@ -532,7 +532,7 @@ type DiagramSuggestionsListModel = {
   readonly conflicts: readonly string[]
   readonly stale: readonly string[]
   readonly topicTitle: string | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
 }
 
 type DiagramAsideModel = {
@@ -771,7 +771,7 @@ function useDiagramEditorHandle(): {
   return { editorRef, sourceHostRef }
 }
 
-function useDiagramDraft(item: WorkItemView['item']): {
+function useDiagramDraft(item: DocumentView['item']): {
   readonly idPrefix: string
   readonly draft: string
   readonly setDraft: (value: string) => void
@@ -793,7 +793,7 @@ function useDiagramDraft(item: WorkItemView['item']): {
 
 function useDiagramSelection(props: {
   readonly revision: number
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly map: ReturnType<typeof diagramSourceMap>
   readonly showThreads: boolean
   readonly onToggleThreads: (() => void) | undefined
@@ -911,7 +911,7 @@ function useDiagramSelection(props: {
       },
       (reason: unknown) => {
         setBusy(false)
-        setActionError(workItemErrorText(reason))
+        setActionError(documentErrorText(reason))
       },
     )
   }
@@ -944,7 +944,7 @@ function useDiagramSelection(props: {
 }
 
 function useDiagramDerived(props: {
-  readonly view: WorkItemView
+  readonly view: DocumentView
   readonly draft: string
   readonly openElementId: string | null
 }): {
@@ -1006,8 +1006,8 @@ function useDiagramDerived(props: {
 }
 
 function useDiagramSaving(props: {
-  readonly item: WorkItemView['item']
-  readonly actions: WorkItemActions | null
+  readonly item: DocumentView['item']
+  readonly actions: DocumentActions | null
   readonly draft: string
   readonly savedText: string
   readonly setDraft: (value: string) => void
@@ -1158,8 +1158,8 @@ function useDiagramRendering(props: {
 }
 
 function useDiagramEditor(props: {
-  readonly item: WorkItemView['item']
-  readonly actions: WorkItemActions | null
+  readonly item: DocumentView['item']
+  readonly actions: DocumentActions | null
   readonly draft: string
   readonly setDraft: (value: string) => void
   readonly previewSource: string
@@ -1437,8 +1437,8 @@ function useDiagramViewport(props: {
 }
 
 function useDiagramConvert(props: {
-  readonly item: WorkItemView['item']
-  readonly actions: WorkItemActions | null
+  readonly item: DocumentView['item']
+  readonly actions: DocumentActions | null
 }): {
   readonly converting: boolean
   readonly convertError: string | null
@@ -1456,13 +1456,13 @@ function useDiagramConvert(props: {
     mermaidToCanvasScene(props.item.text)
       .then((text) => actions.convertToCanvas(revision, text))
       .then(
-        ({ workItemId }) => {
+        ({ documentId }) => {
           setConverting(false)
-          openWorkItem(workItemId, `${title}（画布）`)
+          openDocument(documentId, `${title}（画布）`)
         },
         (reason: unknown) => {
           setConverting(false)
-          setConvertError(`转为画布失败：${workItemErrorText(reason)}`)
+          setConvertError(`转为画布失败：${documentErrorText(reason)}`)
         },
       )
   }
@@ -1528,7 +1528,7 @@ function DiagramHeader(props: DiagramHeaderModel): ReactElement {
         </svg>
       </button>
       <h1 className="cwl-diagram-title">{props.title}</h1>
-      <span className="cwl-diagram-path" data-testid="work-item-path">{props.path}</span>
+      <span className="cwl-diagram-path" data-testid="document-path">{props.path}</span>
       <span className="cwl-diagram-type">{props.typeLabel}</span>
       <div className="cwl-diagram-head-tools">
         <div className="cwl-diagram-seg" role="tablist" aria-label="视图">
@@ -1549,7 +1549,7 @@ function DiagramHeader(props: DiagramHeaderModel): ReactElement {
         <Button
           variant="secondary"
           className="cwl-diagram-anno-toggle"
-          testId="work-item-thread-count"
+          testId="document-thread-count"
           ariaPressed={props.showThreads}
           onClick={() => props.onToggleThreads?.()}
         >
@@ -1615,7 +1615,7 @@ function DiagramSourcePane(props: DiagramSourcePaneModel): ReactElement {
       <div className="cwl-diagram-src-head">
         <span data-testid="diagram-source-title">源码 · Mermaid</span>
         <span className="cwl-diagram-src-rev">
-          已保存 · <span data-testid="work-item-revision">r{props.revision}</span>
+          已保存 · <span data-testid="document-revision">r{props.revision}</span>
         </span>
       </div>
       <div className="cwl-diagram-source" ref={props.sourceHostRef} data-testid="diagram-source" />
@@ -1965,7 +1965,7 @@ function replyBoxState(
 function DiagramThread(props: {
   readonly thread: AnnotationThread
   readonly highlighted: boolean
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
   readonly utcOffsetMinutes: number
 }): ReactElement {
   const [reply, setReply] = useState('')
@@ -1982,7 +1982,7 @@ function DiagramThread(props: {
       () => setBusy(false),
       (reason: unknown) => {
         setBusy(false)
-        setError(workItemErrorText(reason))
+        setError(documentErrorText(reason))
       },
     )
   }
@@ -2071,7 +2071,7 @@ function DiagramThreadFirstComment(props: { readonly thread: AnnotationThread })
 }
 
 function DiagramCommentHead(props: {
-  readonly author: WorkItemAuthor
+  readonly author: DocumentAuthor
   readonly label: string
   readonly meta: ReactElement | null
 }): ReactElement {
@@ -2211,7 +2211,7 @@ function DiagramSuggestionCard(props: {
   readonly conflict: boolean
   readonly stale: boolean
   readonly topicTitle: string | null
-  readonly actions: WorkItemActions | null
+  readonly actions: DocumentActions | null
 }): ReactElement {
   const [busy, setBusy] = useState(false)
   const [showDiff, setShowDiff] = useState(false)
@@ -2226,7 +2226,7 @@ function DiagramSuggestionCard(props: {
       () => setBusy(false),
       (reason: unknown) => {
         setBusy(false)
-        setError(workItemErrorText(reason))
+        setError(documentErrorText(reason))
       },
     )
   }

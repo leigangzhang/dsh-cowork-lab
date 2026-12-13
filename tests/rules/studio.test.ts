@@ -10,17 +10,17 @@ import {
   createStudioCommands,
   EMPTY_PROJECTION,
   EMPTY_STUDIO_ASSETS,
-  EMPTY_WORK_ITEMS,
+  EMPTY_DOCUMENTS,
   ProjectionError,
   projectStudioAssets,
   StudioError,
   projectReviews,
   studioEntries,
-  workItemStage,
+  documentStage,
   type Projection,
   type StudioAssetProjection,
   type StudioErrorCode,
-  type WorkItemProjection,
+  type DocumentProjection,
 } from '../../src/core/index.ts'
 import type {
   AnnotationThread,
@@ -30,8 +30,8 @@ import type {
   StudioAsset,
   Suggestion,
   TaskStatus,
-  WorkItem,
-  WorkItemView,
+  Document,
+  DocumentView,
 } from '../../src/protocol/index.ts'
 import { contract, task } from '../fixtures/builders.ts'
 import { ruleOptions } from './pending.ts'
@@ -43,13 +43,13 @@ const at = (min: number): string => new Date(T0 + min * 60_000).toISOString()
 const DOC = '# 方案\n\n苹果。\n'
 const ANCHOR = anchorFromRange(DOC, DOC.indexOf('苹果'), DOC.indexOf('苹果') + 2, 1)
 
-function item(workItemId: string, overrides: Partial<WorkItem> = {}): WorkItem {
+function item(documentId: string, overrides: Partial<Document> = {}): Document {
   return {
-    workItemId,
+    documentId,
     planId: 'P1',
     taskId: 'T1',
-    title: `文档 ${workItemId}`,
-    path: `docs/${workItemId}.md`,
+    title: `文档 ${documentId}`,
+    path: `docs/${documentId}.md`,
     kind: 'markdown',
     text: DOC,
     revision: 1,
@@ -62,7 +62,7 @@ function item(workItemId: string, overrides: Partial<WorkItem> = {}): WorkItem {
 function thread(threadId: string, lastAuthor: 'user' | 'topic', resolved = false): AnnotationThread {
   return {
     threadId,
-    workItemId: 'W1',
+    documentId: 'W1',
     anchor: ANCHOR,
     element: null,
     anchorStatus: 'exact',
@@ -80,7 +80,7 @@ function thread(threadId: string, lastAuthor: 'user' | 'topic', resolved = false
 function suggestion(status: Suggestion['status']): Suggestion {
   return {
     suggestionId: `S-${status}`,
-    workItemId: 'W1',
+    documentId: 'W1',
     threadId: null,
     anchor: ANCHOR,
     replacement: '梨',
@@ -95,7 +95,7 @@ function suggestion(status: Suggestion['status']): Suggestion {
 function elementSuggestion(status: ElementSuggestion['status']): ElementSuggestion {
   return {
     suggestionId: `E-${status}`,
-    workItemId: 'W1',
+    documentId: 'W1',
     threadId: null,
     changes: [{ elementId: 'r1', baseVersion: 1, element: null }],
     author: 'topic',
@@ -106,7 +106,7 @@ function elementSuggestion(status: ElementSuggestion['status']): ElementSuggesti
   }
 }
 
-function view(overrides: Partial<WorkItemView> = {}): WorkItemView {
+function view(overrides: Partial<DocumentView> = {}): DocumentView {
   return { item: item('W1'), threads: [], suggestions: [], elementSuggestions: [], confirmedRevision: null, ...overrides }
 }
 
@@ -114,7 +114,7 @@ function view(overrides: Partial<WorkItemView> = {}): WorkItemView {
 // 工作项阶段
 // ---------------------------------------------------------------------------
 
-const STAGE_CASES: { name: string; view: WorkItemView; task: TaskStatus | null; expect: ReturnType<typeof workItemStage> }[] = [
+const STAGE_CASES: { name: string; view: DocumentView; task: TaskStatus | null; expect: ReturnType<typeof documentStage> }[] = [
   { name: '确认过当前版本 → 已完成（即使还有待处理建议）', view: view({ confirmedRevision: 1, suggestions: [suggestion('open')] }), task: 'running', expect: 'done' },
   { name: '确认的是旧版本 → 不算完成', view: view({ confirmedRevision: 1, item: item('W1', { revision: 2 }) }), task: 'running', expect: 'active' },
   { name: '任务取消 → 已完成', view: view({ suggestions: [suggestion('open')] }), task: 'cancelled', expect: 'done' },
@@ -133,8 +133,8 @@ const STAGE_CASES: { name: string; view: WorkItemView; task: TaskStatus | null; 
 ]
 
 for (const c of STAGE_CASES) {
-  test(`workItemStage：${c.name}`, opts, () => {
-    assert.equal(workItemStage(c.view, c.task), c.expect)
+  test(`documentStage：${c.name}`, opts, () => {
+    assert.equal(documentStage(c.view, c.task), c.expect)
   })
 }
 
@@ -225,7 +225,7 @@ function proposal(proposalId: string, status: PatchProposal['status'], overrides
   }
 }
 
-function input(): { plans: Projection; workItems: WorkItemProjection; assets: StudioAssetProjection } {
+function input(): { plans: Projection; documents: DocumentProjection; assets: StudioAssetProjection } {
   const tasks = [
     task('T1', 'A', { status: 'running' }),
     task('T2', 'A', { contract: contract({ inputs: [{ kind: 'path', ref: 'uploads/rfc.png', fromTaskId: null }] }) }),
@@ -245,10 +245,10 @@ function input(): { plans: Projection; workItems: WorkItemProjection; assets: St
     item('W2', { taskId: null, planId: null, kind: 'canvas', title: '白板', updatedAt: at(2) }),
     item('W3', { kind: 'diagram', title: '流程', taskId: 'T2', updatedAt: at(2) }),
   ]
-  const workItems: WorkItemProjection = {
-    ...EMPTY_WORK_ITEMS,
-    items: new Map(items.map((i) => [i.workItemId, i])),
-    suggestions: new Map([['S1', { ...suggestion('open'), suggestionId: 'S1', workItemId: 'W3' }]]),
+  const documents: DocumentProjection = {
+    ...EMPTY_DOCUMENTS,
+    items: new Map(items.map((i) => [i.documentId, i])),
+    suggestions: new Map([['S1', { ...suggestion('open'), suggestionId: 'S1', documentId: 'W3' }]]),
   }
   const assets: StudioAssetProjection = {
     seq: 0,
@@ -259,14 +259,14 @@ function input(): { plans: Projection; workItems: WorkItemProjection; assets: St
       ['A4', asset('A4', { source: 'link', location: 'https://example.com/a.b/c', title: '链接', createdAt: at(3) })],
     ]),
   }
-  return { plans, workItems, assets }
+  return { plans, documents, assets }
 }
 
 test('studioEntries：工作项、报告、资料各自的字段，按时间降序', opts, () => {
   assert.deepEqual(studioEntries(input()), [
     {
-      entryId: 'work-item:W1', category: 'work-item', subtype: '文档', title: '文档 W1', subtitle: 'T1 Task T1 · 进行中',
-      at: at(8), linked: true, target: { kind: 'work-item', workItemId: 'W1' }, sessionId: null, removable: false,
+      entryId: 'document:W1', category: 'document', subtype: '文档', title: '文档 W1', subtitle: 'T1 Task T1 · 进行中',
+      at: at(8), linked: true, target: { kind: 'document', documentId: 'W1' }, sessionId: null, removable: false,
     },
     {
       entryId: 'output:A3', category: 'output', subtype: 'HTML', title: '导出示例页', subtitle: '已关联会话',
@@ -289,12 +289,12 @@ test('studioEntries：工作项、报告、资料各自的字段，按时间降�
       at: at(3), linked: false, target: { kind: 'asset', assetId: 'A4' }, sessionId: null, removable: true,
     },
     {
-      entryId: 'work-item:W2', category: 'work-item', subtype: '画布', title: '白板', subtitle: '手动打开 · 进行中',
-      at: at(2), linked: false, target: { kind: 'work-item', workItemId: 'W2' }, sessionId: null, removable: false,
+      entryId: 'document:W2', category: 'document', subtype: '画布', title: '白板', subtitle: '手动打开 · 进行中',
+      at: at(2), linked: false, target: { kind: 'document', documentId: 'W2' }, sessionId: null, removable: false,
     },
     {
-      entryId: 'work-item:W3', category: 'work-item', subtype: '图表', title: '流程', subtitle: 'T2 Task T2 · 待确认',
-      at: at(2), linked: true, target: { kind: 'work-item', workItemId: 'W3' }, sessionId: null, removable: false,
+      entryId: 'document:W3', category: 'document', subtype: '图表', title: '流程', subtitle: 'T2 Task T2 · 待确认',
+      at: at(2), linked: true, target: { kind: 'document', documentId: 'W3' }, sessionId: null, removable: false,
     },
     {
       entryId: 'input:A2', category: 'input', subtype: '上传', title: '无扩展名', subtitle: '未绑定 · 等待被任务引用',
@@ -308,7 +308,7 @@ test('studioEntries：file 资料没有扩展名时 subtype 为「文件」；�
   const long = '一'.repeat(45)
   const entries = studioEntries({
     plans: { ...base.plans, proposals: new Map([['PR1', proposal('PR1', 'stale', { patch: { planId: 'P1', baseRev: 1, reason: long, ops: [] } })]]) },
-    workItems: EMPTY_WORK_ITEMS,
+    documents: EMPTY_DOCUMENTS,
     assets: { seq: 0, assets: new Map([['A9', asset('A9', { role: 'output', source: 'file', location: 'out.d/README', sessionId: 's-2' })]]) },
   })
   assert.deepEqual(entries.map((e) => [e.entryId, e.subtype, e.title, e.subtitle]), [
@@ -325,7 +325,7 @@ test('studioEntries：每次评审出一张「评审」报告；任务不在投�
     ev(2, 'review.recorded', { taskId: task.taskId, verdict: 'needs_revision', note: '缺测试', topicId: null, topicName: null, sessionId: null }),
     ev(3, 'review.recorded', { taskId: 'T404', verdict: 'pass', note: '', topicId: null, topicName: null, sessionId: null }),
   ]
-  const entries = studioEntries({ plans: base.plans, workItems: EMPTY_WORK_ITEMS, assets: { seq: 0, assets: new Map() }, reviews: projectReviews(events) })
+  const entries = studioEntries({ plans: base.plans, documents: EMPTY_DOCUMENTS, assets: { seq: 0, assets: new Map() }, reviews: projectReviews(events) })
     .filter((e) => e.subtype === '评审')
   assert.deepEqual(entries.map((e) => [e.entryId, e.category, e.title, e.subtitle, e.linked, e.sessionId, e.target, e.removable]), [
     ['report:review-2', 'report', `评审报告：${task.taskId} ${task.title}`, 'reviewer 子代理 · 退回', false, null, { kind: 'plan', planId: task.planId }, false],

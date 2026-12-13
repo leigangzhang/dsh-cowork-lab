@@ -32,12 +32,12 @@ function renderedPlainText(source: string): string {
   return out.join('')
 }
 
-async function openDesignWorkItem(page: Page): Promise<void> {
+async function openDesignDocument(page: Page): Promise<void> {
   // 884 的侧栏等于设计稿宽度，批注贴在正文旁（不是窄栏标记轨）。
   await page.goto('/?hb=0&demo=design&sidebar=884')
-  await page.getByTestId('panel-tab-work-items').click()
-  await page.getByTestId('work-item-row-W1').click()
-  await expect(page.getByTestId('work-item-tab')).toBeVisible()
+  await page.getByTestId('panel-tab-documents').click()
+  await page.getByTestId('document-row-W1').click()
+  await expect(page.getByTestId('document-tab')).toBeVisible()
   await expect(page.getByTestId('annotated-document')).toBeVisible()
 }
 
@@ -54,11 +54,11 @@ async function readDocText(page: Page): Promise<string> {
 
 /** 切到源码读出当前版本原文，再切回阅读态。 */
 async function readSource(page: Page): Promise<string> {
-  await page.getByTestId('work-item-mode-source').click()
-  await expect(page.getByTestId('work-item-source')).toBeVisible()
-  const lines = await page.locator('.cwl-work-item-source-line code').allTextContents()
+  await page.getByTestId('document-mode-source').click()
+  await expect(page.getByTestId('document-source')).toBeVisible()
+  const lines = await page.locator('.cwl-document-source-line code').allTextContents()
   const source = lines.map((line) => (line === ' ' ? '' : line)).join('\n')
-  await page.getByTestId('work-item-mode-read').click()
+  await page.getByTestId('document-mode-read').click()
   await expect(page.getByTestId('annotated-document')).toBeVisible()
   return source
 }
@@ -79,7 +79,7 @@ async function activateThread(page: Page): Promise<void> {
 async function accept(page: Page, id: 'SG1' | 'SG2', revision: 'r15' | 'r16'): Promise<void> {
   await activateThread(page)
   await page.getByTestId(`suggestion-accept-${id}`).click()
-  await expect(page.getByTestId('work-item-revision')).toHaveText(revision)
+  await expect(page.getByTestId('document-revision')).toHaveText(revision)
 }
 
 test('建议预览：先接受行内替换，整块预览保留且正文与源码一致', async ({ page }) => {
@@ -90,7 +90,7 @@ test('建议预览：先接受行内替换，整块预览保留且正文与源�
     if (message.type() === 'error') consoleErrors.push(message.text())
   })
   await page.setViewportSize({ width: 1440, height: 900 })
-  await openDesignWorkItem(page)
+  await openDesignDocument(page)
 
   const block = page.getByTestId('suggestion-block-SG1')
   const inline = page.getByTestId('suggestion-inline-SG2')
@@ -120,7 +120,7 @@ test('建议预览：先接受整块新增，行内预览保留且正文与源�
     if (message.type() === 'error') consoleErrors.push(message.text())
   })
   await page.setViewportSize({ width: 1440, height: 900 })
-  await openDesignWorkItem(page)
+  await openDesignDocument(page)
 
   const block = page.getByTestId('suggestion-block-SG1')
   const inline = page.getByTestId('suggestion-inline-SG2')

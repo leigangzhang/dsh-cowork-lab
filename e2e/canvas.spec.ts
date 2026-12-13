@@ -40,7 +40,7 @@ async function openCanvas(page: Page, extra = ''): Promise<void> {
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
   await page.getByTestId('plan-view-tab-list').click()
   await page.getByTestId('plan-list-task-T2').hover()
-  await page.getByTestId('plan-open-work-item-T2').click()
+  await page.getByTestId('plan-open-document-T2').click()
   await expect(page.getByTestId('canvas-view')).toBeVisible()
 }
 
@@ -88,14 +88,14 @@ test('画布：查看 / 编辑切换；打开不产生新版本', async ({ page 
   await page.setViewportSize(VIEWPORTS.wide)
   await openCanvas(page)
   await waitForCanvas(page)
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
+  await expect(page.getByTestId('document-revision')).toHaveText('r1')
   await expect(page.getByTestId('canvas-view')).toHaveAttribute('data-mode', 'view')
 
   await page.getByTestId('canvas-mode-edit').click()
   await expect(page.getByTestId('canvas-view')).toHaveAttribute('data-mode', 'edit')
   await page.getByTestId('canvas-mode-view').click()
   await expect(page.getByTestId('canvas-view')).toHaveAttribute('data-mode', 'view')
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
+  await expect(page.getByTestId('document-revision')).toHaveText('r1')
 })
 
 test('画布：接受按元素建议后版本 + 1、场景改变；拒绝不改版本', async ({ page }) => {
@@ -105,10 +105,10 @@ test('画布：接受按元素建议后版本 + 1、场景改变；拒绝不改�
   const before = await page.getByTestId('canvas-view').getAttribute('data-scene-hash')
   await expect(page.getByTestId('canvas-suggestion-SG-canvas-demo')).toBeVisible()
   await page.getByTestId('canvas-accept-SG-canvas-demo').click()
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
+  await expect(page.getByTestId('document-revision')).toHaveText('r2')
   await expect.poll(async () => page.getByTestId('canvas-view').getAttribute('data-scene-hash')).not.toBe(before)
   await expect(page.getByTestId('canvas-suggestion-SG-canvas-demo')).toHaveCount(0)
-  await expect(page.getByTestId('work-item-tab')).toHaveAttribute('data-suggestions', '0')
+  await expect(page.getByTestId('document-tab')).toHaveAttribute('data-suggestions', '0')
   await waitForCanvas(page)
 
   // 第二份页面验证拒绝路径。
@@ -116,11 +116,11 @@ test('画布：接受按元素建议后版本 + 1、场景改变；拒绝不改�
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
   await page.getByTestId('plan-view-tab-list').click()
   await page.getByTestId('plan-list-task-T2').hover()
-  await page.getByTestId('plan-open-work-item-T2').click()
+  await page.getByTestId('plan-open-document-T2').click()
   await waitForCanvas(page)
   await page.getByTestId('canvas-reject-SG-canvas-demo').click()
   await expect(page.getByTestId('canvas-suggestion-SG-canvas-demo')).toHaveCount(0)
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
+  await expect(page.getByTestId('document-revision')).toHaveText('r1')
 })
 
 test('画布：加元素批注后元素旁出现圆点，点开显示讨论串', async ({ page }) => {
@@ -140,7 +140,7 @@ test('画布：加元素批注后元素旁出现圆点，点开显示讨论串',
   const dot = page.getByTestId('canvas-dot-text-b')
   await expect(dot).toBeVisible()
   await expect(dot).toHaveText('1')
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 2')
+  await expect(page.getByTestId('document-thread-count')).toHaveText('批注 2')
 
   await dot.click()
   await expect(page.getByTestId('canvas-threads')).toBeVisible()
@@ -163,7 +163,7 @@ test('画布：编辑拖动元素后 800ms 防抖保存，版本 +1', async ({ p
   await page.mouse.down()
   await page.mouse.move(start.x + 30, start.y + 20, { steps: 8 })
   await page.mouse.up()
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r2', { timeout: 5_000 })
+  await expect(page.getByTestId('document-revision')).toHaveText('r2', { timeout: 5_000 })
   await expect(page.getByTestId('canvas-save-error')).toHaveCount(0)
 })
 
@@ -186,8 +186,8 @@ test('画布：查看态点元素加批注，不进入编辑也不改版本', as
   await page.getByTestId('canvas-annotation-input').fill('查看态批注')
   await page.getByTestId('canvas-annotation-save').click()
   await expect(page.getByTestId('canvas-dot-box-a')).toBeVisible()
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 2')
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
+  await expect(page.getByTestId('document-thread-count')).toHaveText('批注 2')
+  await expect(page.getByTestId('document-revision')).toHaveText('r1')
   await page.getByTestId('canvas-dot-box-a').click()
   await expect(page.getByTestId('canvas-threads')).toContainText('查看态批注')
 })
@@ -217,7 +217,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
       await page.getByTestId('plan-view-tab-list').click()
       await page.getByTestId('plan-list-task-T2').hover()
-      await page.getByTestId('plan-open-work-item-T2').click()
+      await page.getByTestId('plan-open-document-T2').click()
       await waitForCanvas(page)
       await page.mouse.move(0, 0)
       await expect(page).toHaveScreenshot(`canvas-view-${theme}-${size}.png`, { fullPage: true })
@@ -229,7 +229,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
       await page.getByTestId('plan-view-tab-list').click()
       await page.getByTestId('plan-list-task-T2').hover()
-      await page.getByTestId('plan-open-work-item-T2').click()
+      await page.getByTestId('plan-open-document-T2').click()
       await waitForCanvas(page)
       await page.getByTestId('canvas-mode-edit').click()
       await page.waitForTimeout(250)
@@ -243,7 +243,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
       await page.getByTestId('plan-view-tab-list').click()
       await page.getByTestId('plan-list-task-T2').hover()
-      await page.getByTestId('plan-open-work-item-T2').click()
+      await page.getByTestId('plan-open-document-T2').click()
       await expect(page.getByTestId('canvas-thumbnail')).toBeVisible()
       await expect(page.getByTestId('canvas-view')).toHaveAttribute('data-ready', 'false')
       await page.mouse.move(0, 0)

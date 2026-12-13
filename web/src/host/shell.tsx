@@ -15,7 +15,7 @@ import type { PanelStreamEvent } from '../../../src/protocol/index.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { ArtifactStudio } from '../panel/artifact-studio.tsx'
 import { useLivePanel, type LiveCore, type LiveProjectionState } from '../panel/live.ts'
-import { attentionCount, KindBadge, useWorkItemSummaries } from '../panel/work-item-list.tsx'
+import { attentionCount, KindBadge, useDocumentSummaries } from '../panel/document-list.tsx'
 import {
   mainAreaNavigation,
   sidebarRightTabs,
@@ -121,8 +121,8 @@ export function HostShell({
   }, [mainRequest])
   const current = state.tabs.find((tab) => tab.id === state.activeId)
   // T-0045：工作项标签的种类图标与 Cowork 标签的计数（待确认 + 需反馈）。
-  const summaries = useWorkItemSummaries(live, liveState.projection) ?? []
-  const kindByTab = new Map(summaries.map((entry) => [`work-item:${entry.view.item.workItemId}`, entry.view.item.kind]))
+  const summaries = useDocumentSummaries(live, liveState.projection) ?? []
+  const kindByTab = new Map(summaries.map((entry) => [`document:${entry.view.item.documentId}`, entry.view.item.kind]))
   const coworkBadge = attentionCount(summaries)
   const sidebar = useSidebarWidth()
   const shellStyle = sidebar.width === null ? undefined : ({ '--cwl-sidebar-width': sidebar.width } as CSSProperties)

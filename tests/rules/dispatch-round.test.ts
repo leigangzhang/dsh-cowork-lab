@@ -67,7 +67,7 @@ test('派发轮：assignment.reserved 的字段', opts, () => {
   const round = planDispatchRound(
     input({
       features: [feature('F1')],
-      tasks: [task('T1', 'F1', { scope: ['src/a.ts', 'web/'], workItemId: 'W9', contract: { estimate: { size: 'L', tokens: 80_000 } } })],
+      tasks: [task('T1', 'F1', { scope: ['src/a.ts', 'web/'], documentId: 'W9', contract: { estimate: { size: 'L', tokens: 80_000 } } })],
     }),
   )
   const e = round.events[0]!
@@ -81,7 +81,7 @@ test('派发轮：assignment.reserved 的字段', opts, () => {
     taskId: 'T1',
     topicId: null,
     sessionId: null,
-    workItemId: 'W9',
+    documentId: 'W9',
     state: 'reserved',
     lockedPaths: ['src/a.ts', 'web/'],
     reservedAt: NOW,

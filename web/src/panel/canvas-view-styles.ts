@@ -4,7 +4,7 @@
  * Excalidraw 自带样式由 canvas-view 以文本引入挂一次 <style>，这里只管外壳、缩略图、侧栏与批注覆盖层。
  */
 export const CANVAS_CSS = `
-.cwl-work-item-body-canvas { padding: 0; overflow: hidden; display: flex; }
+.cwl-document-body-canvas { padding: 0; overflow: hidden; display: flex; }
 .cwl-canvas {
   flex: 1; min-width: 0; min-height: 0;
   display: flex; flex-direction: column;

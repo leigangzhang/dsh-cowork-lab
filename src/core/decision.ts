@@ -24,16 +24,16 @@
  *    `标题为空`（去首尾空白后）→ `未知类别：<class>` → `计划不存在：<planId>` → `任务不存在：<taskId>`（给了 planId 时任务要在该计划里）
  *    → `要推翻的记录不存在：<id>` → `只能推翻已落地的记录：<status>` → `正文不合 proposed 骨架：` + 问题用「；」连接。
  *    执行：一次 append（actor 'master'）：
- *    - workitem.created { item: { workItemId: newWorkItemId(), planId ?? null, taskId: null（正文不挂到任务的 workItemId 上），
+ *    - document.created { item: { documentId: newDocumentId(), planId ?? null, taskId: null（正文不挂到任务的 documentId 上），
  *      title: `决策：<title>`, path: decisionPath, kind 'markdown', text: body, revision 1, createdAt/updatedAt now } }；
  *    - decision.proposed { decision: { decisionId: newDecisionId(), title（去空白）, class, status 'proposed',
- *      date: now 按 utcOffsetMinutes 的本地日期, workItemId, planId ?? null, taskId ?? null, supersedes ?? null, createdAt/updatedAt now } }。
+ *      date: now 按 utcOffsetMinutes 的本地日期, documentId, planId ?? null, taskId ?? null, supersedes ?? null, createdAt/updatedAt now } }。
  *    summary `已记为提案：<path>`。
  *
  * 五、resolve({ decisionId, status, body })：拒绝按顺序：`记录不存在：<id>` → status 不是 implemented / rejected：`只能落地或驳回`
  *    → 记录不是 proposed：`记录已是 <status>；落地后的决定不原地改，推翻请新写一条并用 supersedes 指向它`
  *    → `正文不合 <status> 骨架：…`。
- *    执行：一次 append（actor 'master'）：workitem.revised { workItemId, revision: 当前 + 1, text: body, source 'topic', path: 新状态的 decisionPath }，
+ *    执行：一次 append（actor 'master'）：document.revised { documentId, revision: 当前 + 1, text: body, source 'topic', path: 新状态的 decisionPath }，
  *    再 decision.resolved { decisionId, status, revision }。summary `已<落地|驳回>：<新 path>`。
  *
  * 六、projectDecisions(events)：按 seq 折叠 decision.proposed（插入）与 decision.resolved（status、updatedAt = at），返回 Map。
@@ -50,13 +50,13 @@ import {
   type PlanId,
   type ProjectId,
   type TaskId,
-  type WorkItem,
-  type WorkItemId,
+  type Document,
+  type DocumentId,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
 import type { PlanStore } from './plan-store.ts'
 import type { Projection } from './plan-projection.ts'
-import { EMPTY_WORK_ITEMS, projectWorkItems } from './work-item.ts'
+import { EMPTY_DOCUMENTS, projectDocuments } from './document.ts'
 
 /** 类别的中文名（活动流、工作室卡片用）。 */
 export const DECISION_CLASS_NAMES: Readonly<Record<DecisionClass, string>> = {
@@ -218,7 +218,7 @@ export interface DecisionDeps {
   readonly ports: Pick<Ports, 'clock' | 'events' | 'publisher'>
   readonly store: PlanStore
   readonly newDecisionId: () => DecisionId
-  readonly newWorkItemId: () => WorkItemId
+  readonly newDocumentId: () => DocumentId
   readonly utcOffsetMinutes: number
 }
 
@@ -281,14 +281,14 @@ export function createDecisions(deps: DecisionDeps): Decisions {
 
       const now = ports.clock.now()
       const decisionId = deps.newDecisionId()
-      const workItemId = deps.newWorkItemId()
+      const documentId = deps.newDocumentId()
       const decision: DecisionRecord = {
         decisionId,
         title,
         class: input.class,
         status: 'proposed',
         date: localDate(now, deps.utcOffsetMinutes),
-        workItemId,
+        documentId,
         planId: input.planId ?? null,
         taskId: input.taskId ?? null,
         supersedes: input.supersedes ?? null,
@@ -296,8 +296,8 @@ export function createDecisions(deps: DecisionDeps): Decisions {
         updatedAt: now,
       }
       const path = decisionPath(decision)
-      const item: WorkItem = {
-        workItemId,
+      const item: Document = {
+        documentId,
         planId: decision.planId,
         taskId: null,
         title: `决策：${title}`,
@@ -309,7 +309,7 @@ export function createDecisions(deps: DecisionDeps): Decisions {
         updatedAt: now,
       }
       await append([
-        { at: now, projectId, type: 'workitem.created', actor: 'master', payload: { item } },
+        { at: now, projectId, type: 'document.created', actor: 'master', payload: { item } },
         { at: now, projectId, type: 'decision.proposed', actor: 'master', payload: { decision } },
       ])
       return { ok: true, decisionId, path, summary: `已记为提案：${path}` }
@@ -325,8 +325,8 @@ export function createDecisions(deps: DecisionDeps): Decisions {
       }
       const issues = checkDecisionBody(input.status, input.body)
       if (issues.length > 0) return fail(`正文不合 ${input.status} 骨架：${issues.join('；')}`)
-      const item = projectWorkItems(EMPTY_WORK_ITEMS, events).items.get(record.workItemId)
-      if (item === undefined) return fail(`记录的正文不存在：${record.workItemId}`)
+      const item = projectDocuments(EMPTY_DOCUMENTS, events).items.get(record.documentId)
+      if (item === undefined) return fail(`记录的正文不存在：${record.documentId}`)
 
       const now = ports.clock.now()
       const revision = item.revision + 1
@@ -335,9 +335,9 @@ export function createDecisions(deps: DecisionDeps): Decisions {
         {
           at: now,
           projectId,
-          type: 'workitem.revised',
+          type: 'document.revised',
           actor: 'master',
-          payload: { workItemId: record.workItemId, revision, text: input.body, source: 'topic', path },
+          payload: { documentId: record.documentId, revision, text: input.body, source: 'topic', path },
         },
         { at: now, projectId, type: 'decision.resolved', actor: 'master', payload: { decisionId: record.decisionId, status: input.status, revision } },
       ])

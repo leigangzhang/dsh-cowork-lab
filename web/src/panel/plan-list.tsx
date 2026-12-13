@@ -34,7 +34,7 @@ import {
   type TopicView,
 } from '../../../src/protocol/index.ts'
 import { effectiveRunParams, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
-import { openWorkItem } from '../host/host-sim.ts'
+import { openDocument } from '../host/host-sim.ts'
 import { Button } from '../shared/ui/button.tsx'
 import type { ChipTone } from '../shared/ui/chip.tsx'
 import {
@@ -376,7 +376,7 @@ function renderTaskContextCell(view: TaskRowView): ReactElement {
 function renderTaskEntryCell(task: Task, view: TaskRowView, model: PlanListRowModel): ReactElement {
   const pendingInbox = view.pendingInbox
   const focusInbox = model.onFocusInbox
-  const workItemId = task.workItemId
+  const documentId = task.documentId
   const sessionId = view.observation.sessionId
   return (
     <td className="cwl-pl-col-entry" data-testid={`plan-list-entry-${task.taskId}`}>
@@ -397,15 +397,15 @@ function renderTaskEntryCell(task: Task, view: TaskRowView, model: PlanListRowMo
           </span>
         </Button>
       ) : null}
-      {workItemId !== null ? (
+      {documentId !== null ? (
         <Button
           variant="ghost"
           className={view.hasInboxAction ? 'cwl-btn cwl-plan-open cwl-pl-hover-only' : 'cwl-btn cwl-plan-open'}
-          testId={`plan-open-work-item-${task.taskId}`}
+          testId={`plan-open-document-${task.taskId}`}
           title={sessionId ?? undefined}
           onClick={(event) => {
             event.stopPropagation()
-            openWorkItem(workItemId, task.title)
+            openDocument(documentId, task.title)
           }}
         >
           会话

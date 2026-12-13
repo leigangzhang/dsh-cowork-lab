@@ -15,29 +15,29 @@ const VIEWPORTS = {
 async function openFromPlanList(page: Page): Promise<void> {
   await page.getByTestId('plan-view-tab-list').click()
   await page.getByTestId('plan-list-task-T4').hover()
-  await page.getByTestId('plan-open-work-item-T4').click()
+  await page.getByTestId('plan-open-document-T4').click()
 }
 
-async function openWorkItem(page: Page): Promise<void> {
+async function openDocument(page: Page): Promise<void> {
   await page.goto('/?hb=0&demo=live')
   await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
   await expect(page.getByTestId('plan-views')).toBeVisible()
   await openFromPlanList(page)
-  await expect(page.getByTestId('work-item-tab')).toBeVisible()
+  await expect(page.getByTestId('document-tab')).toBeVisible()
 }
 
 test('工作项标签：从计划列表打开，正文、行号块与计数来自投影', async ({ page }) => {
-  await openWorkItem(page)
+  await openDocument(page)
 
-  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toContainText('列表视图')
-  await expect(page.getByTestId('work-item-crumb')).toContainText('· 工作项 · ')
-  await expect(page.getByTestId('work-item-path')).toHaveText('docs/p2-board.md')
-  await expect(page.getByTestId('work-item-revision')).toHaveText('r1')
-  await expect(page.getByTestId('work-item-thread-count')).toHaveText('批注 1')
-  await expect(page.getByTestId('work-item-tab')).toHaveAttribute('data-suggestions', '2')
+  await expect(page.getByTestId('sidebar-tab-document:W1')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('sidebar-tab-document:W1')).toContainText('列表视图')
+  await expect(page.getByTestId('document-crumb')).toContainText('· 工作项 · ')
+  await expect(page.getByTestId('document-path')).toHaveText('docs/p2-board.md')
+  await expect(page.getByTestId('document-revision')).toHaveText('r1')
+  await expect(page.getByTestId('document-thread-count')).toHaveText('批注 1')
+  await expect(page.getByTestId('document-tab')).toHaveAttribute('data-suggestions', '2')
 
-  const body = page.getByTestId('work-item-body')
+  const body = page.getByTestId('document-body')
   await expect(body.locator('[data-source-line-start]').first()).toBeVisible()
   // 块级元素的源码行范围是 1 起、闭区间：标题在第 1 行，代码块在第 15–18 行。
   await expect(body.locator('h1[data-source-line-start="1"][data-source-line-end="1"]')).toHaveText('列表视图设计方案')
@@ -48,17 +48,17 @@ test('工作项标签：从计划列表打开，正文、行号块与计数来�
 })
 
 test('工作项标签：同一工作项不重复开，关闭后回到 Cowork', async ({ page }) => {
-  await openWorkItem(page)
-  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveCount(1)
+  await openDocument(page)
+  await expect(page.getByTestId('sidebar-tab-document:W1')).toHaveCount(1)
 
   // 回到 Cowork 再点一次入口：id 已存在就切过去，不重复开。
   await page.getByTestId('sidebar-tab-cowork').click()
   await expect(page.getByTestId('plan-views')).toBeVisible()
   await openFromPlanList(page)
-  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveCount(1)
+  await expect(page.getByTestId('sidebar-tab-document:W1')).toHaveCount(1)
 
-  await page.getByTestId('sidebar-tab-close-work-item:W1').click()
-  await expect(page.getByTestId('sidebar-tab-work-item:W1')).toHaveCount(0)
+  await page.getByTestId('sidebar-tab-close-document:W1').click()
+  await expect(page.getByTestId('sidebar-tab-document:W1')).toHaveCount(0)
   await expect(page.getByTestId('sidebar-tab-cowork')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('cowork-panel')).toBeVisible()
 })
@@ -71,8 +71,8 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
       await expect(page.getByTestId('plan-views')).toBeVisible()
       await openFromPlanList(page)
-      await expect(page.getByTestId('work-item-tab')).toBeVisible()
-      await expect(page).toHaveScreenshot(`work-item-tab-${theme}-${size}.png`, { fullPage: true })
+      await expect(page.getByTestId('document-tab')).toBeVisible()
+      await expect(page).toHaveScreenshot(`document-tab-${theme}-${size}.png`, { fullPage: true })
     })
   }
 }

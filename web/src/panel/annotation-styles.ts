@@ -13,7 +13,7 @@ export const ANNOTATION_CSS = `
 }
 .cwl-anno[data-layout="rail"] .cwl-anno-grid { grid-template-columns: minmax(0, 1fr) 24px; column-gap: 6px; }
 .cwl-anno-doc { min-width: 0; padding: 47px 28px 20px; box-sizing: border-box; }
-.cwl-anno-doc .cwl-work-item-md { width: 100%; max-width: none; margin: 0; font-size: 14px; line-height: 1.75; }
+.cwl-anno-doc .cwl-document-md { width: 100%; max-width: none; margin: 0; font-size: 14px; line-height: 1.75; }
 
 /* 阅读态正文：设计稿的 MarkdownText 排版（标题、表格、绿色引用、图稿链接卡）。 */
 .cwl-anno-doc .cwl-md h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.4; }
@@ -251,7 +251,7 @@ textarea.cwl-comment-input {
   font: inherit; font-size: 13px; line-height: 1.5;
 }
 textarea.cwl-comment-input.cwl-input, textarea.cwl-comment-input.cwl-diagram-reply-input, textarea.cwl-comment-input.cwl-canvas-reply-input { height: auto; min-height: 32px; padding-top: 6px; padding-bottom: 6px; }
-.cwl-work-item-outline-slot { display: contents; }
+.cwl-document-outline-slot { display: contents; }
 .cwl-thread-drawer {
   width: 232px; flex: none; box-sizing: border-box; overflow-y: auto; padding: 10px;
   display: flex; flex-direction: column; gap: 10px;
@@ -267,8 +267,8 @@ textarea.cwl-comment-input.cwl-input, textarea.cwl-comment-input.cwl-diagram-rep
 .cwl-thread-drawer-body { color: var(--cwk-ink); white-space: pre-wrap; }
 .cwl-thread-drawer-resolve { align-self: flex-start; }
 .cwl-thread-drawer-note { margin: 0; color: var(--cwk-soft); font-size: 12px; }
-.cwl-work-item-split { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: stretch; }
-.cwl-work-item-split > .cwl-work-item-body { min-width: 0; }
+.cwl-document-split { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: stretch; }
+.cwl-document-split > .cwl-document-body { min-width: 0; }
 .cwl-anno-error { margin: 4px 0 0; color: var(--cwk-danger); font-size: 12px; }
 
 .cwl-anno-archive { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
