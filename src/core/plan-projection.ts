@@ -30,7 +30,7 @@
  * | plan.deadline_changed | P8（1.7.0）：deadline、rev 取载荷，updatedAt = at；计划不存在则抛错 |
  * | host.suspended | P7（1.4.0）：to > from 时 { from, to } 追加到 suspensions（按 seq 顺序）；否则无 |
  * | workitem.created | P7（1.4.0）：item.taskId 非 null、任务在投影里且 workItemId 为 null 时 task.workItemId = item.workItemId（计划 rev、任务 planRev 不变；同一任务第一份工作项为准）；否则无 |
- * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* / session.observed / project.convention_changed / notification.read | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
+ * | message.* / timer.* / watchdog.signal / 其余 workitem.* / annotation.* / suggestion.* / studio.* / interjection.* / decision.* / session.observed / project.convention_changed / notification.read / review.recorded | 无（这些不在 Projection 里；工作项见 work-item-projection.ts） |
  */
 import type {
   Assignment,
@@ -361,6 +361,7 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       case 'annotation.asked':
       case 'suggestion.proposed':
       case 'suggestion.elements_proposed':
+      case 'review.recorded':
       case 'workitem.confirmed':
       case 'studio.asset_added':
       case 'studio.asset_removed':

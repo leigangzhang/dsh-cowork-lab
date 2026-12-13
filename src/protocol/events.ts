@@ -24,6 +24,7 @@ import type {
   PlanApprovalMode,
   PlanId,
   PlanStatus,
+  ReviewVerdict,
   Policy,
   ProjectId,
   RunParams,
@@ -138,6 +139,19 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
     readonly cause: TaskTransitionCause
     readonly note: string | null
   }
+  /**
+   * 1.11.0：一次评审的结论。与它引起的 task.status_changed 在同一次 append 里，排在前面。
+   * 工作室的评审报告卡片由它生成（src/core/studio.ts）。
+   */
+  'review.recorded': {
+    readonly taskId: TaskId
+    readonly verdict: ReviewVerdict
+    readonly note: string
+    /** 被评审的主题、主题名与会话；指派上没有时为 null。 */
+    readonly topicId: TopicId | null
+    readonly topicName: string | null
+    readonly sessionId: SessionId | null
+  }
   'assignment.reserved': { readonly assignment: Assignment }
   'assignment.dispatched': {
     readonly assignmentId: AssignmentId
@@ -238,6 +252,7 @@ export const EVENT_TYPES = [
   'project.convention_changed',
   'feature.topic_bound',
   'task.status_changed',
+  'review.recorded',
   'assignment.reserved',
   'assignment.dispatched',
   'assignment.progress',

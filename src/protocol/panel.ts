@@ -31,8 +31,8 @@ import type { DocumentSummary, DocumentView, NotificationsView, PlanTimeline, Pr
 import type { ActivityCategory, ExportFormat, LibraryItem, StudioAsset, StudioAssetRole, StudioEntry, StudioTarget } from './studio.ts'
 import type { ElementAnchor, TextAnchor, WorkItemView } from './work-item.ts'
 
-/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）；1.10.0：收件箱权限审批条目与处理结果。 */
-export const PROTOCOL_VERSION = '1.10.0'
+/** 2026-12-06 冻结为 1.0.0（P7）；之后按语义化版本，见 docs/protocol.md 第 8 节。1.1.0：转为画布；1.2.0：规划器出整份计划与批准模式；1.3.0：插话分类与撤回；1.4.0：决策记录；1.5.0：会话巡检与项目级运行参数默认；1.6.0：运行参数补全；1.7.0：运行态、计划时间线、项目记忆（P8）；1.8.0：规则检查、通知、进度与合并队列、分钟估时、只读文档（P8）；1.9.0：图表与画布导出进工作室、素材库、Markdown 编辑工具（P8）；1.10.0：收件箱权限审批条目与处理结果；1.11.0：评审结果事件。 */
+export const PROTOCOL_VERSION = '1.11.0'
 
 // ---------------------------------------------------------------------------
 // 收件箱：所有审核项只进收件箱，一行一项，原位展开一项。

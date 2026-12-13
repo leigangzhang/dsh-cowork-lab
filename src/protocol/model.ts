@@ -284,6 +284,10 @@ export interface ArtifactRef {
   readonly fromTaskId: TaskId | null
 }
 
+/** 1.11.0：一次评审的结论。 */
+export const REVIEW_VERDICTS = ['pass', 'needs_revision'] as const
+export type ReviewVerdict = (typeof REVIEW_VERDICTS)[number]
+
 export const REVIEW_POLICIES = ['none', 'independent', 'user'] as const
 export type ReviewPolicy = (typeof REVIEW_POLICIES)[number]
 
