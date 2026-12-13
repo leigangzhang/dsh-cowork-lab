@@ -52,9 +52,6 @@ function snapshotStore(current: Plan): PlanStore {
     setPlanStatus: async () => {
       throw new Error('unused')
     },
-    applyPatch: async () => {
-      throw new Error('unused')
-    },
   }
 }
 

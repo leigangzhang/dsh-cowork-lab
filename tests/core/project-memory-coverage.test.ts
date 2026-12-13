@@ -28,9 +28,6 @@ test('addPolicy：kind 不在三种之内的 check 直接拒绝，不读快照�
     setPlanStatus: async () => {
       throw new Error('unused')
     },
-    applyPatch: async () => {
-      throw new Error('unused')
-    },
   }
   const commands = createMemoryCommands({
     projectId: 'proj',

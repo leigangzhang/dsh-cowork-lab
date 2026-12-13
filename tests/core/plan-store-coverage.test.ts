@@ -1,11 +1,11 @@
 /**
- * plan-store 行覆盖：导入问题的完整列表排序，以及文档约定的 applyPatch 未实现错误。
+ * plan-store 行覆盖：导入问题的完整列表排序。
  * 规则见 src/core/plan-store.ts 文件头。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createMemoryPorts } from '../../src/adapters/memory/index.ts'
-import { createPlanStore, NotImplementedError } from '../../src/core/index.ts'
+import { createPlanStore } from '../../src/core/index.ts'
 import type { FeatureDraft, PlanDraft, TaskDraft } from '../../src/protocol/index.ts'
 import { contract } from '../fixtures/builders.ts'
 
@@ -37,15 +37,4 @@ test('importPlan：同类问题的 taskIds 首元素相同时按完整列表排�
       ['scope_overlap', ['B1', 'C1']],
     ],
   )
-})
-
-test('applyPatch：P5 之前调用抛 NotImplementedError，且不写事件', async () => {
-  const ports = createMemoryPorts('2026-12-05T06:00:00.000Z')
-  const store = createPlanStore('proj', ports, { pathExists: () => true, newPlanId: () => 'P1' })
-
-  await assert.rejects(
-    async () => store.applyPatch({ planId: 'P1', baseRev: 1, reason: '未实现', ops: [] }),
-    (error: unknown) => error instanceof NotImplementedError,
-  )
-  assert.deepEqual(await ports.events.read(), [])
 })

@@ -30,7 +30,6 @@
  * - 计划不存在 → 抛 PlanCommandError('unknown_plan')；PLAN_TRANSITIONS 不允许 → 抛 PlanCommandError('illegal_status')。
  * - 否则追加 plan.status_changed { planId, rev: 当前 rev, from, to, reason }。
  *
- * applyPatch：补丁的语义（split / merge / reorder …）属于 P5 重规划，P0 不实现，调用抛 NotImplementedError。
  */
 import {
   DEFAULT_BUDGETS,
@@ -42,13 +41,12 @@ import {
   type PlanDraft,
   type PlanId,
   type PlanIssue,
-  type PlanPatch,
   type ProjectId,
   type RepoPath,
   type Task,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
-import { NotImplementedError, PlanCommandError } from './errors.ts'
+import { PlanCommandError } from './errors.ts'
 import { EMPTY_PROJECTION, projectEvents, type Projection } from './plan-projection.ts'
 import { PLAN_ISSUE_ORDER, validatePlanDraft } from './plan-validate.ts'
 
@@ -70,8 +68,6 @@ export interface PlanStore {
     readonly planId?: PlanId
   }): Promise<{ readonly planId: PlanId | null; readonly issues: readonly PlanIssue[] }>
   setPlanStatus(planId: PlanId, to: Plan['status'], reason: string): Promise<void>
-  /** P5 实现。 */
-  applyPatch(patch: PlanPatch): Promise<{ readonly rev: number | null; readonly issues: readonly PlanIssue[] }>
 }
 
 function compareText(left: string, right: string): number {
@@ -234,8 +230,5 @@ export function createPlanStore(projectId: ProjectId, ports: Ports, options: Pla
       publish(written)
     },
 
-    applyPatch(_patch) {
-      throw new NotImplementedError('applyPatch')
-    },
   }
 }

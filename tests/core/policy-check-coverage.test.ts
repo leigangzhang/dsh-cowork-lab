@@ -47,9 +47,6 @@ test('createPolicyChecker：提醒投递失败不影响 policy_violation 信号�
     setPlanStatus: async () => {
       throw new Error('unused')
     },
-    applyPatch: async () => {
-      throw new Error('unused')
-    },
   }
   ports.sessions.recordToolCall('S1', {
     at: NOW,

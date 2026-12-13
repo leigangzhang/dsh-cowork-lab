@@ -31,9 +31,6 @@ function storeFor(currentPlan: Plan, currentTask: Task, currentAssignment: Assig
     setPlanStatus: async () => {
       throw new Error('unused')
     },
-    applyPatch: async () => {
-      throw new Error('unused')
-    },
   }
 }
 

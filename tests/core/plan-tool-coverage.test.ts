@@ -29,9 +29,6 @@ function storeWithPlans(plans: readonly ReturnType<typeof plan>[]): PlanStore {
     setPlanStatus: async () => {
       throw new Error('unused')
     },
-    applyPatch: async () => {
-      throw new Error('unused')
-    },
   }
 }
 

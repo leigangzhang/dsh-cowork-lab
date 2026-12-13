@@ -39,9 +39,6 @@ function setup(): { ports: MemoryPorts; inspector: SessionInspector } {
     setPlanStatus: async () => {
       throw new Error('unused')
     },
-    applyPatch: async () => {
-      throw new Error('unused')
-    },
   }
   ports.sessions.sessions.set('S1', { ...session('S1', { running: true }), topicId: null, inbox: [] })
   ports.sessions.recordToolCall('S1', {
