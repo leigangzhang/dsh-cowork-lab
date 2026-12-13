@@ -171,7 +171,7 @@ function renderDiagram(source: string, idPrefix: string): RenderState {
 }
 
 /** 首次打开即含尾部语法错误时，退回渲染最长有效前缀，避免预览区空白。 */
-function renderValidPrefix(
+export function renderValidPrefix(
   source: string,
   idPrefix: string,
 ): { readonly svg: string; readonly type: string } | null {

@@ -85,6 +85,33 @@ test('工作室：网格 / 列表切换', async ({ page }) => {
   await expect(page.getByTestId('studio-entries')).toHaveClass(/cwl-studio-grid/)
 })
 
+test('工作室：文档与图表缩略图是渲染结果，不显示源码', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  await expect(page.getByTestId('studio-card-work-item:W1').locator('.cwl-studio-doc h1')).toBeVisible()
+  await expect(page.getByTestId('studio-card-work-item:W2').locator('.cwl-studio-diagram svg')).toBeVisible()
+  await expect(page.locator('.cwl-studio-md')).toHaveCount(0)
+})
+
+test('工作室：按名称或文件名搜索；列表视图每行同高', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openStudio(page)
+  const cards = page.locator('[data-testid^="studio-card-"]')
+  const total = await cards.count()
+
+  await page.getByTestId('studio-search').fill('rfc')
+  await expect(cards).toHaveCount(1)
+  await expect(page.getByTestId('studio-card-input:SA3')).toBeVisible()
+  await page.getByTestId('studio-search').fill('没有这个文件')
+  await expect(page.getByTestId('studio-empty')).toBeVisible()
+  await page.getByTestId('studio-search').fill('')
+  await expect(cards).toHaveCount(total)
+
+  await page.getByTestId('studio-view-list').click()
+  const heights = await cards.evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().height)))
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1)
+})
+
 test('工作室：添加链接资料；地址不合法时显示中文错误', async ({ page }) => {
   await page.setViewportSize(VIEWPORTS.wide)
   await openStudio(page)
