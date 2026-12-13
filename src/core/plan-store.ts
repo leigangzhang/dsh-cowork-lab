@@ -83,9 +83,7 @@ function sortIssues(issues: readonly PlanIssue[]): PlanIssue[] {
   return [...issues].sort((left, right) => {
     const byCode = rankOf(left.code) - rankOf(right.code)
     if (byCode !== 0) return byCode
-    const leftFirst = left.taskIds[0] ?? ''
-    const rightFirst = right.taskIds[0] ?? ''
-    if (leftFirst !== rightFirst) return compareText(leftFirst, rightFirst)
+    // 首元素也由下面的循环从 index 0 比较，不再单独短路。
     const length = Math.min(left.taskIds.length, right.taskIds.length)
     for (let index = 0; index < length; index++) {
       const compared = compareText(left.taskIds[index] as string, right.taskIds[index] as string)

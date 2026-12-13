@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: open
+status: delivered
 writeSet: [src/core/runtime-view.ts, src/core/document.ts, src/core/canvas-scene.ts, src/core/plan-store.ts, src/core/router.ts, src/core/approval-tracker.ts, src/core/plan-propose.ts, src/core/document-projection.ts, src/core/merge-flow.ts, tests/core/runtime-view-mutation.test.ts, tests/core/document-mutation.test.ts, tests/core/canvas-scene-mutation.test.ts, tests/core/plan-store-mutation.test.ts, tests/core/router-mutation.test.ts, tests/core/approval-tracker-mutation.test.ts, tests/core/plan-propose-mutation.test.ts, tests/core/document-projection-mutation.test.ts, tests/core/merge-flow-mutation.test.ts, docs/handoff/mutation/T-0071.md]
 accept: [npm run check]
 dependsOn: []
@@ -49,5 +49,16 @@ DSH_MUTATION_CACHE="$PWD/.dsh-cowork/cache" node /Users/ray/Workspace/dsh-cowork
 - `npm run check` 全绿。
 
 ## 交付
+
+2026-12-13 第 1 轮（DSH）：
+
+- 结论：196 个存活变异全部处置完；逐文件计数与 54 条等价、9 条债务的逐条表见 `docs/handoff/mutation/T-0071.md`。
+- 逐文件复跑账本（`.dsh-cowork/mutation/`，文件对应关系见结论文档）：剩余 `survived` 63 = 等价 54 + 债务 9。另 `plan-store` 有 1 个、`document` 有 2 个 `timeout`（死循环变异，测试以超时终止），不计入 survived。
+- 新增用例：`tests/core/{runtime-view,document,canvas-scene,plan-store,router,approval-tracker,plan-propose,document-projection,merge-flow}-mutation.test.ts`。未改、未删、未跳过已有用例；`tests/rules/` 未动。
+- 删除：`src/core/plan-store.ts` 的 `sortIssues` 首元素重复短路（循环从 index 0 重算同一对值），6 个变异随代码删除，行为不变。
+- 验收命令：`npm run check` 尾部为 `# tests 865 / # pass 865 / # fail 0 / # cancelled 0 / # skipped 0 / # todo 0`（typecheck 通过）。
+- 附带：`npm run handoff -- check` 通过（73 张工单）；`npm run e2e` → `123 passed`（无界面改动，未更新截图基线）。
+- diff 摘要：`src/core/` 里本单 9 个文件（只有 `plan-store.ts` 删冗余守卫）；新增 `tests/core/` 9 个测试文件；新增 `docs/handoff/mutation/T-0071.md`。
+- 按用户要求未提交 git。协议缺口、对规则用例的异议：无。
 
 ## 评审
