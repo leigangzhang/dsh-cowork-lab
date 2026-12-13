@@ -1,12 +1,12 @@
 ---
 id: T-0063
-title: 迁回前整改：拆分超复杂度阈值的函数
+title: 复杂度拆分 A：src/core
 from: claude
 to: dsh
 kind: task
 phase: P8
 status: open
-writeSet: [src/core, web/src/panel, web/src/host, web/src/kit]
+writeSet: [src/core]
 accept: [npm run check]
 dependsOn: []
 created: 2026-12-12
@@ -14,7 +14,7 @@ created: 2026-12-12
 
 ## 目标
 
-`src/` 与 `web/src/` 里没有圈复杂度 > 20 或认知复杂度 > 15 的函数（现在 src/core 约 51 个、web/src 约 61 个）。这是迁回 dsh-cowork 的前置整改（见 [migration.md](../migration.md) 决定 C）。
+`src/core/` 里没有圈复杂度 > 20 或认知复杂度 > 15 的函数（约 51 个）。 这是迁回 dsh-cowork 的前置整改（见 [migration.md](../migration.md) 决定 C）。三张单（T-0063、T-0065、T-0066）并行，各只改自己写集合里的文件；新拆出的文件用写集合内原文件名做前缀。
 
 度量命令（在仓库根目录运行；二进制与配置只读引用 dsh-cowork，不要改那个仓库）：
 
@@ -36,9 +36,9 @@ created: 2026-12-12
 
 ## 验收
 
-- 上面的度量命令里，`src/`、`web/src/` 超两项阈值的函数为 0；做不到的逐个列出函数与理由。
+- 上面的度量命令里，超两项阈值的函数在本单写集合内为 0；做不到的逐个列出函数与理由。
 - `npm run check` 全绿（725 条）。
-- `CI=1 npm run e2e` 全绿，包含截图比对（基线已放在本工作区）。沙箱里起不了浏览器就写明，由 Claude 跑。
+- `CI=1 npm run e2e` 全绿，包含截图比对（基线已放在本工作区）。端口 4173 固定，被另外两张单占用时等一会儿重试，不要结束别人的进程。沙箱里起不了浏览器就写明，由 Claude 跑。
 
 ## 交付
 
