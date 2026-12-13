@@ -286,7 +286,7 @@ export function CoworkPanel({
             live={live}
             emptyText={tab.empty}
             onSelectTask={focusPlanTask}
-            onFocusInbox={focusInboxItem}
+            onOpenSession={(sessionId, title) => mainAreaNavigation.open('chat', { sessionId, title })}
           />
         ) : null}
         {tab.id === 'topics' && demo !== null ? <TopicList items={demo.topics} /> : null}

@@ -54,10 +54,10 @@ export const TOPIC_LIST_CSS = `
 }
 
 .cwl-topic-grp {
-  font-size: 12px;
-  font-weight: 400;
+  font-size: 14px;
+  font-weight: 500;
   line-height: 1.5;
-  color: var(--cwk-soft);
+  color: var(--cwk-ink);
   padding: 10px 8px 4px;
   display: flex;
   justify-content: space-between;
@@ -69,8 +69,8 @@ export const TOPIC_LIST_CSS = `
   border: 0;
   background: transparent;
   font: inherit;
-  font-size: 12px;
-  font-weight: 400;
+  font-size: 14px;
+  font-weight: 500;
   line-height: 1.5;
   color: var(--cwk-soft);
   padding: 14px 8px 4px;

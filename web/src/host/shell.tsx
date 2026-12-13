@@ -186,8 +186,20 @@ export function HostShell({
           >
             {mainTab === 'chat' ? (
               <div className="cwl-main-chat" data-testid="main-chat">
-                <p className="cwl-main-chat-title">主会话（宿主模拟）</p>
-                <p className="cwl-main-chat-note">Chat 对话在真宿主里显示；这里只保留占位。</p>
+                {mainRequest.session === null ? (
+                  <>
+                    <p className="cwl-main-chat-title">主会话（宿主模拟）</p>
+                    <p className="cwl-main-chat-note">Chat 对话在真宿主里显示；这里只保留占位。</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="cwl-main-chat-title">主题会话「{mainRequest.session.title}」</p>
+                    <p className="cwl-main-chat-note">会话 {mainRequest.session.sessionId} 的对话在真宿主里显示；这里只保留占位。</p>
+                    <Button variant="ghost" className="cwl-btn" testId="main-chat-back" onClick={() => mainAreaNavigation.open('chat')}>
+                      回到主会话
+                    </Button>
+                  </>
+                )}
               </div>
             ) : (
               <ArtifactStudio

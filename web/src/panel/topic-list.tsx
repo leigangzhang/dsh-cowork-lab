@@ -3,7 +3,7 @@
  * - `?demo=p1`：`TopicList` 按行展示演示数据（保持原有基线与 e2e/topics.spec.ts）。
  * - `?demo=live` / `?demo=design`：`LiveTopicList` 从 RuntimeView 派生，左栏按「阻塞 / 运行中 / 排队 / 空闲 / 已解决」
  *   分组，右栏展示收件箱（复用 inbox.tsx 的审批、处理结果与错误文案；可点漏斗只筛单个主题，不打开会话；
- *   点行跳到计划视图选中对应任务）。
+ *   点行打开主题会话，没有会话时跳到计划里的对应任务）。
  *
  * 颜色只用 var(--cwk-*) / var(--cwl-*)；外观由 topic-list-styles.ts（live）与 kit-styles.ts（p1）决定。
  */
@@ -175,6 +175,19 @@ function subtitleForTopic(
   return currentTask?.title ?? ''
 }
 
+/** 条目对应的主题会话：先认条目自带的会话，再按任务所属 Feature 找主题。 */
+function sessionTopicOf(
+  item: InboxItem,
+  topics: readonly TopicView[],
+  projection: Projection,
+): { readonly sessionId: string; readonly title: string } | null {
+  const featureId = item.taskId === null ? undefined : projection.tasks.get(item.taskId)?.featureId
+  const topic = topics.find((candidate) => item.sessionId != null && candidate.sessionId === item.sessionId)
+    ?? topics.find((candidate) => featureId !== undefined && candidate.featureIds.includes(featureId))
+  const sessionId = item.sessionId ?? topic?.sessionId ?? null
+  return sessionId === null ? null : { sessionId, title: topic?.title ?? item.title }
+}
+
 function inboxBelongsToTopic(
   item: InboxItem,
   topic: TopicView,
@@ -194,7 +207,7 @@ export interface LiveTopicListProps {
   readonly live?: LiveCore | null
   readonly emptyText: string
   readonly onSelectTask?: (taskId: string) => void
-  readonly onFocusInbox?: (itemId: string) => void
+  readonly onOpenSession?: (sessionId: string, title: string) => void
 }
 
 export function LiveTopicList({
@@ -205,7 +218,7 @@ export function LiveTopicList({
   live = null,
   emptyText,
   onSelectTask,
-  onFocusInbox,
+  onOpenSession,
 }: LiveTopicListProps): ReactElement {
   const [doneOpen, setDoneOpen] = useState(false)
   const [selectedTopicId, setSelectedTopicId] = useState<TopicId | null>(null)
@@ -347,7 +360,6 @@ export function LiveTopicList({
               ) : (
                 <div className="cwl-topic-grp">
                   <span>{GROUP_LABEL[groupId]}</span>
-                  <span>{group.length}</span>
                 </div>
               )}
               {expanded ? (
@@ -373,7 +385,8 @@ export function LiveTopicList({
                         data-testid={`topic-row-${topic.topicId}`}
                         onClick={() => {
                           setMenuTopicId(null)
-                          if (topic.currentTaskId !== null) onSelectTask?.(topic.currentTaskId)
+                          if (topic.sessionId !== null) onOpenSession?.(topic.sessionId, topic.title)
+                          else if (topic.currentTaskId !== null) onSelectTask?.(topic.currentTaskId)
                         }}
                       >
                         <span className="cwl-topic-tr-dot" data-group={topic.group} aria-hidden="true" />
@@ -548,6 +561,7 @@ export function LiveTopicList({
           const expanded = effectiveExpandedId === item.itemId
           const elapsed = formatElapsed(item.createdAt, now)
           const openSessionAction = item.actions.find((a) => a.actionId === 'open_session')
+          const sessionTopic = sessionTopicOf(item, topics, projection)
           const buttonActions = [
             ...item.actions.filter((a) => a.actionId !== 'open_session' && !a.primary),
             ...item.actions.filter((a) => a.actionId !== 'open_session' && a.primary),
@@ -576,33 +590,17 @@ export function LiveTopicList({
                     <div className="cwl-topics-card-body">{item.body}</div>
                   ) : null}
                   <div className="cwl-topics-card-acts">
-                    {openSessionAction !== undefined ? (
+                    {sessionTopic !== null || openSessionAction !== undefined ? (
                       <button
                         type="button"
                         className="cwl-topics-link"
                         disabled={busyItemId !== null}
                         onClick={() => {
-                          if (item.taskId !== null) onSelectTask?.(item.taskId)
-                          else runInboxAction(item, openSessionAction.actionId)
+                          if (sessionTopic !== null) onOpenSession?.(sessionTopic.sessionId, sessionTopic.title)
+                          if (openSessionAction !== undefined) runInboxAction(item, openSessionAction.actionId)
                         }}
                       >
-                        {openSessionAction.label}
-                      </button>
-                    ) : item.taskId !== null && onSelectTask !== undefined ? (
-                      <button
-                        type="button"
-                        className="cwl-topics-link"
-                        onClick={() => onSelectTask(item.taskId!)}
-                      >
-                        打开会话
-                      </button>
-                    ) : onFocusInbox !== undefined ? (
-                      <button
-                        type="button"
-                        className="cwl-topics-link"
-                        onClick={() => onFocusInbox(item.itemId)}
-                      >
-                        在收件箱查看
+                        {openSessionAction?.label ?? '打开会话'}
                       </button>
                     ) : null}
                     <span className="cwl-topics-act-spacer" />

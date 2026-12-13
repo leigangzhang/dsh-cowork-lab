@@ -181,15 +181,17 @@ export const coworkPanelNavigation = {
 /** 左侧主区的切换请求（T-0046）：活动流的「Artifact 工作室」链接、资料条目的「工作室」。 */
 export interface MainAreaRequest {
   readonly tab: 'chat' | 'cowork'
+  /** 切到某个主题会话时带上；null 是主会话。 */
+  readonly session: { readonly sessionId: string; readonly title: string } | null
   readonly nonce: number
 }
 
-let mainAreaRequest: MainAreaRequest = { tab: 'chat', nonce: 0 }
+let mainAreaRequest: MainAreaRequest = { tab: 'chat', session: null, nonce: 0 }
 const mainAreaListeners = new Set<() => void>()
 
 export const mainAreaNavigation = {
-  open(tab: 'chat' | 'cowork'): void {
-    mainAreaRequest = { tab, nonce: mainAreaRequest.nonce + 1 }
+  open(tab: 'chat' | 'cowork', session: MainAreaRequest['session'] = null): void {
+    mainAreaRequest = { tab, session, nonce: mainAreaRequest.nonce + 1 }
     for (const listener of mainAreaListeners) listener()
   },
   subscribe(listener: () => void): () => void {
