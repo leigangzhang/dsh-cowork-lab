@@ -111,6 +111,199 @@ function subtitle(entry: WorkItemSummary): string {
   return parts.join(' · ')
 }
 
+function filterByTitle(entries: readonly WorkItemSummary[], query: string): readonly WorkItemSummary[] {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') return entries
+  return entries.filter((entry) => entry.view.item.title.toLowerCase().includes(needle))
+}
+
+function countStages(entries: readonly WorkItemSummary[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>([['all', entries.length]])
+  for (const entry of entries) counts.set(entry.stage, (counts.get(entry.stage) ?? 0) + 1)
+  return counts
+}
+
+interface StageChipsProps {
+  readonly filter: StageFilter
+  readonly counts: ReadonlyMap<string, number>
+  readonly onFilter: (filter: StageFilter) => void
+}
+
+function StageChips(props: StageChipsProps): ReactElement {
+  return (
+    <div className="cwl-wil-chips" role="group" aria-label="阶段">
+      {STAGE_FILTERS.map((entry) => (
+        <Button
+          key={entry.id}
+          variant="ghost"
+          className="cwl-studio-chip"
+          testId={`work-item-filter-${entry.id}`}
+          ariaPressed={props.filter === entry.id}
+          onClick={() => props.onFilter(entry.id)}
+        >
+          {entry.label}
+          <span className="cwl-studio-chip-count">{props.counts.get(entry.id) ?? 0}</span>
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+interface SearchButtonProps {
+  readonly open: boolean
+  readonly onToggle: () => void
+}
+
+function SearchButton(props: SearchButtonProps): ReactElement {
+  return (
+    <Button
+      variant="ghost"
+      className="cwl-btn cwl-wil-search-btn"
+      testId="work-item-search-toggle"
+      ariaLabel="搜索工作项"
+      ariaPressed={props.open}
+      onClick={props.onToggle}
+    >
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+    </Button>
+  )
+}
+
+interface SearchBarProps {
+  readonly open: boolean
+  readonly query: string
+  readonly onQuery: (value: string) => void
+}
+
+function SearchBar(props: SearchBarProps): ReactElement | null {
+  if (!props.open) return null
+  return (
+    <Input
+      className="cwl-input cwl-wil-search"
+      testId="work-item-search"
+      label="按标题过滤"
+      placeholder="按标题过滤"
+      type="search"
+      value={props.query}
+      onValue={props.onQuery}
+    />
+  )
+}
+
+interface WorkItemRowProps {
+  readonly entry: WorkItemSummary
+  readonly now: IsoTime
+  readonly openIds: ReadonlySet<string>
+}
+
+function WorkItemRow(props: WorkItemRowProps): ReactElement {
+  const { item } = props.entry.view
+  const tabId = workItemTabId(item.workItemId)
+  return (
+    <li>
+      <button
+        type="button"
+        className="cwl-wil-row"
+        data-testid={`work-item-row-${item.workItemId}`}
+        data-stage={props.entry.stage}
+        data-open={props.openIds.has(tabId) ? 'true' : undefined}
+        onClick={() => openWorkItem(item.workItemId, item.title)}
+      >
+        <KindBadge kind={item.kind} />
+        <span className="cwl-wil-text">
+          <span className="cwl-wil-title">{item.title}</span>
+          <span className="cwl-wil-sub" data-testid={`work-item-row-sub-${item.workItemId}`}>{subtitle(props.entry)}</span>
+        </span>
+        <span className="cwl-wil-time">{relativeTime(item.updatedAt, props.now)}</span>
+      </button>
+    </li>
+  )
+}
+
+interface WorkItemGroupsProps {
+  readonly filter: StageFilter
+  readonly entries: readonly WorkItemSummary[]
+  readonly now: IsoTime
+  readonly openIds: ReadonlySet<string>
+}
+
+function WorkItemGroups(props: WorkItemGroupsProps): ReactElement {
+  return (
+    <>
+      {GROUPS.filter((group) => props.filter === 'all' || props.filter === group.id).map((group) => {
+        const rows = props.entries.filter((entry) => entry.stage === group.id)
+        if (rows.length === 0) return null
+        return (
+          <section key={group.id} className="cwl-wil-group" data-testid={`work-item-group-${group.id}`}>
+            <h3 className="cwl-wil-group-head">
+              <span>{group.label}</span>
+              <span className="cwl-wil-group-count">{rows.length}</span>
+            </h3>
+            <ul className="cwl-wil-rows">
+              {rows.map((entry) => (
+                <WorkItemRow key={entry.view.item.workItemId} entry={entry} now={props.now} openIds={props.openIds} />
+              ))}
+            </ul>
+          </section>
+        )
+      })}
+    </>
+  )
+}
+
+interface DoneGroupProps {
+  readonly filter: StageFilter
+  readonly entries: readonly WorkItemSummary[]
+  readonly open: boolean
+  readonly now: IsoTime
+  readonly openIds: ReadonlySet<string>
+  readonly onToggle: () => void
+}
+
+function DoneGroup(props: DoneGroupProps): ReactElement | null {
+  if (props.filter !== 'all') return null
+  const done = props.entries.filter((entry) => entry.stage === 'done')
+  if (done.length === 0) return null
+  return (
+    <section className="cwl-wil-group" data-testid="work-item-group-done">
+      <button
+        type="button"
+        className="cwl-wil-done"
+        data-testid="work-item-done-toggle"
+        aria-expanded={props.open}
+        onClick={props.onToggle}
+      >
+        <span className="cwl-wil-done-check" aria-hidden="true">✓</span>
+        <span className="cwl-wil-done-text">
+          已完成 {done.length} 个工作项 · {done.slice(0, 2).map((entry) => entry.view.item.title).join('、')}
+          {done.length > 2 ? ' 等' : ''}
+        </span>
+        <span className="cwl-wil-done-chevron" aria-hidden="true">{props.open ? '⌄' : '›'}</span>
+      </button>
+      {props.open ? (
+        <ul className="cwl-wil-rows">
+          {done.map((entry) => (
+            <WorkItemRow key={entry.view.item.workItemId} entry={entry} now={props.now} openIds={props.openIds} />
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  )
+}
+
+interface NoMatchesProps {
+  readonly summaries: readonly WorkItemSummary[] | null
+  readonly matched: readonly WorkItemSummary[]
+}
+
+function NoMatches(props: NoMatchesProps): ReactElement | null {
+  if (props.summaries === null || props.matched.length > 0) return null
+  return <p className="cwl-wil-none" data-testid="work-item-none">没有匹配的工作项。</p>
+}
+
 export function WorkItemList({
   live,
   projection,
@@ -129,36 +322,9 @@ export function WorkItemList({
   const now = live?.now() ?? new Date().toISOString()
 
   const all = summaries ?? []
-  const needle = query.trim().toLowerCase()
-  const matched = needle === '' ? all : all.filter((entry) => entry.view.item.title.toLowerCase().includes(needle))
-  const counts = new Map<string, number>([['all', all.length]])
-  for (const entry of all) counts.set(entry.stage, (counts.get(entry.stage) ?? 0) + 1)
-  const done = matched.filter((entry) => entry.stage === 'done')
+  const matched = filterByTitle(all, query)
+  const counts = countStages(all)
   const openIds = new Set(tabs.tabs.map((tab) => tab.id))
-
-  const row = (entry: WorkItemSummary): ReactElement => {
-    const { item } = entry.view
-    const tabId = workItemTabId(item.workItemId)
-    return (
-      <li key={item.workItemId}>
-        <button
-          type="button"
-          className="cwl-wil-row"
-          data-testid={`work-item-row-${item.workItemId}`}
-          data-stage={entry.stage}
-          data-open={openIds.has(tabId) ? 'true' : undefined}
-          onClick={() => openWorkItem(item.workItemId, item.title)}
-        >
-          <KindBadge kind={item.kind} />
-          <span className="cwl-wil-text">
-            <span className="cwl-wil-title">{item.title}</span>
-            <span className="cwl-wil-sub" data-testid={`work-item-row-sub-${item.workItemId}`}>{subtitle(entry)}</span>
-          </span>
-          <span className="cwl-wil-time">{relativeTime(item.updatedAt, now)}</span>
-        </button>
-      </li>
-    )
-  }
 
   if (summaries !== null && all.length === 0) {
     return (
@@ -171,87 +337,28 @@ export function WorkItemList({
   return (
     <div className="cwl-wil" data-testid="work-item-list" data-loaded={summaries === null ? 'false' : 'true'}>
       <div className="cwl-wil-bar">
-        <div className="cwl-wil-chips" role="group" aria-label="阶段">
-          {STAGE_FILTERS.map((entry) => (
-            <Button
-              key={entry.id}
-              variant="ghost"
-              className="cwl-studio-chip"
-              testId={`work-item-filter-${entry.id}`}
-              ariaPressed={filter === entry.id}
-              onClick={() => setFilter(entry.id)}
-            >
-              {entry.label}
-              <span className="cwl-studio-chip-count">{counts.get(entry.id) ?? 0}</span>
-            </Button>
-          ))}
-        </div>
-        <Button
-          variant="ghost"
-          className="cwl-btn cwl-wil-search-btn"
-          testId="work-item-search-toggle"
-          ariaLabel="搜索工作项"
-          ariaPressed={searchOpen}
-          onClick={() => {
+        <StageChips filter={filter} counts={counts} onFilter={setFilter} />
+        <SearchButton
+          open={searchOpen}
+          onToggle={() => {
             setSearchOpen((value) => !value)
             setQuery('')
           }}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-            <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          </svg>
-        </Button>
-      </div>
-      {searchOpen ? (
-        <Input
-          className="cwl-input cwl-wil-search"
-          testId="work-item-search"
-          label="按标题过滤"
-          placeholder="按标题过滤"
-          type="search"
-          value={query}
-          onValue={setQuery}
         />
-      ) : null}
+      </div>
+      <SearchBar open={searchOpen} query={query} onQuery={setQuery} />
 
       <div className="cwl-wil-groups">
-        {GROUPS.filter((group) => filter === 'all' || filter === group.id).map((group) => {
-          const rows = matched.filter((entry) => entry.stage === group.id)
-          if (rows.length === 0) return null
-          return (
-            <section key={group.id} className="cwl-wil-group" data-testid={`work-item-group-${group.id}`}>
-              <h3 className="cwl-wil-group-head">
-                <span>{group.label}</span>
-                <span className="cwl-wil-group-count">{rows.length}</span>
-              </h3>
-              <ul className="cwl-wil-rows">{rows.map(row)}</ul>
-            </section>
-          )
-        })}
-
-        {filter === 'all' && done.length > 0 ? (
-          <section className="cwl-wil-group" data-testid="work-item-group-done">
-            <button
-              type="button"
-              className="cwl-wil-done"
-              data-testid="work-item-done-toggle"
-              aria-expanded={doneOpen}
-              onClick={() => setDoneOpen((value) => !value)}
-            >
-              <span className="cwl-wil-done-check" aria-hidden="true">✓</span>
-              <span className="cwl-wil-done-text">
-                已完成 {done.length} 个工作项 · {done.slice(0, 2).map((entry) => entry.view.item.title).join('、')}
-                {done.length > 2 ? ' 等' : ''}
-              </span>
-              <span className="cwl-wil-done-chevron" aria-hidden="true">{doneOpen ? '⌄' : '›'}</span>
-            </button>
-            {doneOpen ? <ul className="cwl-wil-rows">{done.map(row)}</ul> : null}
-          </section>
-        ) : null}
-        {summaries !== null && matched.length === 0 ? (
-          <p className="cwl-wil-none" data-testid="work-item-none">没有匹配的工作项。</p>
-        ) : null}
+        <WorkItemGroups filter={filter} entries={matched} now={now} openIds={openIds} />
+        <DoneGroup
+          filter={filter}
+          entries={matched}
+          open={doneOpen}
+          now={now}
+          openIds={openIds}
+          onToggle={() => setDoneOpen((value) => !value)}
+        />
+        <NoMatches summaries={summaries} matched={matched} />
       </div>
 
       <footer className="cwl-wil-foot">

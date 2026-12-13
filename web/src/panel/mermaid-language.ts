@@ -9,6 +9,7 @@
  * 完整解析器会与核心的映射逻辑重复，也会把错误行变成另一种高亮来源。
  */
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language'
+import type { StringStream } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 import type { Extension } from '@codemirror/state'
 
@@ -65,55 +66,85 @@ const CLOSE_FOR: Readonly<Record<string, string>> = {
   '|': '|',
 }
 
+/** token 结果；undefined 表示这个分支没有消费输入，交给下一个分支。 */
+type TokenMatch = string | null | undefined
+
+/** 括号内的标签：闭括号本身走 bracket，其余到闭括号前都走 string。 */
+function bracketLabelToken(stream: StringStream, state: MermaidState): TokenMatch {
+  if (state.closeBracket === null) return undefined
+  if (stream.peek() === state.closeBracket) {
+    stream.next()
+    state.closeBracket = null
+    return 'bracket'
+  }
+  const close = state.closeBracket
+  while (!stream.eol() && stream.peek() !== close) stream.next()
+  return 'string'
+}
+
+/** %% 注释到行尾。 */
+function commentToken(stream: StringStream): TokenMatch {
+  if (!stream.match('%%')) return undefined
+  stream.skipToEnd()
+  return 'comment'
+}
+
+/** 引号字符串。 */
+function quotedStringToken(stream: StringStream): TokenMatch {
+  return stream.match(/^"[^"\n]*"/) ? 'string' : undefined
+}
+
+/** 方括号 / 圆括号 / 花括号 / 竖线：括号本身走 bracket，里面的标签走 string。 */
+function openBracketToken(stream: StringStream, state: MermaidState): TokenMatch {
+  const ch = stream.peek()
+  if (ch === undefined || !(ch in CLOSE_FOR)) return undefined
+  stream.next()
+  state.closeBracket = CLOSE_FOR[ch] ?? null
+  return 'bracket'
+}
+
+/** 箭头 / 关键字 / 方向；方向只消费不着色。 */
+function controlToken(stream: StringStream): TokenMatch {
+  if (stream.match(ARROW_RE)) return 'operator'
+  if (stream.match(KEYWORD_RE)) return 'keyword'
+  if (stream.match(DIRECTION_RE)) return null
+  return undefined
+}
+
+/** 节点 id（含 subgraph id、participant 别名）、数字、剩余括号与兜底。 */
+function identifierToken(stream: StringStream): string | null {
+  if (stream.match(/^[A-Za-z_][A-Za-z0-9_-]*/)) return 'variableName'
+  if (stream.match(/^\d+(?:\.\d+)?/)) return 'number'
+  if (stream.match(/^[\](){};:]/)) return 'bracket'
+  // 兜底必须前进，否则 StreamLanguage 会报「parser failed to advance」。
+  stream.next()
+  return null
+}
+
 const mermaidLanguage = StreamLanguage.define<MermaidState>({
   name: 'mermaid',
   startState: () => ({ closeBracket: null }),
   copyState: (state) => ({ closeBracket: state.closeBracket }),
   languageData: { commentTokens: { line: '%%' } },
   token(stream, state) {
-    if (state.closeBracket !== null) {
-      if (stream.peek() === state.closeBracket) {
-        stream.next()
-        state.closeBracket = null
-        return 'bracket'
-      }
-      const close = state.closeBracket
-      while (!stream.eol() && stream.peek() !== close) stream.next()
-      return 'string'
-    }
+    const bracketLabel = bracketLabelToken(stream, state)
+    if (bracketLabel !== undefined) return bracketLabel
 
     if (stream.eatSpace()) return null
 
-    // %% 注释到行尾。
-    if (stream.match('%%')) {
-      stream.skipToEnd()
-      return 'comment'
-    }
+    const comment = commentToken(stream)
+    if (comment !== undefined) return comment
 
-    // 引号字符串。
-    if (stream.match(/^"[^"\n]*"/)) return 'string'
+    const quoted = quotedStringToken(stream)
+    if (quoted !== undefined) return quoted
 
-    // 方括号 / 圆括号 / 花括号 / 竖线：括号本身走 bracket，里面的标签走 string。
-    const ch = stream.peek()
-    if (ch !== undefined && ch in CLOSE_FOR) {
-      stream.next()
-      state.closeBracket = CLOSE_FOR[ch] ?? null
-      return 'bracket'
-    }
+    const openBracket = openBracketToken(stream, state)
+    if (openBracket !== undefined) return openBracket
 
-    if (stream.match(ARROW_RE)) return 'operator'
-    if (stream.match(KEYWORD_RE)) return 'keyword'
-    if (stream.match(DIRECTION_RE)) return null
+    const control = controlToken(stream)
+    if (control !== undefined) return control
 
-    // 节点 id（含 subgraph id、participant 别名）。
-    if (stream.match(/^[A-Za-z_][A-Za-z0-9_-]*/)) return 'variableName'
-    if (stream.match(/^\d+(?:\.\d+)?/)) return 'number'
-
-    if (stream.match(/^[\](){};:]/)) return 'bracket'
-
-    // 兜底必须前进，否则 StreamLanguage 会报「parser failed to advance」。
-    stream.next()
-    return null
+    return identifierToken(stream)
   },
 })
 

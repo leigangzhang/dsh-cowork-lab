@@ -29,8 +29,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
   type ReactElement,
+  type RefObject,
 } from 'react'
 import type { AnnotationThread, CanvasElement, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
 import { canvasElementLabel, parseCanvasScene, WorkItemError, type CanvasScene } from '../../../src/core/index.ts'
@@ -258,19 +260,9 @@ export interface CanvasViewProps {
   readonly onBack?: (() => void) | null
 }
 
-export function CanvasView({
-  view,
-  actions,
-  task = null,
-  utcOffsetMinutes,
-  openThreads: openThreadCount,
-  confirmed = false,
-  confirming = false,
-  confirmError = null,
-  onConfirm = null,
-  onBack = null,
-}: CanvasViewProps): ReactElement {
-  const { item } = view
+type CanvasSuggestion = WorkItemView['elementSuggestions'][number]
+
+function useCanvasShellState(text: string, revision: number) {
   const [darkTheme, setDarkTheme] = useState(readDarkTheme)
   const [mode, setMode] = useState<'view' | 'edit'>('view')
   const [sideTab, setSideTab] = useState<'annotations' | 'library'>('annotations')
@@ -278,8 +270,28 @@ export function CanvasView({
   const [exportBusy, setExportBusy] = useState(false)
   const modeRef = useRef(mode)
   modeRef.current = mode
-  const [sceneText, setSceneText] = useState(item.text)
-  const [sceneRevision, setSceneRevision] = useState(item.revision)
+  const [sceneText, setSceneText] = useState(text)
+  const [sceneRevision, setSceneRevision] = useState(revision)
+  return {
+    darkTheme,
+    setDarkTheme,
+    mode,
+    setMode,
+    sideTab,
+    setSideTab,
+    exportOpen,
+    setExportOpen,
+    exportBusy,
+    setExportBusy,
+    modeRef,
+    sceneText,
+    setSceneText,
+    sceneRevision,
+    setSceneRevision,
+  }
+}
+
+function useCanvasDocumentState(text: string) {
   const [mountKey, setMountKey] = useState(0)
   const [module, setModule] = useState<ExcalidrawModule | null>(null)
   const moduleRef = useRef<ExcalidrawModule | null>(null)
@@ -288,9 +300,28 @@ export function CanvasView({
   const viewportRef = useRef(viewport)
   viewportRef.current = viewport
   const [elements, setElements] = useState<readonly CanvasElement[]>(
-    () => parseCanvasScene(item.text)?.elements ?? [],
+    () => parseCanvasScene(text)?.elements ?? [],
   )
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([])
+  return {
+    mountKey,
+    setMountKey,
+    module,
+    setModule,
+    moduleRef,
+    ready,
+    setReady,
+    viewport,
+    setViewport,
+    viewportRef,
+    elements,
+    setElements,
+    selectedIds,
+    setSelectedIds,
+  }
+}
+
+function useCanvasInteractionState() {
   const [activeTool, setActiveTool] = useState<CanvasTool>('selection')
   const [conflicts, setConflicts] = useState<readonly string[]>([])
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -299,6 +330,27 @@ export function CanvasView({
   const [saving, setSaving] = useState(false)
   const [hoveredSuggestionId, setHoveredSuggestionId] = useState<string | null>(null)
   const [busySuggestionId, setBusySuggestionId] = useState<string | null>(null)
+  return {
+    activeTool,
+    setActiveTool,
+    conflicts,
+    setConflicts,
+    saveError,
+    setSaveError,
+    loadError,
+    setLoadError,
+    dirty,
+    setDirty,
+    saving,
+    setSaving,
+    hoveredSuggestionId,
+    setHoveredSuggestionId,
+    busySuggestionId,
+    setBusySuggestionId,
+  }
+}
+
+function useCanvasAnnotationState() {
   const [pickedElementId, setPickedElementId] = useState<string | null>(null)
   const [openElementId, setOpenElementId] = useState<string | null>(null)
   const [annotationElement, setAnnotationElement] = useState<CanvasElement | null>(null)
@@ -307,18 +359,55 @@ export function CanvasView({
   const [annotationBusy, setAnnotationBusy] = useState(false)
   const [annotationError, setAnnotationError] = useState<string | null>(null)
   const [wide, setWide] = useState(false)
+  return {
+    pickedElementId,
+    setPickedElementId,
+    openElementId,
+    setOpenElementId,
+    annotationElement,
+    setAnnotationElement,
+    annotationBody,
+    setAnnotationBody,
+    annotationAtt,
+    annotationBusy,
+    setAnnotationBusy,
+    annotationError,
+    setAnnotationError,
+    wide,
+    setWide,
+  }
+}
 
+function useCanvasCoreRefs(input: {
+  readonly revision: number
+  readonly dirty: boolean
+  readonly saving: boolean
+  readonly sceneRevision: number
+}) {
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const sectionRef = useRef<HTMLElement | null>(null)
   const interactedRef = useRef(false)
-  const dirtyRef = useRef(dirty)
-  dirtyRef.current = dirty
-  const savingRef = useRef(saving)
-  savingRef.current = saving
-  const sceneRevisionRef = useRef(sceneRevision)
-  sceneRevisionRef.current = sceneRevision
-  const baseRevisionRef = useRef(item.revision)
+  const dirtyRef = useRef(input.dirty)
+  dirtyRef.current = input.dirty
+  const savingRef = useRef(input.saving)
+  savingRef.current = input.saving
+  const sceneRevisionRef = useRef(input.sceneRevision)
+  sceneRevisionRef.current = input.sceneRevision
+  const baseRevisionRef = useRef(input.revision)
+  return {
+    apiRef,
+    stageRef,
+    sectionRef,
+    interactedRef,
+    dirtyRef,
+    savingRef,
+    sceneRevisionRef,
+    baseRevisionRef,
+  }
+}
+
+function useCanvasPersistenceRefs(input: { readonly revision: number }) {
   const selfSavedRevisionRef = useRef<number | null>(null)
   const mergeReloadRef = useRef<CanvasViewport | null>(null)
   const mountViewportRef = useRef<CanvasViewport>(DEFAULT_VIEWPORT)
@@ -326,31 +415,67 @@ export function CanvasView({
   const pendingTextRef = useRef<string | null>(null)
   const timerRef = useRef<number | null>(null)
   const queuedRef = useRef(false)
-  const viewRevisionRef = useRef(item.revision)
-  viewRevisionRef.current = item.revision
-  const viewTextRef = useRef(item.text)
-  viewTextRef.current = item.text
-  const sceneTextRef = useRef(sceneText)
-  sceneTextRef.current = sceneText
-  const elementsRef = useRef(elements)
-  elementsRef.current = elements
-  const pointerStartRef = useRef<{ readonly x: number; readonly y: number; readonly button: number } | null>(null)
+  const viewRevisionRef = useRef(input.revision)
+  viewRevisionRef.current = input.revision
+  return {
+    selfSavedRevisionRef,
+    mergeReloadRef,
+    mountViewportRef,
+    lastSignatureRef,
+    pendingTextRef,
+    timerRef,
+    queuedRef,
+    viewRevisionRef,
+  }
+}
 
-  const parsed = useMemo(() => parseCanvasScene(sceneText), [sceneText])
+function useCanvasViewRefs(input: {
+  readonly text: string
+  readonly sceneText: string
+  readonly elements: readonly CanvasElement[]
+}) {
+  const viewTextRef = useRef(input.text)
+  viewTextRef.current = input.text
+  const sceneTextRef = useRef(input.sceneText)
+  sceneTextRef.current = input.sceneText
+  const elementsRef = useRef(input.elements)
+  elementsRef.current = input.elements
+  const pointerStartRef = useRef<{ readonly x: number; readonly y: number; readonly button: number } | null>(null)
+  const initialSelectionAppliedRef = useRef(false)
+  const lastApiRef = useRef<ExcalidrawImperativeAPI | null>(null)
+  const fitAppliedRef = useRef(false)
+  return {
+    viewTextRef,
+    sceneTextRef,
+    elementsRef,
+    pointerStartRef,
+    initialSelectionAppliedRef,
+    lastApiRef,
+    fitAppliedRef,
+  }
+}
+
+function useCanvasDerivedState(input: {
+  readonly sceneText: string
+  readonly elements: readonly CanvasElement[]
+  readonly mountKey: number
+  readonly mountViewportRef: MutableRefObject<CanvasViewport>
+  readonly threads: readonly AnnotationThread[]
+}) {
+  const parsed = useMemo(() => parseCanvasScene(input.sceneText), [input.sceneText])
   const thumbnail = useMemo(() => (parsed === null ? null : thumbnailModel(parsed)), [parsed])
   const elementsById = useMemo(() => {
     const map = new Map<string, CanvasElement>()
-    for (const element of elements) map.set(element.id, element)
+    for (const element of input.elements) map.set(element.id, element)
     return map
-  }, [elements])
+  }, [input.elements])
   const initialData = useMemo(
-    () => (parsed === null ? null : initialDataFor(parsed, mountViewportRef.current)),
-    [parsed, mountKey],
+    () => (parsed === null ? null : initialDataFor(parsed, input.mountViewportRef.current)),
+    [parsed, input.mountKey],
   )
-
   const threadGroups = useMemo(() => {
     const grouped = new Map<string, AnnotationThread[]>()
-    for (const thread of view.threads) {
+    for (const thread of input.threads) {
       const elementId = thread.element?.elementId
       if (elementId === undefined || thread.anchorStatus === 'stale') continue
       const list = grouped.get(elementId)
@@ -358,36 +483,23 @@ export function CanvasView({
       else list.push(thread)
     }
     return grouped
-  }, [view.threads])
+  }, [input.threads])
+  return { parsed, thumbnail, elementsById, initialData, threadGroups }
+}
 
-  const openSuggestions = view.elementSuggestions.filter((suggestion) => suggestion.status === 'open')
-  const staleSuggestions = view.elementSuggestions.filter((suggestion) => suggestion.status === 'stale')
-  const activeThreads = view.threads.filter((thread) => (
-    thread.element !== null
-    && thread.anchorStatus !== 'stale'
-    && elementsById.has(thread.element.elementId)
-  ))
-  const staleThreads = view.threads.filter((thread) => (
-    thread.element !== null
-    && (thread.anchorStatus === 'stale' || !elementsById.has(thread.element.elementId))
-  ))
-  const threadCount = openThreadCount ?? view.threads.filter((thread) => !thread.resolved).length
-  const firstUnresolvedThreadId = activeThreads.find((thread) => !thread.resolved)?.threadId ?? null
-  const pickedElement = pickedElementId === null ? null : elementsById.get(pickedElementId) ?? null
-  const selectedElement = mode === 'view'
-    ? pickedElement
-    : selectedIds.length === 1
-      ? elementsById.get(selectedIds[0] ?? '') ?? null
-      : null
-  const openThreads = openElementId === null ? [] : threadGroups.get(openElementId) ?? []
-  const hoveredSuggestion = hoveredSuggestionId === null
-    ? null
-    : view.elementSuggestions.find((suggestion) => suggestion.suggestionId === hoveredSuggestionId) ?? null
-
+function useCanvasEnvironmentEffects(input: {
+  readonly sectionRef: MutableRefObject<HTMLElement | null>
+  readonly setWide: (wide: boolean) => void
+  readonly setDarkTheme: (dark: boolean) => void
+  readonly setModule: (module: ExcalidrawModule | null) => void
+  readonly setLoadError: (error: string | null) => void
+  readonly moduleRef: MutableRefObject<ExcalidrawModule | null>
+  readonly timerRef: MutableRefObject<number | null>
+}) {
   useLayoutEffect(() => {
-    const section = sectionRef.current
+    const section = input.sectionRef.current
     if (section === null) return undefined
-    const measure = (): void => setWide(section.clientWidth >= SIDE_BY_SIDE_MIN_WIDTH)
+    const measure = (): void => input.setWide(section.clientWidth >= SIDE_BY_SIDE_MIN_WIDTH)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(section)
@@ -396,7 +508,7 @@ export function CanvasView({
 
   useEffect(() => {
     if (typeof MutationObserver === 'undefined') return undefined
-    const observer = new MutationObserver(() => setDarkTheme(readDarkTheme()))
+    const observer = new MutationObserver(() => input.setDarkTheme(readDarkTheme()))
     observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] })
     return () => observer.disconnect()
   }, [])
@@ -410,14 +522,14 @@ export function CanvasView({
       (loaded) => {
         if (!alive) return
         ensureExcalidrawStyles()
-        moduleRef.current = loaded
+        input.moduleRef.current = loaded
         const wait = Math.max(0, THUMBNAIL_MIN_MS - (Date.now() - started))
         window.setTimeout(() => {
-          if (alive) setModule(loaded)
+          if (alive) input.setModule(loaded)
         }, wait)
       },
       (reason: unknown) => {
-        if (alive) setLoadError(reason instanceof Error ? reason.message : String(reason))
+        if (alive) input.setLoadError(reason instanceof Error ? reason.message : String(reason))
       },
     )
     return () => {
@@ -426,23 +538,65 @@ export function CanvasView({
   }, [])
 
   useEffect(() => () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    if (input.timerRef.current !== null) window.clearTimeout(input.timerRef.current)
   }, [])
+}
+
+function useCanvasSceneEffects(input: {
+  readonly revision: number
+  readonly text: string
+  readonly setSceneRevision: (revision: number) => void
+  readonly setSceneText: (text: string) => void
+  readonly setMountKey: (updater: (key: number) => number) => void
+  readonly setElements: (elements: readonly CanvasElement[]) => void
+  readonly setPickedElementId: (elementId: string | null) => void
+  readonly elementsById: ReadonlyMap<string, CanvasElement>
+  readonly pickedElementId: string | null
+  readonly setViewport: (viewport: CanvasViewport) => void
+  readonly ready: boolean
+  readonly apiRef: MutableRefObject<ExcalidrawImperativeAPI | null>
+  readonly stageRef: MutableRefObject<HTMLDivElement | null>
+  readonly sceneTextRef: MutableRefObject<string>
+  readonly fitAppliedRef: MutableRefObject<boolean>
+  readonly baseRevisionRef: MutableRefObject<number>
+  readonly interactedRef: MutableRefObject<boolean>
+  readonly lastSignatureRef: MutableRefObject<string | null>
+  readonly mergeReloadRef: MutableRefObject<CanvasViewport | null>
+  readonly mountViewportRef: MutableRefObject<CanvasViewport>
+  readonly selfSavedRevisionRef: MutableRefObject<number | null>
+  readonly sceneRevisionRef: MutableRefObject<number>
+  readonly dirtyRef: MutableRefObject<boolean>
+  readonly viewportRef: MutableRefObject<CanvasViewport>
+}) {
+  const applyViewRevision = (revision: number, text: string, reloadViewport: CanvasViewport | null): void => {
+    input.sceneRevisionRef.current = revision
+    input.setSceneRevision(revision)
+    input.baseRevisionRef.current = revision
+    input.setSceneText(text)
+    input.setElements(parseCanvasScene(text)?.elements ?? [])
+    if (reloadViewport !== null) {
+      input.mountViewportRef.current = reloadViewport
+      input.interactedRef.current = false
+      input.lastSignatureRef.current = null
+      input.setMountKey((key) => key + 1)
+    }
+  }
 
   useEffect(() => {
-    if (pickedElementId !== null && !elementsById.has(pickedElementId)) setPickedElementId(null)
-  }, [elementsById, pickedElementId])
+    if (input.pickedElementId !== null && !input.elementsById.has(input.pickedElementId)) {
+      input.setPickedElementId(null)
+    }
+  }, [input.elementsById, input.pickedElementId])
 
-  // 首挂载后按舞台实际尺寸把场景缩放到可见范围；之后的重挂载沿用保存的视口。
   useEffect(() => {
-    if (!ready || fitAppliedRef.current) return
-    const api = apiRef.current
-    const stage = stageRef.current
-    const scene = parseCanvasScene(sceneTextRef.current)
+    if (!input.ready || input.fitAppliedRef.current) return
+    const api = input.apiRef.current
+    const stage = input.stageRef.current
+    const scene = parseCanvasScene(input.sceneTextRef.current)
     if (api === null || stage === null || scene === null) return
-    fitAppliedRef.current = true
+    input.fitAppliedRef.current = true
     const fit = fitViewport(scene, stage.clientWidth, stage.clientHeight)
-    setViewport(fit)
+    input.setViewport(fit)
     api.updateScene({
       appState: {
         scrollX: fit.scrollX,
@@ -450,42 +604,370 @@ export function CanvasView({
         zoom: { value: fit.zoom as NormalizedZoomValue },
       },
     })
-  }, [ready])
+  }, [input.ready])
 
-  const applyViewRevision = (revision: number, text: string, reloadViewport: CanvasViewport | null): void => {
-    sceneRevisionRef.current = revision
-    setSceneRevision(revision)
-    baseRevisionRef.current = revision
-    setSceneText(text)
-    setElements(parseCanvasScene(text)?.elements ?? [])
-    if (reloadViewport !== null) {
-      mountViewportRef.current = reloadViewport
-      // 重挂载后的第一次 onChange 不算用户编辑。
-      interactedRef.current = false
-      lastSignatureRef.current = null
-      setMountKey((key) => key + 1)
-    }
-  }
-
-  // 外部改版（接受建议、主题修改）或自己的保存落库后同步场景；本地有未保存改动时不动。
   useEffect(() => {
-    if (item.revision === sceneRevisionRef.current) return
-    if (item.revision === selfSavedRevisionRef.current) {
-      const mergeViewport = mergeReloadRef.current
-      mergeReloadRef.current = null
+    if (input.revision === input.sceneRevisionRef.current) return
+    if (input.revision === input.selfSavedRevisionRef.current) {
+      const mergeViewport = input.mergeReloadRef.current
+      input.mergeReloadRef.current = null
       if (mergeViewport !== null) {
-        applyViewRevision(item.revision, item.text, mergeViewport)
+        applyViewRevision(input.revision, input.text, mergeViewport)
       } else {
-        sceneRevisionRef.current = item.revision
-        setSceneRevision(item.revision)
-        baseRevisionRef.current = item.revision
-        setSceneText(item.text)
+        input.sceneRevisionRef.current = input.revision
+        input.setSceneRevision(input.revision)
+        input.baseRevisionRef.current = input.revision
+        input.setSceneText(input.text)
       }
       return
     }
-    if (dirtyRef.current) return
-    applyViewRevision(item.revision, item.text, viewportRef.current)
-  }, [item.revision, item.text])
+    if (input.dirtyRef.current) return
+    applyViewRevision(input.revision, input.text, input.viewportRef.current)
+  }, [input.revision, input.text])
+
+  return applyViewRevision
+}
+
+function useCanvasCallbacks(input: {
+  readonly saveNow: () => Promise<void>
+  readonly modeRef: MutableRefObject<'view' | 'edit'>
+  readonly stageRef: MutableRefObject<HTMLDivElement | null>
+  readonly setViewport: (value: CanvasViewport | ((previous: CanvasViewport) => CanvasViewport)) => void
+  readonly setSelectedIds: (value: readonly string[] | ((previous: readonly string[]) => readonly string[])) => void
+  readonly setActiveTool: (value: CanvasTool | ((previous: CanvasTool) => CanvasTool)) => void
+  readonly lastSignatureRef: MutableRefObject<string | null>
+  readonly setElements: (elements: readonly CanvasElement[]) => void
+  readonly interactedRef: MutableRefObject<boolean>
+  readonly moduleRef: MutableRefObject<ExcalidrawModule | null>
+  readonly dirtyRef: MutableRefObject<boolean>
+  readonly setDirty: (dirty: boolean) => void
+  readonly setSaveError: (error: string | null) => void
+  readonly mode: 'view' | 'edit'
+  readonly ready: boolean
+  readonly parsed: CanvasScene | null
+  readonly apiRef: MutableRefObject<ExcalidrawImperativeAPI | null>
+  readonly initialSelectionAppliedRef: MutableRefObject<boolean>
+  readonly lastApiRef: MutableRefObject<ExcalidrawImperativeAPI | null>
+  readonly setReady: (ready: boolean) => void
+  readonly mountViewportRef: MutableRefObject<CanvasViewport>
+  readonly pendingTextRef: MutableRefObject<string | null>
+  readonly timerRef: MutableRefObject<number | null>
+}) {
+  const scheduleSave = (text: string): void => {
+    input.pendingTextRef.current = text
+    if (input.timerRef.current !== null) window.clearTimeout(input.timerRef.current)
+    input.timerRef.current = window.setTimeout(() => {
+      input.timerRef.current = null
+      void input.saveNow()
+    }, SAVE_DEBOUNCE_MS)
+  }
+
+  const scheduleSaveRef = useRef(scheduleSave)
+  scheduleSaveRef.current = scheduleSave
+
+  const handleSceneChange = useCallback((
+    next: readonly ExcalidrawElement[],
+    appState: AppState,
+    files: BinaryFiles,
+  ): void => {
+    const nextViewport = viewportOf(appState, input.stageRef.current)
+    input.setViewport((previous) => (sameViewport(previous, nextViewport) ? previous : nextViewport))
+    const selected = Object.keys(appState.selectedElementIds ?? {})
+    input.setSelectedIds((previous) => (
+      previous.length === selected.length && previous.every((id, index) => id === selected[index])
+        ? previous
+        : selected
+    ))
+    const toolType = appState.activeTool?.type
+    if (
+      toolType === 'selection' || toolType === 'rectangle' || toolType === 'diamond'
+      || toolType === 'ellipse' || toolType === 'arrow' || toolType === 'freedraw'
+      || toolType === 'text' || toolType === 'image' || toolType === 'eraser'
+    ) {
+      input.setActiveTool((previous) => (previous === toolType ? previous : toolType))
+    }
+
+    const signature = JSON.stringify(next)
+    const changed = signature !== input.lastSignatureRef.current
+    if (changed) {
+      input.lastSignatureRef.current = signature
+      input.setElements(next.map(toCanvasElement))
+    }
+    if (!changed) return
+    if (input.modeRef.current !== 'edit' || !input.interactedRef.current) return
+    const loaded = input.moduleRef.current
+    if (loaded === null) return
+    input.dirtyRef.current = true
+    input.setDirty(true)
+    input.setSaveError(null)
+    scheduleSaveRef.current(loaded.serializeAsJSON(next, appState, files, 'local'))
+  }, [])
+
+  useEffect(() => {
+    if (input.mode !== 'edit' || !input.ready || input.initialSelectionAppliedRef.current) return
+    const api = input.apiRef.current
+    const savedSelected = input.parsed?.appState['selectedElementIds']
+    if (api === null || typeof savedSelected !== 'object' || savedSelected === null || Array.isArray(savedSelected)) return
+    const map: Record<string, true> = {}
+    for (const [key, val] of Object.entries(savedSelected)) {
+      if (val === true) map[key] = true
+    }
+    if (Object.keys(map).length === 0) return
+    input.initialSelectionAppliedRef.current = true
+    api.updateScene({ appState: { selectedElementIds: map } })
+  }, [input.mode, input.ready, input.parsed])
+
+  const handleScroll = useCallback((scrollX: number, scrollY: number, zoom: { readonly value: number }): void => {
+    input.setViewport((previous) => (
+      previous.scrollX === scrollX && previous.scrollY === scrollY && previous.zoom === zoom.value
+        ? previous
+        : { ...previous, scrollX, scrollY, zoom: zoom.value }
+    ))
+  }, [])
+
+  const handleApi = useCallback((api: ExcalidrawImperativeAPI): void => {
+    if (input.lastApiRef.current === api) return
+    input.lastApiRef.current = api
+    input.apiRef.current = api
+    input.setReady(true)
+    const mount = input.mountViewportRef.current
+    api.updateScene({
+      appState: {
+        scrollX: mount.scrollX,
+        scrollY: mount.scrollY,
+        zoom: { value: mount.zoom as NormalizedZoomValue },
+      },
+    })
+  }, [])
+
+  return { scheduleSaveRef, handleSceneChange, handleScroll, handleApi }
+}
+
+function deriveCanvasSelection(input: {
+  readonly threads: readonly AnnotationThread[]
+  readonly suggestions: WorkItemView['elementSuggestions']
+  readonly elementsById: ReadonlyMap<string, CanvasElement>
+  readonly threadGroups: ReadonlyMap<string, AnnotationThread[]>
+  readonly openThreadCount?: number
+  readonly pickedElementId: string | null
+  readonly mode: 'view' | 'edit'
+  readonly selectedIds: readonly string[]
+  readonly openElementId: string | null
+  readonly hoveredSuggestionId: string | null
+}) {
+  const openSuggestions = input.suggestions.filter((suggestion) => suggestion.status === 'open')
+  const staleSuggestions = input.suggestions.filter((suggestion) => suggestion.status === 'stale')
+  const activeThreads = input.threads.filter((thread) => (
+    thread.element !== null
+    && thread.anchorStatus !== 'stale'
+    && input.elementsById.has(thread.element.elementId)
+  ))
+  const staleThreads = input.threads.filter((thread) => (
+    thread.element !== null
+    && (thread.anchorStatus === 'stale' || !input.elementsById.has(thread.element.elementId))
+  ))
+  const threadCount = input.openThreadCount ?? input.threads.filter((thread) => !thread.resolved).length
+  const firstUnresolvedThreadId = activeThreads.find((thread) => !thread.resolved)?.threadId ?? null
+  const pickedElement = input.pickedElementId === null ? null : input.elementsById.get(input.pickedElementId) ?? null
+  const selectedElement = input.mode === 'view'
+    ? pickedElement
+    : input.selectedIds.length === 1
+      ? input.elementsById.get(input.selectedIds[0] ?? '') ?? null
+      : null
+  const openThreads = input.openElementId === null ? [] : input.threadGroups.get(input.openElementId) ?? []
+  const hoveredSuggestion = input.hoveredSuggestionId === null
+    ? null
+    : input.suggestions.find((suggestion) => suggestion.suggestionId === input.hoveredSuggestionId) ?? null
+  return {
+    openSuggestions,
+    staleSuggestions,
+    activeThreads,
+    staleThreads,
+    threadCount,
+    firstUnresolvedThreadId,
+    pickedElement,
+    selectedElement,
+    openThreads,
+    hoveredSuggestion,
+  }
+}
+
+function deriveCanvasOverlay(input: {
+  readonly module: ExcalidrawModule | null
+  readonly selectedElement: CanvasElement | null
+  readonly viewport: CanvasViewport
+  readonly hoveredSuggestion: CanvasSuggestion | null
+  readonly elementsById: ReadonlyMap<string, CanvasElement>
+}) {
+  const ExcalidrawComponent = input.module?.Excalidraw ?? null
+  const pickedBox = input.selectedElement === null ? null : screenBox(input.selectedElement, input.viewport)
+  const highlightBoxes = input.hoveredSuggestion === null
+    ? []
+    : input.hoveredSuggestion.changes.flatMap((change) => {
+        const element = input.elementsById.get(change.elementId)
+        return element === undefined ? [] : [{ elementId: change.elementId, box: screenBox(element, input.viewport) }]
+      })
+  return { ExcalidrawComponent, pickedBox, highlightBoxes }
+}
+
+function normalizeCanvasProps(props: CanvasViewProps) {
+  return {
+    task: props.task ?? null,
+    confirmed: props.confirmed ?? false,
+    confirming: props.confirming ?? false,
+    confirmError: props.confirmError ?? null,
+    onConfirm: props.onConfirm ?? null,
+    onBack: props.onBack ?? null,
+  }
+}
+
+function useCanvasController(props: CanvasViewProps) {
+  const view = props.view
+  const item = view.item
+  const actions = props.actions
+  const shell = useCanvasShellState(item.text, item.revision)
+  const documentState = useCanvasDocumentState(item.text)
+  const interaction = useCanvasInteractionState()
+  const annotation = useCanvasAnnotationState()
+  const refs = useCanvasCoreRefs({
+    revision: item.revision,
+    dirty: interaction.dirty,
+    saving: interaction.saving,
+    sceneRevision: shell.sceneRevision,
+  })
+  const persistence = useCanvasPersistenceRefs({ revision: item.revision })
+  const viewRefs = useCanvasViewRefs({
+    text: item.text,
+    sceneText: shell.sceneText,
+    elements: documentState.elements,
+  })
+  const derived = useCanvasDerivedState({
+    sceneText: shell.sceneText,
+    elements: documentState.elements,
+    mountKey: documentState.mountKey,
+    mountViewportRef: persistence.mountViewportRef,
+    threads: view.threads,
+  })
+  useCanvasEnvironmentEffects({
+    sectionRef: refs.sectionRef,
+    setWide: annotation.setWide,
+    setDarkTheme: shell.setDarkTheme,
+    setModule: documentState.setModule,
+    setLoadError: interaction.setLoadError,
+    moduleRef: documentState.moduleRef,
+    timerRef: persistence.timerRef,
+  })
+  const applyViewRevision = useCanvasSceneEffects({
+    revision: item.revision,
+    text: item.text,
+    setSceneRevision: shell.setSceneRevision,
+    setSceneText: shell.setSceneText,
+    setMountKey: documentState.setMountKey,
+    setElements: documentState.setElements,
+    setPickedElementId: annotation.setPickedElementId,
+    elementsById: derived.elementsById,
+    pickedElementId: annotation.pickedElementId,
+    setViewport: documentState.setViewport,
+    ready: documentState.ready,
+    apiRef: refs.apiRef,
+    stageRef: refs.stageRef,
+    sceneTextRef: viewRefs.sceneTextRef,
+    fitAppliedRef: viewRefs.fitAppliedRef,
+    baseRevisionRef: refs.baseRevisionRef,
+    interactedRef: refs.interactedRef,
+    lastSignatureRef: persistence.lastSignatureRef,
+    mergeReloadRef: persistence.mergeReloadRef,
+    mountViewportRef: persistence.mountViewportRef,
+    selfSavedRevisionRef: persistence.selfSavedRevisionRef,
+    sceneRevisionRef: refs.sceneRevisionRef,
+    dirtyRef: refs.dirtyRef,
+    viewportRef: documentState.viewportRef,
+  })
+
+  const {
+    darkTheme,
+    mode,
+    setMode,
+    sideTab,
+    setSideTab,
+    exportOpen,
+    setExportOpen,
+    exportBusy,
+    setExportBusy,
+    modeRef,
+    sceneText,
+    setSceneText,
+    sceneRevision,
+    setSceneRevision,
+  } = shell
+  const {
+    mountKey,
+    module,
+    moduleRef,
+    ready,
+    setReady,
+    viewport,
+    setViewport,
+    viewportRef,
+    setElements,
+    selectedIds,
+    setSelectedIds,
+  } = documentState
+  const {
+    activeTool,
+    setActiveTool,
+    conflicts,
+    setConflicts,
+    saveError,
+    setSaveError,
+    loadError,
+    dirty,
+    setDirty,
+    saving,
+    setSaving,
+    hoveredSuggestionId,
+    setHoveredSuggestionId,
+    busySuggestionId,
+    setBusySuggestionId,
+  } = interaction
+  const {
+    pickedElementId,
+    setPickedElementId,
+    openElementId,
+    setOpenElementId,
+    annotationElement,
+    setAnnotationElement,
+    annotationBody,
+    setAnnotationBody,
+    annotationAtt,
+    annotationBusy,
+    setAnnotationBusy,
+    annotationError,
+    setAnnotationError,
+    wide,
+  } = annotation
+  const {
+    apiRef,
+    stageRef,
+    sectionRef,
+    interactedRef,
+    dirtyRef,
+    savingRef,
+    sceneRevisionRef,
+    baseRevisionRef,
+  } = refs
+  const {
+    selfSavedRevisionRef,
+    mergeReloadRef,
+    mountViewportRef,
+    lastSignatureRef,
+    pendingTextRef,
+    timerRef,
+    queuedRef,
+    viewRevisionRef,
+  } = persistence
+  const { viewTextRef, elementsRef, pointerStartRef, initialSelectionAppliedRef, lastApiRef } = viewRefs
+  const { parsed, thumbnail, elementsById, initialData, threadGroups } = derived
 
   async function saveNow(): Promise<void> {
     if (actions === null) return
@@ -507,7 +989,6 @@ export function CanvasView({
       setDirty(false)
       setConflicts(result.conflicts)
       if (result.mergedFrom !== null) mergeReloadRef.current = viewportRef.current
-      // SSE 可能先于响应到达：这里直接补一次同步。
       if (viewRevisionRef.current === result.revision) {
         const mergeViewport = mergeReloadRef.current
         mergeReloadRef.current = null
@@ -535,70 +1016,32 @@ export function CanvasView({
     }
   }
 
-  const scheduleSave = (text: string): void => {
-    pendingTextRef.current = text
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null
-      void saveNow()
-    }, SAVE_DEBOUNCE_MS)
-  }
-
-  const scheduleSaveRef = useRef(scheduleSave)
-  scheduleSaveRef.current = scheduleSave
-
-  const handleSceneChange = useCallback((
-    next: readonly ExcalidrawElement[],
-    appState: AppState,
-    files: BinaryFiles,
-  ): void => {
-    const nextViewport = viewportOf(appState, stageRef.current)
-    setViewport((previous) => (sameViewport(previous, nextViewport) ? previous : nextViewport))
-    const selected = Object.keys(appState.selectedElementIds ?? {})
-    setSelectedIds((previous) => (
-      previous.length === selected.length && previous.every((id, index) => id === selected[index])
-        ? previous
-        : selected
-    ))
-    const toolType = appState.activeTool?.type
-    if (
-      toolType === 'selection' || toolType === 'rectangle' || toolType === 'diamond'
-      || toolType === 'ellipse' || toolType === 'arrow' || toolType === 'freedraw'
-      || toolType === 'text' || toolType === 'image' || toolType === 'eraser'
-    ) {
-      setActiveTool((previous) => (previous === toolType ? previous : toolType))
-    }
-
-    const signature = JSON.stringify(next)
-    const changed = signature !== lastSignatureRef.current
-    if (changed) {
-      lastSignatureRef.current = signature
-      setElements(next.map(toCanvasElement))
-    }
-    if (!changed) return
-    if (modeRef.current !== 'edit' || !interactedRef.current) return
-    const loaded = moduleRef.current
-    if (loaded === null) return
-    dirtyRef.current = true
-    setDirty(true)
-    setSaveError(null)
-    scheduleSaveRef.current(loaded.serializeAsJSON(next, appState, files, 'local'))
-  }, [])
-
-  const initialSelectionAppliedRef = useRef(false)
-  useEffect(() => {
-    if (mode !== 'edit' || !ready || initialSelectionAppliedRef.current) return
-    const api = apiRef.current
-    const savedSelected = parsed?.appState['selectedElementIds']
-    if (api === null || typeof savedSelected !== 'object' || savedSelected === null || Array.isArray(savedSelected)) return
-    const map: Record<string, true> = {}
-    for (const [key, val] of Object.entries(savedSelected)) {
-      if (val === true) map[key] = true
-    }
-    if (Object.keys(map).length === 0) return
-    initialSelectionAppliedRef.current = true
-    api.updateScene({ appState: { selectedElementIds: map } })
-  }, [mode, ready, parsed])
+  const callbacks = useCanvasCallbacks({
+    saveNow,
+    modeRef,
+    stageRef,
+    setViewport,
+    setSelectedIds,
+    setActiveTool,
+    lastSignatureRef,
+    setElements,
+    interactedRef,
+    moduleRef,
+    dirtyRef,
+    setDirty,
+    setSaveError,
+    mode,
+    ready,
+    parsed,
+    apiRef,
+    initialSelectionAppliedRef,
+    lastApiRef,
+    setReady,
+    mountViewportRef,
+    pendingTextRef,
+    timerRef,
+  })
+  const { handleSceneChange, handleScroll, handleApi } = callbacks
 
   const selectTool = (tool: CanvasTool): void => {
     const api = apiRef.current
@@ -661,7 +1104,7 @@ export function CanvasView({
     const stage = stageRef.current
     if (stage === null) return
     const rect = stage.getBoundingClientRect()
-    const current = viewportRef.current
+    const current = documentState.viewportRef.current
     const sceneX = (event.clientX - rect.left - current.offsetLeft) / current.zoom - current.scrollX
     const sceneY = (event.clientY - rect.top - current.offsetTop) / current.zoom - current.scrollY
     const hit = hitTestCanvasElement(elementsRef.current, sceneX, sceneY)
@@ -669,30 +1112,9 @@ export function CanvasView({
     if (hit !== null) setOpenElementId(null)
   }
 
-  const handleScroll = useCallback((scrollX: number, scrollY: number, zoom: { readonly value: number }): void => {
-    setViewport((previous) => (
-      previous.scrollX === scrollX && previous.scrollY === scrollY && previous.zoom === zoom.value
-        ? previous
-        : { ...previous, scrollX, scrollY, zoom: zoom.value }
-    ))
-  }, [])
-
-  const lastApiRef = useRef<ExcalidrawImperativeAPI | null>(null)
-  const fitAppliedRef = useRef(false)
-  const handleApi = useCallback((api: ExcalidrawImperativeAPI): void => {
-    if (lastApiRef.current === api) return
-    lastApiRef.current = api
-    apiRef.current = api
-    setReady(true)
-    const mount = mountViewportRef.current
-    api.updateScene({
-      appState: {
-        scrollX: mount.scrollX,
-        scrollY: mount.scrollY,
-        zoom: { value: mount.zoom as NormalizedZoomValue },
-      },
-    })
-  }, [])
+  const markInteracted = (): void => {
+    interactedRef.current = true
+  }
 
   const submitAnnotation = (): void => {
     if (annotationElement === null || actions === null) return
@@ -792,764 +1214,1443 @@ export function CanvasView({
     }
   }
 
-  const ExcalidrawComponent = module?.Excalidraw ?? null
-  const pickedBox = selectedElement === null ? null : screenBox(selectedElement, viewport)
-  const highlightBoxes = hoveredSuggestion === null
-    ? []
-    : hoveredSuggestion.changes.flatMap((change) => {
-        const element = elementsById.get(change.elementId)
-        return element === undefined ? [] : [{ elementId: change.elementId, box: screenBox(element, viewport) }]
-      })
+  const openLibrary = (): void => {
+    void apiRef.current?.toggleSidebar({ name: 'library' })
+  }
 
+  const toggleExport = (): void => {
+    setExportOpen((open) => !open)
+  }
+
+  const selection = deriveCanvasSelection({
+    threads: view.threads,
+    suggestions: view.elementSuggestions,
+    elementsById,
+    threadGroups,
+    openThreadCount: props.openThreads,
+    pickedElementId,
+    mode,
+    selectedIds,
+    openElementId,
+    hoveredSuggestionId,
+  })
+  const overlay = deriveCanvasOverlay({
+    module,
+    selectedElement: selection.selectedElement,
+    viewport,
+    hoveredSuggestion: selection.hoveredSuggestion,
+    elementsById,
+  })
+  const options = normalizeCanvasProps(props)
+
+  const annotateSelected = (): void => {
+    if (selection.selectedElement === null) return
+    setAnnotationElement(selection.selectedElement)
+    setAnnotationBody('')
+    setAnnotationError(null)
+    setOpenElementId(null)
+  }
+
+  const cancelAnnotation = (): void => {
+    setAnnotationElement(null)
+    setAnnotationBody('')
+    setAnnotationError(null)
+  }
+
+  return {
+    item,
+    actions,
+    ...options,
+    taskTitle: options.task?.title ?? null,
+    utcOffsetMinutes: props.utcOffsetMinutes,
+    darkTheme,
+    mode,
+    sideTab,
+    setSideTab,
+    exportOpen,
+    exportBusy,
+    sceneText,
+    mountKey,
+    initialData,
+    thumbnail,
+    ready,
+    viewport,
+    activeTool,
+    conflicts,
+    saveError,
+    loadError,
+    dirty,
+    saving,
+    hoveredSuggestionId,
+    busySuggestionId,
+    openElementId,
+    annotationElement,
+    annotationBody,
+    annotationAtt,
+    annotationBusy,
+    annotationError,
+    wide,
+    stageRef,
+    sectionRef,
+    parsed,
+    elementsById,
+    threadGroups,
+    ...selection,
+    ...overlay,
+    onChooseMode: chooseMode,
+    onToggleExport: toggleExport,
+    onExport: exportImage,
+    onOpenLibrary: openLibrary,
+    onPointerDown: handleStagePointerDown,
+    onPointerUp: handleStagePointerUp,
+    onInteract: markInteracted,
+    onApi: handleApi,
+    onSceneChange: handleSceneChange,
+    onScroll: handleScroll,
+    onSelectTool: selectTool,
+    onUpdateStyle: updateSelectedStyle,
+    onAnnotate: annotateSelected,
+    onOpenElementChange: setOpenElementId,
+    onAnnotationBody: setAnnotationBody,
+    onSubmitAnnotation: submitAnnotation,
+    onCancelAnnotation: cancelAnnotation,
+    onAdjustZoom: adjustZoom,
+    onRunHistory: runHistory,
+    onResolveSuggestion: resolveElementSuggestion,
+    onLocateElements: locateElements,
+    onHoverSuggestion: setHoveredSuggestionId,
+  }
+}
+
+export function CanvasView(props: CanvasViewProps): ReactElement {
+  const canvas = useCanvasController(props)
   return (
     <section
       className="cwl-canvas"
       data-testid="canvas-view"
-      data-mode={mode}
-      data-theme={darkTheme ? 'dark' : 'light'}
-      data-ready={ready ? 'true' : 'false'}
-      data-scene-hash={sceneHash(sceneText)}
-      data-viewport={JSON.stringify(viewport)}
-      ref={sectionRef}
+      data-mode={canvas.mode}
+      data-theme={canvas.darkTheme ? 'dark' : 'light'}
+      data-ready={canvas.ready ? 'true' : 'false'}
+      data-scene-hash={sceneHash(canvas.sceneText)}
+      data-viewport={JSON.stringify(canvas.viewport)}
+      ref={canvas.sectionRef}
       aria-label="画布查看器"
     >
-      <header className="cwl-canvas-head">
-        <button
-          type="button"
-          className="cwl-canvas-back"
-          aria-label="返回工作项列表"
-          disabled={onBack === null}
-          title={onBack === null ? '无返回目标' : '返回工作项列表'}
-          onClick={() => onBack?.()}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M15 6l-6 6 6 6" />
-          </svg>
-        </button>
-        <h1 className="cwl-canvas-title">{item.title}</h1>
-        <span className="cwl-canvas-path" data-testid="work-item-path">{item.path}</span>
-        <span className="cwl-canvas-head-tools">
-          <span className="cwl-canvas-mode-seg" role="tablist" aria-label="模式">
-            <Button
-              role="tab"
-              variant="ghost"
-              className="cwl-canvas-mode-btn"
-              testId="canvas-mode-view"
-              ariaSelected={mode === 'view'}
-              onClick={() => chooseMode('view')}
-            >
-              查看
-            </Button>
-            <Button
-              role="tab"
-              variant="ghost"
-              className="cwl-canvas-mode-btn"
-              testId="canvas-mode-edit"
-              ariaSelected={mode === 'edit'}
-              onClick={() => chooseMode('edit')}
-            >
-              编辑
-            </Button>
-          </span>
-          <Button
-            variant="secondary"
-            className="cwl-canvas-head-btn cwl-canvas-confirm-btn"
-            testId="work-item-confirm"
-            disabled={actions === null || confirmed || confirming || onConfirm === null}
-            onClick={() => onConfirm?.()}
-          >
-            {confirmed ? '已确认' : '确认'}
-          </Button>
-          <span className="cwl-canvas-export-wrap">
-            <Button
-              variant="secondary"
-              className="cwl-canvas-head-btn cwl-canvas-export-btn"
-              testId="canvas-export"
-              disabled={!ready || module === null || exportBusy}
-              title={!ready || module === null ? '画布加载中' : '导出 PNG 或 SVG'}
-              onClick={() => setExportOpen((open) => !open)}
-            >
-              导出 ▾
-            </Button>
-            {exportOpen ? (
-              <div className="cwl-canvas-export-menu" role="menu" data-testid="canvas-export-menu">
-                <button type="button" role="menuitem" className="cwl-canvas-export-item" onClick={() => void exportImage('png')}>
-                  导出 PNG
-                </button>
-                <button type="button" role="menuitem" className="cwl-canvas-export-item" onClick={() => void exportImage('svg')}>
-                  导出 SVG
-                </button>
-              </div>
-            ) : null}
-          </span>
-        </span>
-      </header>
-      {confirmError === null ? null : (
-        <p className="cwl-work-item-error" role="alert" data-testid="work-item-error">{confirmError}</p>
-      )}
+      <CanvasHeader
+        item={canvas.item}
+        mode={canvas.mode}
+        ready={canvas.ready}
+        loaded={canvas.ExcalidrawComponent !== null}
+        exportOpen={canvas.exportOpen}
+        exportBusy={canvas.exportBusy}
+        confirmed={canvas.confirmed}
+        confirming={canvas.confirming}
+        confirmError={canvas.confirmError}
+        actions={canvas.actions}
+        onBack={canvas.onBack}
+        onConfirm={canvas.onConfirm}
+        onChooseMode={canvas.onChooseMode}
+        onToggleExport={canvas.onToggleExport}
+        onExport={canvas.onExport}
+      />
 
       <div className="cwl-canvas-body">
-        {conflicts.length > 0 ? (
+        {canvas.conflicts.length > 0 ? (
           <div className="cwl-canvas-banner" data-testid="canvas-conflicts" role="status">
-            {conflicts.length} 个元素两边都改了，用了你的版本
+            {canvas.conflicts.length} 个元素两边都改了，用了你的版本
           </div>
         ) : null}
-        {saveError === null ? null : (
+        {canvas.saveError === null ? null : (
           <div className="cwl-canvas-banner" data-tone="danger" data-testid="canvas-save-error" role="alert">
-            {saveError}
+            {canvas.saveError}
           </div>
         )}
 
-        {parsed === null ? (
+        {canvas.parsed === null ? (
           <div className="cwl-canvas-error" data-testid="canvas-error" role="alert">
             <div className="cwl-canvas-error-title">画布无法打开</div>
             <div className="cwl-canvas-error-message">场景 JSON 不能解析成 Excalidraw 画布。</div>
             <div className="cwl-canvas-hint">损坏的文件不会被覆盖，除非你主动修改并保存。</div>
           </div>
         ) : (
-          <div className="cwl-canvas-layout" data-layout={wide ? 'right' : 'bottom'}>
-            <div
-              className="cwl-canvas-stage"
-              data-testid="canvas-stage"
-              ref={stageRef}
-              onPointerDownCapture={handleStagePointerDown}
-              onPointerUpCapture={handleStagePointerUp}
-              onKeyDownCapture={() => { interactedRef.current = true }}
-            >
-              {ExcalidrawComponent === null ? (
-                thumbnail === null ? null : <CanvasThumbnail model={thumbnail} />
-              ) : (
-                <ExcalidrawComponent
-                  key={mountKey}
-                  initialData={initialData}
-                  viewModeEnabled={mode === 'view'}
-                  theme={darkTheme ? 'dark' : 'light'}
-                  validateEmbeddable={false}
-                  excalidrawAPI={handleApi}
-                  onChange={handleSceneChange}
-                  onScrollChange={handleScroll}
-                  UIOptions={{
-                    canvasActions: {
-                      loadScene: false,
-                      saveToActiveFile: false,
-                      export: false,
-                      saveAsImage: false,
-                      clearCanvas: false,
-                      changeViewBackgroundColor: false,
-                      toggleTheme: false,
-                    },
-                    tools: { image: false },
-                  }}
-                />
-              )}
-              {ready && ExcalidrawComponent !== null && mode === 'edit' ? (
-                <div className="cwl-canvas-fl cwl-canvas-toolbar" role="toolbar" aria-label="绘图工具" data-testid="canvas-toolbar">
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="选择"
-                    aria-pressed={activeTool === 'selection'}
-                    onClick={() => selectTool('selection')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
-                      <path d="M6 3l12 9-5.5 1L15 20l-2.5 1-2.5-7L6 17z" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="矩形"
-                    aria-pressed={activeTool === 'rectangle'}
-                    onClick={() => selectTool('rectangle')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-                      <rect x="4" y="5" width="16" height="14" rx="2" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="菱形"
-                    aria-pressed={activeTool === 'diamond'}
-                    onClick={() => selectTool('diamond')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M12 3l9 9-9 9-9-9z" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="椭圆"
-                    aria-pressed={activeTool === 'ellipse'}
-                    onClick={() => selectTool('ellipse')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-                      <ellipse cx="12" cy="12" rx="9" ry="7" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="箭头"
-                    aria-pressed={activeTool === 'arrow'}
-                    onClick={() => selectTool('arrow')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M4 20L20 4M11 4h9v9" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="画笔"
-                    aria-pressed={activeTool === 'freedraw'}
-                    onClick={() => selectTool('freedraw')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M4 20l4-1 11-11-3-3L5 16z" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl cwl-canvas-tl-text"
-                    aria-label="文字"
-                    aria-pressed={activeTool === 'text'}
-                    onClick={() => selectTool('text')}
-                  >
-                    A
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="图片"
-                    aria-pressed={activeTool === 'image'}
-                    onClick={() => selectTool('image')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-                      <rect x="3" y="5" width="18" height="14" rx="2" />
-                      <path d="M3 16l5-5 4 4 3-3 6 6" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="橡皮擦"
-                    aria-pressed={activeTool === 'eraser'}
-                    onClick={() => selectTool('eraser')}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M8 20h12M5 15l9-9 5 5-8 8H8z" />
-                    </svg>
-                  </button>
-                  <span className="cwl-canvas-tool-sep" aria-hidden="true" />
-                  <button
-                    type="button"
-                    className="cwl-canvas-mermaid-btn"
-                    disabled
-                    title="请从图表工作项点击「转为画布」生成"
-                  >
-                    从 Mermaid 生成
-                  </button>
-                </div>
-              ) : null}
+          <div className="cwl-canvas-layout" data-layout={canvas.wide ? 'right' : 'bottom'}>
+            <CanvasStage
+              ExcalidrawComponent={canvas.ExcalidrawComponent}
+              mountKey={canvas.mountKey}
+              initialData={canvas.initialData}
+              thumbnail={canvas.thumbnail}
+              stageRef={canvas.stageRef}
+              darkTheme={canvas.darkTheme}
+              mode={canvas.mode}
+              ready={canvas.ready}
+              onPointerDown={canvas.onPointerDown}
+              onPointerUp={canvas.onPointerUp}
+              onInteract={canvas.onInteract}
+              onApi={canvas.onApi}
+              onSceneChange={canvas.onSceneChange}
+              onScroll={canvas.onScroll}
+              activeTool={canvas.activeTool}
+              onSelectTool={canvas.onSelectTool}
+              selectedElement={canvas.selectedElement}
+              actions={canvas.actions}
+              onUpdateStyle={canvas.onUpdateStyle}
+              onAnnotate={canvas.onAnnotate}
+              viewport={canvas.viewport}
+              onAdjustZoom={canvas.onAdjustZoom}
+              onRunHistory={canvas.onRunHistory}
+              highlightBoxes={canvas.highlightBoxes}
+              pickedBox={canvas.pickedBox}
+              threadGroups={canvas.threadGroups}
+              elementsById={canvas.elementsById}
+              openElementId={canvas.openElementId}
+              onOpenElementChange={canvas.onOpenElementChange}
+              annotationElement={canvas.annotationElement}
+              annotationBody={canvas.annotationBody}
+              annotationAttachments={canvas.annotationAtt}
+              annotationBusy={canvas.annotationBusy}
+              annotationError={canvas.annotationError}
+              onAnnotationBody={canvas.onAnnotationBody}
+              onSubmitAnnotation={canvas.onSubmitAnnotation}
+              onCancelAnnotation={canvas.onCancelAnnotation}
+              openThreads={canvas.openThreads}
+              utcOffsetMinutes={canvas.utcOffsetMinutes}
+              loadError={canvas.loadError}
+            />
 
-              {ready && ExcalidrawComponent !== null && mode === 'edit' && selectedElement !== null ? (
-                <div className="cwl-canvas-fl cwl-canvas-props" data-testid="canvas-props" aria-label="样式属性">
-                  <div>
-                    <div className="cwl-canvas-props-label">描边</div>
-                    <div className="cwl-canvas-swatch-row">
-                      {STROKE_SWATCHES.map((swatch) => {
-                        const active = (selectedElement['strokeColor'] ?? '#1f1f1f') === swatch.value
-                        return (
-                          <button
-                            key={swatch.value}
-                            type="button"
-                            className="cwl-canvas-sw"
-                            aria-label={`描边 ${swatch.label}`}
-                            aria-pressed={active}
-                            style={{ background: swatch.cssVar }}
-                            onClick={() => updateSelectedStyle({ strokeColor: swatch.value })}
-                          />
-                        )
-                      })}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="cwl-canvas-props-label">背景</div>
-                    <div className="cwl-canvas-swatch-row">
-                      {BG_SWATCHES.map((swatch) => {
-                        const bg = selectedElement['backgroundColor']
-                        const active = bg === swatch.value
-                        return (
-                          <button
-                            key={swatch.value}
-                            type="button"
-                            className="cwl-canvas-sw"
-                            data-bordered={swatch.bordered ? 'true' : undefined}
-                            aria-label={`背景 ${swatch.label}`}
-                            aria-pressed={active}
-                            style={{ background: swatch.cssVar }}
-                            onClick={() => updateSelectedStyle({ backgroundColor: swatch.value })}
-                          />
-                        )
-                      })}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="cwl-canvas-props-label">线宽 · 风格</div>
-                    <div className="cwl-canvas-pill-row">
-                      <button
-                        type="button"
-                        className="cwl-canvas-pill"
-                        aria-pressed={(numberField(selectedElement, 'strokeWidth') ?? 2) <= 2}
-                        onClick={() => updateSelectedStyle({ strokeWidth: 2 })}
-                      >
-                        细
-                      </button>
-                      <button
-                        type="button"
-                        className="cwl-canvas-pill"
-                        aria-pressed={(numberField(selectedElement, 'strokeWidth') ?? 2) > 2}
-                        onClick={() => updateSelectedStyle({ strokeWidth: 4 })}
-                      >
-                        中
-                      </button>
-                      <button
-                        type="button"
-                        className="cwl-canvas-pill"
-                        aria-pressed={selectedElement['type'] !== 'text' && (numberField(selectedElement, 'roughness') ?? 0) >= 1}
-                        onClick={() => updateSelectedStyle({ roughness: 1 })}
-                      >
-                        手绘
-                      </button>
-                      <button
-                        type="button"
-                        className="cwl-canvas-pill"
-                        aria-pressed={selectedElement['type'] !== 'text' && (numberField(selectedElement, 'roughness') ?? 0) === 0}
-                        onClick={() => updateSelectedStyle({ roughness: 0 })}
-                      >
-                        规整
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <div className="cwl-canvas-props-label">字体</div>
-                    <div className="cwl-canvas-pill-row">
-                      <button
-                        type="button"
-                        className="cwl-canvas-pill"
-                        aria-pressed={selectedElement['fontFamily'] === 1}
-                        onClick={() => updateSelectedStyle({ fontFamily: 1 })}
-                      >
-                        手写
-                      </button>
-                      <button
-                        type="button"
-                        className="cwl-canvas-pill"
-                        aria-pressed={(selectedElement['fontFamily'] ?? 2) === 2}
-                        onClick={() => updateSelectedStyle({ fontFamily: 2 })}
-                      >
-                        常规
-                      </button>
-                      <button
-                        type="button"
-                        className="cwl-canvas-pill"
-                        aria-pressed={selectedElement['fontFamily'] === 3}
-                        onClick={() => updateSelectedStyle({ fontFamily: 3 })}
-                      >
-                        等宽
-                      </button>
-                    </div>
-                  </div>
-                  <div className="cwl-canvas-props-note">中文回退：思源黑体</div>
-                  <div className="cwl-canvas-props-detail" data-testid="canvas-detail" data-element={selectedElement.id}>
-                    <span className="cwl-canvas-props-detail-meta" title={selectedElement.id}>
-                      <span className="cwl-canvas-detail-id">{selectedElement.id}</span>
-                      <span className="cwl-canvas-detail-label">
-                        {canvasElementLabel(selectedElement) === '' ? '（无文字）' : canvasElementLabel(selectedElement)}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      className="cwl-canvas-link-btn"
-                      data-testid="canvas-annotate"
-                      disabled={actions === null}
-                      onClick={() => {
-                        setAnnotationElement(selectedElement)
-                        setAnnotationBody('')
-                        setAnnotationError(null)
-                        setOpenElementId(null)
-                      }}
-                    >
-                      批注
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-
-              {ready && ExcalidrawComponent !== null ? (
-                <div className="cwl-canvas-fl cwl-canvas-zoombar" data-testid="canvas-zoombar" aria-label="缩放与撤销">
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="缩小"
-                    onClick={() => adjustZoom(viewport.zoom - 0.1)}
-                  >
-                    −
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-zoom-val"
-                    aria-label="重置缩放"
-                    onClick={() => adjustZoom(1)}
-                  >
-                    {Math.round(viewport.zoom * 100)}%
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="放大"
-                    onClick={() => adjustZoom(viewport.zoom + 0.1)}
-                  >
-                    +
-                  </button>
-                  <span className="cwl-canvas-zoom-sep" aria-hidden="true" />
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="撤销"
-                    disabled={mode !== 'edit'}
-                    title={mode !== 'edit' ? '进入编辑模式后可撤销' : '撤销'}
-                    onClick={() => runHistory('undo')}
-                  >
-                    ↶
-                  </button>
-                  <button
-                    type="button"
-                    className="cwl-canvas-tl"
-                    aria-label="重做"
-                    disabled={mode !== 'edit'}
-                    title={mode !== 'edit' ? '进入编辑模式后可重做' : '重做'}
-                    onClick={() => runHistory('redo')}
-                  >
-                    ↷
-                  </button>
-                </div>
-              ) : null}
-
-              {ready && ExcalidrawComponent !== null ? (
-                <div className="cwl-canvas-highlights" aria-hidden="true">
-                  {highlightBoxes.map(({ elementId, box }) => (
-                    <div
-                      key={elementId}
-                      className="cwl-canvas-highlight"
-                      data-testid={`canvas-highlight-${elementId}`}
-                      style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
-                    />
-                  ))}
-                  {mode === 'view' && pickedBox !== null ? (
-                    <div
-                      className="cwl-canvas-highlight cwl-canvas-picked"
-                      data-testid="canvas-picked"
-                      style={{ left: pickedBox.left, top: pickedBox.top, width: pickedBox.width, height: pickedBox.height }}
-                    />
-                  ) : null}
-                </div>
-              ) : null}
-              {ready && ExcalidrawComponent !== null ? (
-                <div className="cwl-canvas-dots">
-                  {[...threadGroups.entries()].map(([elementId, threads]) => {
-                    const element = elementsById.get(elementId)
-                    if (element === undefined) return null
-                    const box = screenBox(element, viewport)
-                    const unresolved = threads.some((thread) => !thread.resolved)
-                    return (
-                      <span
-                        key={elementId}
-                        className="cwl-canvas-dot-slot"
-                        style={{ left: box.left + box.width, top: box.top }}
-                      >
-                        <Button
-                          variant="ghost"
-                          className="cwl-canvas-dot"
-                          testId={`canvas-dot-${elementId}`}
-                          ariaLabel={`元素 ${elementId} 的 ${threads.length} 条批注`}
-                          ariaPressed={openElementId === elementId}
-                          data={{ 'data-element': elementId, 'data-resolved': unresolved ? undefined : 'true' }}
-                          onClick={() => setOpenElementId(openElementId === elementId ? null : elementId)}
-                        >
-                          {threads.length}
-                        </Button>
-                      </span>
-                    )
-                  })}
-                </div>
-              ) : null}
-
-              {mode === 'view' && selectedElement !== null ? (
-                <div className="cwl-canvas-detail" data-testid="canvas-detail" data-element={selectedElement.id}>
-                  <span className="cwl-canvas-detail-id">{selectedElement.id}</span>
-                  <span className="cwl-canvas-detail-label">
-                    {canvasElementLabel(selectedElement) === '' ? '（无文字）' : canvasElementLabel(selectedElement)}
-                  </span>
-                  <Button
-                    variant="primary"
-                    className="cwl-btn"
-                    testId="canvas-annotate"
-                    disabled={actions === null}
-                    onClick={() => {
-                      setAnnotationElement(selectedElement)
-                      setAnnotationBody('')
-                      setAnnotationError(null)
-                      setOpenElementId(null)
-                    }}
-                  >
-                    批注
-                  </Button>
-                </div>
-              ) : null}
-
-              {annotationElement === null ? null : (
-                <div className="cwl-canvas-compose" data-testid="canvas-compose">
-                  <p className="cwl-canvas-compose-title">
-                    在元素 {annotationElement.id}
-                    {canvasElementLabel(annotationElement) === '' ? '' : `「${canvasElementLabel(annotationElement)}」`}
-                    上写批注
-                  </p>
-                  <div className="cwl-att-compose" onPaste={annotationAtt.onPaste}>
-                  <CommentInput
-                    label="批注内容"
-                    className="cwl-input"
-                    testId="canvas-annotation-input"
-                    placeholder="写下批注…"
-                    value={annotationBody}
-                    disabled={annotationBusy}
-                    onValue={setAnnotationBody}
-                    onSubmit={submitAnnotation}
-                  />
-                  <AttachmentTray pending={annotationAtt} disabled={annotationBusy} testId="canvas-annotation" />
-                  </div>
-                  <div className="cwl-canvas-compose-actions">
-                    <Button
-                      variant="primary"
-                      className="cwl-btn"
-                      testId="canvas-annotation-save"
-                      disabled={annotationBusy || annotationAtt.reading || (annotationBody.trim() === '' && annotationAtt.list.length === 0)}
-                      onClick={submitAnnotation}
-                    >
-                      提交批注
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      className="cwl-btn"
-                      testId="canvas-annotation-cancel"
-                      disabled={annotationBusy}
-                      onClick={() => {
-                        setAnnotationElement(null)
-                        setAnnotationBody('')
-                        setAnnotationError(null)
-                      }}
-                    >
-                      取消
-                    </Button>
-                  </div>
-                  {annotationError === null ? null : (
-                    <p className="cwl-canvas-error-text" role="alert">{annotationError}</p>
-                  )}
-                </div>
-              )}
-
-              {openElementId === null ? null : (
-                <div className="cwl-canvas-threads" data-testid="canvas-threads">
-                  <header className="cwl-canvas-threads-h">
-                    <span className="cwl-canvas-threads-title">元素 {openElementId} 的批注</span>
-                    <Button
-                      variant="ghost"
-                      className="cwl-btn cwl-canvas-threads-close"
-                      testId="canvas-threads-close"
-                      onClick={() => setOpenElementId(null)}
-                    >
-                      关闭
-                    </Button>
-                  </header>
-                  {openThreads.map((thread) => (
-                    <CanvasThread
-                      key={thread.threadId}
-                      thread={thread}
-                      actions={actions}
-                      utcOffsetMinutes={utcOffsetMinutes}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {loadError === null ? null : (
-                <div className="cwl-canvas-error" data-testid="canvas-load-error" role="alert">
-                  <div className="cwl-canvas-error-title">画布组件加载失败</div>
-                  <div className="cwl-canvas-error-message">{loadError}</div>
-                </div>
-              )}
-            </div>
-
-            <aside className="cwl-canvas-side" data-testid="canvas-suggestions" aria-label="侧栏">
-              <div className="cwl-canvas-side-tabs" role="tablist" aria-label="侧栏">
-                <Button
-                  role="tab"
-                  variant="ghost"
-                  className="cwl-canvas-side-tab"
-                  testId="work-item-thread-count"
-                  ariaSelected={sideTab === 'annotations'}
-                  onClick={() => setSideTab('annotations')}
-                >
-                  批注 {threadCount}
-                </Button>
-                <Button
-                  role="tab"
-                  variant="ghost"
-                  className="cwl-canvas-side-tab"
-                  testId="canvas-side-library"
-                  ariaSelected={sideTab === 'library'}
-                  onClick={() => setSideTab('library')}
-                >
-                  素材库
-                </Button>
-              </div>
-
-              {sideTab === 'library' ? (
-                <div className="cwl-canvas-side-list">
-                  <div className="cwl-canvas-card">
-                    <p className="cwl-canvas-card-body">使用 Excalidraw 内置素材库管理可复用图形。</p>
-                    <div className="cwl-canvas-card-links">
-                      <button
-                        type="button"
-                        className="cwl-canvas-link-btn"
-                        disabled={!ready}
-                        title={ready ? '打开 Excalidraw 素材库' : '画布加载中'}
-                        onClick={() => { void apiRef.current?.toggleSidebar({ name: 'library' }) }}
-                      >
-                        打开画布素材库
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="cwl-canvas-side-list">
-                  {activeThreads.length === 0 && openSuggestions.length === 0 && staleSuggestions.length === 0 && staleThreads.length === 0 ? (
-                    <EmptyState className="cwl-empty" testId="canvas-suggestions-empty" role="status">
-                      没有待处理的批注或建议。
-                    </EmptyState>
-                  ) : null}
-
-                  {activeThreads.map((thread) => {
-                    const isActive = openElementId !== null
-                      ? thread.element?.elementId === openElementId
-                      : thread.threadId === firstUnresolvedThreadId
-                    return (
-                      <SidebarThreadCard
-                        key={thread.threadId}
-                        thread={thread}
-                        active={isActive}
-                        actions={actions}
-                        onSelect={() => {
-                          const elId = thread.element?.elementId
-                          if (elId !== undefined) locateElements([elId])
-                        }}
-                      />
-                    )
-                  })}
-
-                  {[...openSuggestions, ...staleSuggestions].map((suggestion) => {
-                    const stale = suggestion.status === 'stale'
-                    const changeIds = suggestion.changes.map((change) => change.elementId)
-                    return (
-                      <article
-                        key={suggestion.suggestionId}
-                        className="cwl-canvas-card"
-                        data-testid={`canvas-suggestion-${suggestion.suggestionId}`}
-                        data-hover={hoveredSuggestionId === suggestion.suggestionId ? 'true' : undefined}
-                        onMouseEnter={() => setHoveredSuggestionId(suggestion.suggestionId)}
-                        onMouseLeave={() => setHoveredSuggestionId(null)}
-                      >
-                        <div className="cwl-canvas-card-head">
-                          <span className="cwl-canvas-av" data-author={suggestion.author}>
-                            {AUTHOR_AVATAR[suggestion.author]}
-                          </span>
-                          <span className="cwl-canvas-card-author">
-                            {task?.title ?? `${AUTHOR_LABEL[suggestion.author]}的建议`}
-                          </span>
-                          <span className="cwl-canvas-card-meta">
-                            {formatClock(suggestion.createdAt, utcOffsetMinutes)} · 改 {suggestion.changes.length} 处
-                          </span>
-                        </div>
-                        {suggestion.rationale === '' ? null : (
-                          <p className="cwl-canvas-card-body">{suggestion.rationale}</p>
-                        )}
-                        {stale ? (
-                          <Chip className="cwl-chip cwl-canvas-sugg-stale" tone="warn" testId={`canvas-suggestion-stale-${suggestion.suggestionId}`}>
-                            已失效
-                          </Chip>
-                        ) : (
-                          <div className="cwl-canvas-card-links">
-                            <button
-                              type="button"
-                              className="cwl-canvas-link-btn"
-                              disabled={!ready || changeIds.length === 0}
-                              onClick={() => locateElements(changeIds)}
-                            >
-                              定位
-                            </button>
-                            <button
-                              type="button"
-                              className="cwl-canvas-link-btn"
-                              data-testid={`canvas-accept-${suggestion.suggestionId}`}
-                              disabled={actions === null || busySuggestionId !== null || dirty || saving}
-                              onClick={() => resolveElementSuggestion(suggestion.suggestionId, true)}
-                            >
-                              接受
-                            </button>
-                            <button
-                              type="button"
-                              className="cwl-canvas-link-btn cwl-canvas-link-muted"
-                              data-testid={`canvas-reject-${suggestion.suggestionId}`}
-                              disabled={actions === null || busySuggestionId !== null || dirty || saving}
-                              onClick={() => resolveElementSuggestion(suggestion.suggestionId, false)}
-                            >
-                              拒绝
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    )
-                  })}
-
-                  {staleThreads.length === 0 ? null : (
-                    <section className="cwl-canvas-stale-group" data-testid="canvas-stale-threads">
-                      <h3 className="cwl-canvas-suggestions-h">元素已删除</h3>
-                      {staleThreads.map((thread) => (
-                        <CanvasThread
-                          key={thread.threadId}
-                          thread={thread}
-                          actions={actions}
-                          utcOffsetMinutes={utcOffsetMinutes}
-                        />
-                      ))}
-                    </section>
-                  )}
-                </div>
-              )}
-
-              <footer className="cwl-canvas-side-foot">
-                <span>
-                  {saving ? '保存中…' : dirty ? '未保存' : '已保存'} · <span data-testid="work-item-revision">r{item.revision}</span> · 实时
-                </span>
-                <span>导出的 PNG / SVG 进 Artifact 工作室</span>
-              </footer>
-            </aside>
+            <CanvasSidebar
+              sideTab={canvas.sideTab}
+              threadCount={canvas.threadCount}
+              ready={canvas.ready}
+              activeThreads={canvas.activeThreads}
+              openSuggestions={canvas.openSuggestions}
+              staleSuggestions={canvas.staleSuggestions}
+              staleThreads={canvas.staleThreads}
+              openElementId={canvas.openElementId}
+              firstUnresolvedThreadId={canvas.firstUnresolvedThreadId}
+              actions={canvas.actions}
+              taskTitle={canvas.taskTitle}
+              utcOffsetMinutes={canvas.utcOffsetMinutes}
+              hoveredSuggestionId={canvas.hoveredSuggestionId}
+              busySuggestionId={canvas.busySuggestionId}
+              dirty={canvas.dirty}
+              saving={canvas.saving}
+              revision={canvas.item.revision}
+              onSelectTab={canvas.setSideTab}
+              onOpenLibrary={canvas.onOpenLibrary}
+              onLocateElements={canvas.onLocateElements}
+              onHoverSuggestion={canvas.onHoverSuggestion}
+              onResolveSuggestion={canvas.onResolveSuggestion}
+            />
           </div>
         )}
       </div>
     </section>
+  )
+}
+
+
+type CanvasBox = ReturnType<typeof screenBox>
+
+interface CanvasHighlightBox {
+  readonly elementId: string
+  readonly box: CanvasBox
+}
+
+interface CanvasModeSwitchProps {
+  readonly mode: 'view' | 'edit'
+  readonly onChooseMode: (next: 'view' | 'edit') => void
+}
+
+function CanvasModeSwitch({ mode, onChooseMode }: CanvasModeSwitchProps): ReactElement {
+  return (
+    <span className="cwl-canvas-mode-seg" role="tablist" aria-label="模式">
+      <Button
+        role="tab"
+        variant="ghost"
+        className="cwl-canvas-mode-btn"
+        testId="canvas-mode-view"
+        ariaSelected={mode === 'view'}
+        onClick={() => onChooseMode('view')}
+      >
+        查看
+      </Button>
+      <Button
+        role="tab"
+        variant="ghost"
+        className="cwl-canvas-mode-btn"
+        testId="canvas-mode-edit"
+        ariaSelected={mode === 'edit'}
+        onClick={() => onChooseMode('edit')}
+      >
+        编辑
+      </Button>
+    </span>
+  )
+}
+
+interface CanvasExportControlProps {
+  readonly ready: boolean
+  readonly loaded: boolean
+  readonly busy: boolean
+  readonly open: boolean
+  readonly onToggle: () => void
+  readonly onExport: (kind: 'png' | 'svg') => void
+}
+
+function CanvasExportControl({
+  ready,
+  loaded,
+  busy,
+  open,
+  onToggle,
+  onExport,
+}: CanvasExportControlProps): ReactElement {
+  const unavailable = !ready || !loaded
+  return (
+    <span className="cwl-canvas-export-wrap">
+      <Button
+        variant="secondary"
+        className="cwl-canvas-head-btn cwl-canvas-export-btn"
+        testId="canvas-export"
+        disabled={unavailable || busy}
+        title={unavailable ? '画布加载中' : '导出 PNG 或 SVG'}
+        onClick={onToggle}
+      >
+        导出 ▾
+      </Button>
+      {open ? (
+        <div className="cwl-canvas-export-menu" role="menu" data-testid="canvas-export-menu">
+          <button type="button" role="menuitem" className="cwl-canvas-export-item" onClick={() => void onExport('png')}>
+            导出 PNG
+          </button>
+          <button type="button" role="menuitem" className="cwl-canvas-export-item" onClick={() => void onExport('svg')}>
+            导出 SVG
+          </button>
+        </div>
+      ) : null}
+    </span>
+  )
+}
+
+interface CanvasHeaderProps {
+  readonly item: WorkItemView['item']
+  readonly mode: 'view' | 'edit'
+  readonly ready: boolean
+  readonly loaded: boolean
+  readonly exportOpen: boolean
+  readonly exportBusy: boolean
+  readonly confirmed: boolean
+  readonly confirming: boolean
+  readonly confirmError: string | null
+  readonly actions: WorkItemActions | null
+  readonly onBack: (() => void) | null
+  readonly onConfirm: (() => void) | null
+  readonly onChooseMode: (next: 'view' | 'edit') => void
+  readonly onToggleExport: () => void
+  readonly onExport: (kind: 'png' | 'svg') => void
+}
+
+function CanvasHeader(props: CanvasHeaderProps): ReactElement {
+  return (
+    <>
+      <header className="cwl-canvas-head">
+        <button
+          type="button"
+          className="cwl-canvas-back"
+          aria-label="返回工作项列表"
+          disabled={props.onBack === null}
+          title={props.onBack === null ? '无返回目标' : '返回工作项列表'}
+          onClick={() => props.onBack?.()}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M15 6l-6 6 6 6" />
+          </svg>
+        </button>
+        <h1 className="cwl-canvas-title">{props.item.title}</h1>
+        <span className="cwl-canvas-path" data-testid="work-item-path">{props.item.path}</span>
+        <span className="cwl-canvas-head-tools">
+          <CanvasModeSwitch mode={props.mode} onChooseMode={props.onChooseMode} />
+          <Button
+            variant="secondary"
+            className="cwl-canvas-head-btn cwl-canvas-confirm-btn"
+            testId="work-item-confirm"
+            disabled={props.actions === null || props.confirmed || props.confirming || props.onConfirm === null}
+            onClick={() => props.onConfirm?.()}
+          >
+            {props.confirmed ? '已确认' : '确认'}
+          </Button>
+          <CanvasExportControl
+            ready={props.ready}
+            loaded={props.loaded}
+            busy={props.exportBusy}
+            open={props.exportOpen}
+            onToggle={props.onToggleExport}
+            onExport={props.onExport}
+          />
+        </span>
+      </header>
+      {props.confirmError === null ? null : (
+        <p className="cwl-work-item-error" role="alert" data-testid="work-item-error">{props.confirmError}</p>
+      )}
+    </>
+  )
+}
+
+interface CanvasDrawingToolbarProps {
+  readonly activeTool: CanvasTool
+  readonly onSelectTool: (tool: CanvasTool) => void
+}
+
+function CanvasDrawingToolbar({ activeTool, onSelectTool }: CanvasDrawingToolbarProps): ReactElement {
+  return (
+    <div className="cwl-canvas-fl cwl-canvas-toolbar" role="toolbar" aria-label="绘图工具" data-testid="canvas-toolbar">
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="选择"
+        aria-pressed={activeTool === 'selection'}
+        onClick={() => onSelectTool('selection')}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+          <path d="M6 3l12 9-5.5 1L15 20l-2.5 1-2.5-7L6 17z" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="矩形"
+        aria-pressed={activeTool === 'rectangle'}
+        onClick={() => onSelectTool('rectangle')}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="4" y="5" width="16" height="14" rx="2" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="菱形"
+        aria-pressed={activeTool === 'diamond'}
+        onClick={() => onSelectTool('diamond')}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M12 3l9 9-9 9-9-9z" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="椭圆"
+        aria-pressed={activeTool === 'ellipse'}
+        onClick={() => onSelectTool('ellipse')}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <ellipse cx="12" cy="12" rx="9" ry="7" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="箭头"
+        aria-pressed={activeTool === 'arrow'}
+        onClick={() => onSelectTool('arrow')}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M4 20L20 4M11 4h9v9" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="画笔"
+        aria-pressed={activeTool === 'freedraw'}
+        onClick={() => onSelectTool('freedraw')}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M4 20l4-1 11-11-3-3L5 16z" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl cwl-canvas-tl-text"
+        aria-label="文字"
+        aria-pressed={activeTool === 'text'}
+        onClick={() => onSelectTool('text')}
+      >
+        A
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="图片"
+        aria-pressed={activeTool === 'image'}
+        onClick={() => onSelectTool('image')}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <path d="M3 16l5-5 4 4 3-3 6 6" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="橡皮擦"
+        aria-pressed={activeTool === 'eraser'}
+        onClick={() => onSelectTool('eraser')}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M8 20h12M5 15l9-9 5 5-8 8H8z" />
+        </svg>
+      </button>
+      <span className="cwl-canvas-tool-sep" aria-hidden="true" />
+      <button
+        type="button"
+        className="cwl-canvas-mermaid-btn"
+        disabled
+        title="请从图表工作项点击「转为画布」生成"
+      >
+        从 Mermaid 生成
+      </button>
+    </div>
+  )
+}
+
+interface CanvasStylePanelProps {
+  readonly selectedElement: CanvasElement
+  readonly actions: WorkItemActions | null
+  readonly onUpdateStyle: (patch: Record<string, unknown>) => void
+  readonly onAnnotate: () => void
+}
+
+function CanvasStylePanel({
+  selectedElement,
+  actions,
+  onUpdateStyle,
+  onAnnotate,
+}: CanvasStylePanelProps): ReactElement {
+  return (
+    <div className="cwl-canvas-fl cwl-canvas-props" data-testid="canvas-props" aria-label="样式属性">
+      <div>
+        <div className="cwl-canvas-props-label">描边</div>
+        <div className="cwl-canvas-swatch-row">
+          {STROKE_SWATCHES.map((swatch) => {
+            const active = (selectedElement['strokeColor'] ?? '#1f1f1f') === swatch.value
+            return (
+              <button
+                key={swatch.value}
+                type="button"
+                className="cwl-canvas-sw"
+                aria-label={`描边 ${swatch.label}`}
+                aria-pressed={active}
+                style={{ background: swatch.cssVar }}
+                onClick={() => onUpdateStyle({ strokeColor: swatch.value })}
+              />
+            )
+          })}
+        </div>
+      </div>
+      <div>
+        <div className="cwl-canvas-props-label">背景</div>
+        <div className="cwl-canvas-swatch-row">
+          {BG_SWATCHES.map((swatch) => {
+            const bg = selectedElement['backgroundColor']
+            const active = bg === swatch.value
+            return (
+              <button
+                key={swatch.value}
+                type="button"
+                className="cwl-canvas-sw"
+                data-bordered={swatch.bordered ? 'true' : undefined}
+                aria-label={`背景 ${swatch.label}`}
+                aria-pressed={active}
+                style={{ background: swatch.cssVar }}
+                onClick={() => onUpdateStyle({ backgroundColor: swatch.value })}
+              />
+            )
+          })}
+        </div>
+      </div>
+      <div>
+        <div className="cwl-canvas-props-label">线宽 · 风格</div>
+        <div className="cwl-canvas-pill-row">
+          <button
+            type="button"
+            className="cwl-canvas-pill"
+            aria-pressed={(numberField(selectedElement, 'strokeWidth') ?? 2) <= 2}
+            onClick={() => onUpdateStyle({ strokeWidth: 2 })}
+          >
+            细
+          </button>
+          <button
+            type="button"
+            className="cwl-canvas-pill"
+            aria-pressed={(numberField(selectedElement, 'strokeWidth') ?? 2) > 2}
+            onClick={() => onUpdateStyle({ strokeWidth: 4 })}
+          >
+            中
+          </button>
+          <button
+            type="button"
+            className="cwl-canvas-pill"
+            aria-pressed={selectedElement['type'] !== 'text' && (numberField(selectedElement, 'roughness') ?? 0) >= 1}
+            onClick={() => onUpdateStyle({ roughness: 1 })}
+          >
+            手绘
+          </button>
+          <button
+            type="button"
+            className="cwl-canvas-pill"
+            aria-pressed={selectedElement['type'] !== 'text' && (numberField(selectedElement, 'roughness') ?? 0) === 0}
+            onClick={() => onUpdateStyle({ roughness: 0 })}
+          >
+            规整
+          </button>
+        </div>
+      </div>
+      <div>
+        <div className="cwl-canvas-props-label">字体</div>
+        <div className="cwl-canvas-pill-row">
+          <button
+            type="button"
+            className="cwl-canvas-pill"
+            aria-pressed={selectedElement['fontFamily'] === 1}
+            onClick={() => onUpdateStyle({ fontFamily: 1 })}
+          >
+            手写
+          </button>
+          <button
+            type="button"
+            className="cwl-canvas-pill"
+            aria-pressed={(selectedElement['fontFamily'] ?? 2) === 2}
+            onClick={() => onUpdateStyle({ fontFamily: 2 })}
+          >
+            常规
+          </button>
+          <button
+            type="button"
+            className="cwl-canvas-pill"
+            aria-pressed={selectedElement['fontFamily'] === 3}
+            onClick={() => onUpdateStyle({ fontFamily: 3 })}
+          >
+            等宽
+          </button>
+        </div>
+      </div>
+      <div className="cwl-canvas-props-note">中文回退：思源黑体</div>
+      <div className="cwl-canvas-props-detail" data-testid="canvas-detail" data-element={selectedElement.id}>
+        <span className="cwl-canvas-props-detail-meta" title={selectedElement.id}>
+          <span className="cwl-canvas-detail-id">{selectedElement.id}</span>
+          <span className="cwl-canvas-detail-label">
+            {canvasElementLabel(selectedElement) === '' ? '（无文字）' : canvasElementLabel(selectedElement)}
+          </span>
+        </span>
+        <button
+          type="button"
+          className="cwl-canvas-link-btn"
+          data-testid="canvas-annotate"
+          disabled={actions === null}
+          onClick={onAnnotate}
+        >
+          批注
+        </button>
+      </div>
+    </div>
+  )
+}
+
+interface CanvasZoomBarProps {
+  readonly viewport: CanvasViewport
+  readonly mode: 'view' | 'edit'
+  readonly onAdjustZoom: (nextZoom: number) => void
+  readonly onRunHistory: (kind: 'undo' | 'redo') => void
+}
+
+function CanvasZoomBar({ viewport, mode, onAdjustZoom, onRunHistory }: CanvasZoomBarProps): ReactElement {
+  return (
+    <div className="cwl-canvas-fl cwl-canvas-zoombar" data-testid="canvas-zoombar" aria-label="缩放与撤销">
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="缩小"
+        onClick={() => onAdjustZoom(viewport.zoom - 0.1)}
+      >
+        −
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-zoom-val"
+        aria-label="重置缩放"
+        onClick={() => onAdjustZoom(1)}
+      >
+        {Math.round(viewport.zoom * 100)}%
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="放大"
+        onClick={() => onAdjustZoom(viewport.zoom + 0.1)}
+      >
+        +
+      </button>
+      <span className="cwl-canvas-zoom-sep" aria-hidden="true" />
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="撤销"
+        disabled={mode !== 'edit'}
+        title={mode !== 'edit' ? '进入编辑模式后可撤销' : '撤销'}
+        onClick={() => onRunHistory('undo')}
+      >
+        ↶
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-tl"
+        aria-label="重做"
+        disabled={mode !== 'edit'}
+        title={mode !== 'edit' ? '进入编辑模式后可重做' : '重做'}
+        onClick={() => onRunHistory('redo')}
+      >
+        ↷
+      </button>
+    </div>
+  )
+}
+
+interface CanvasHighlightsProps {
+  readonly mode: 'view' | 'edit'
+  readonly highlightBoxes: readonly CanvasHighlightBox[]
+  readonly pickedBox: CanvasBox | null
+}
+
+function CanvasHighlights({ mode, highlightBoxes, pickedBox }: CanvasHighlightsProps): ReactElement {
+  return (
+    <div className="cwl-canvas-highlights" aria-hidden="true">
+      {highlightBoxes.map(({ elementId, box }) => (
+        <div
+          key={elementId}
+          className="cwl-canvas-highlight"
+          data-testid={`canvas-highlight-${elementId}`}
+          style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+        />
+      ))}
+      {mode === 'view' && pickedBox !== null ? (
+        <div
+          className="cwl-canvas-highlight cwl-canvas-picked"
+          data-testid="canvas-picked"
+          style={{ left: pickedBox.left, top: pickedBox.top, width: pickedBox.width, height: pickedBox.height }}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+interface CanvasThreadDotsProps {
+  readonly threadGroups: ReadonlyMap<string, AnnotationThread[]>
+  readonly elementsById: ReadonlyMap<string, CanvasElement>
+  readonly viewport: CanvasViewport
+  readonly openElementId: string | null
+  readonly onOpenElementChange: (elementId: string | null) => void
+}
+
+function CanvasThreadDots({
+  threadGroups,
+  elementsById,
+  viewport,
+  openElementId,
+  onOpenElementChange,
+}: CanvasThreadDotsProps): ReactElement {
+  return (
+    <div className="cwl-canvas-dots">
+      {[...threadGroups.entries()].map(([elementId, threads]) => {
+        const element = elementsById.get(elementId)
+        if (element === undefined) return null
+        const box = screenBox(element, viewport)
+        const unresolved = threads.some((thread) => !thread.resolved)
+        return (
+          <span
+            key={elementId}
+            className="cwl-canvas-dot-slot"
+            style={{ left: box.left + box.width, top: box.top }}
+          >
+            <Button
+              variant="ghost"
+              className="cwl-canvas-dot"
+              testId={`canvas-dot-${elementId}`}
+              ariaLabel={`元素 ${elementId} 的 ${threads.length} 条批注`}
+              ariaPressed={openElementId === elementId}
+              data={{ 'data-element': elementId, 'data-resolved': unresolved ? undefined : 'true' }}
+              onClick={() => onOpenElementChange(openElementId === elementId ? null : elementId)}
+            >
+              {threads.length}
+            </Button>
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+interface CanvasElementDetailProps {
+  readonly selectedElement: CanvasElement
+  readonly actions: WorkItemActions | null
+  readonly onAnnotate: () => void
+}
+
+function CanvasElementDetail({ selectedElement, actions, onAnnotate }: CanvasElementDetailProps): ReactElement {
+  return (
+    <div className="cwl-canvas-detail" data-testid="canvas-detail" data-element={selectedElement.id}>
+      <span className="cwl-canvas-detail-id">{selectedElement.id}</span>
+      <span className="cwl-canvas-detail-label">
+        {canvasElementLabel(selectedElement) === '' ? '（无文字）' : canvasElementLabel(selectedElement)}
+      </span>
+      <Button
+        variant="primary"
+        className="cwl-btn"
+        testId="canvas-annotate"
+        disabled={actions === null}
+        onClick={onAnnotate}
+      >
+        批注
+      </Button>
+    </div>
+  )
+}
+
+interface CanvasAnnotationComposeProps {
+  readonly element: CanvasElement
+  readonly body: string
+  readonly attachments: ReturnType<typeof useAttachments>
+  readonly busy: boolean
+  readonly error: string | null
+  readonly onBody: (value: string) => void
+  readonly onSubmit: () => void
+  readonly onCancel: () => void
+}
+
+function CanvasAnnotationCompose({
+  element,
+  body,
+  attachments,
+  busy,
+  error,
+  onBody,
+  onSubmit,
+  onCancel,
+}: CanvasAnnotationComposeProps): ReactElement {
+  return (
+    <div className="cwl-canvas-compose" data-testid="canvas-compose">
+      <p className="cwl-canvas-compose-title">
+        在元素 {element.id}
+        {canvasElementLabel(element) === '' ? '' : `「${canvasElementLabel(element)}」`}
+        上写批注
+      </p>
+      <div className="cwl-att-compose" onPaste={attachments.onPaste}>
+        <CommentInput
+          label="批注内容"
+          className="cwl-input"
+          testId="canvas-annotation-input"
+          placeholder="写下批注…"
+          value={body}
+          disabled={busy}
+          onValue={onBody}
+          onSubmit={onSubmit}
+        />
+        <AttachmentTray pending={attachments} disabled={busy} testId="canvas-annotation" />
+      </div>
+      <div className="cwl-canvas-compose-actions">
+        <Button
+          variant="primary"
+          className="cwl-btn"
+          testId="canvas-annotation-save"
+          disabled={busy || attachments.reading || (body.trim() === '' && attachments.list.length === 0)}
+          onClick={onSubmit}
+        >
+          提交批注
+        </Button>
+        <Button
+          variant="ghost"
+          className="cwl-btn"
+          testId="canvas-annotation-cancel"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          取消
+        </Button>
+      </div>
+      {error === null ? null : (
+        <p className="cwl-canvas-error-text" role="alert">{error}</p>
+      )}
+    </div>
+  )
+}
+
+interface CanvasThreadsPanelProps {
+  readonly elementId: string
+  readonly threads: readonly AnnotationThread[]
+  readonly actions: WorkItemActions | null
+  readonly utcOffsetMinutes: number
+  readonly onClose: () => void
+}
+
+function CanvasThreadsPanel({
+  elementId,
+  threads,
+  actions,
+  utcOffsetMinutes,
+  onClose,
+}: CanvasThreadsPanelProps): ReactElement {
+  return (
+    <div className="cwl-canvas-threads" data-testid="canvas-threads">
+      <header className="cwl-canvas-threads-h">
+        <span className="cwl-canvas-threads-title">元素 {elementId} 的批注</span>
+        <Button
+          variant="ghost"
+          className="cwl-btn cwl-canvas-threads-close"
+          testId="canvas-threads-close"
+          onClick={onClose}
+        >
+          关闭
+        </Button>
+      </header>
+      {threads.map((thread) => (
+        <CanvasThread
+          key={thread.threadId}
+          thread={thread}
+          actions={actions}
+          utcOffsetMinutes={utcOffsetMinutes}
+        />
+      ))}
+    </div>
+  )
+}
+
+function CanvasThumbnailSlot(props: { readonly model: ThumbnailModel | null }): ReactElement | null {
+  return props.model === null ? null : <CanvasThumbnail model={props.model} />
+}
+
+function CanvasLoadError(props: { readonly error: string | null }): ReactElement | null {
+  return props.error === null ? null : (
+    <div className="cwl-canvas-error" data-testid="canvas-load-error" role="alert">
+      <div className="cwl-canvas-error-title">画布组件加载失败</div>
+      <div className="cwl-canvas-error-message">{props.error}</div>
+    </div>
+  )
+}
+
+interface CanvasStageProps {
+  readonly ExcalidrawComponent: ExcalidrawModule['Excalidraw'] | null
+  readonly mountKey: number
+  readonly initialData: ExcalidrawInitialDataState | null
+  readonly thumbnail: ThumbnailModel | null
+  readonly stageRef: RefObject<HTMLDivElement>
+  readonly darkTheme: boolean
+  readonly mode: 'view' | 'edit'
+  readonly ready: boolean
+  readonly onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
+  readonly onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void
+  readonly onInteract: () => void
+  readonly onApi: (api: ExcalidrawImperativeAPI) => void
+  readonly onSceneChange: (
+    next: readonly ExcalidrawElement[],
+    appState: AppState,
+    files: BinaryFiles,
+  ) => void
+  readonly onScroll: (scrollX: number, scrollY: number, zoom: { readonly value: number }) => void
+  readonly activeTool: CanvasTool
+  readonly onSelectTool: (tool: CanvasTool) => void
+  readonly selectedElement: CanvasElement | null
+  readonly actions: WorkItemActions | null
+  readonly onUpdateStyle: (patch: Record<string, unknown>) => void
+  readonly onAnnotate: () => void
+  readonly viewport: CanvasViewport
+  readonly onAdjustZoom: (nextZoom: number) => void
+  readonly onRunHistory: (kind: 'undo' | 'redo') => void
+  readonly highlightBoxes: readonly CanvasHighlightBox[]
+  readonly pickedBox: CanvasBox | null
+  readonly threadGroups: ReadonlyMap<string, AnnotationThread[]>
+  readonly elementsById: ReadonlyMap<string, CanvasElement>
+  readonly openElementId: string | null
+  readonly onOpenElementChange: (elementId: string | null) => void
+  readonly annotationElement: CanvasElement | null
+  readonly annotationBody: string
+  readonly annotationAttachments: ReturnType<typeof useAttachments>
+  readonly annotationBusy: boolean
+  readonly annotationError: string | null
+  readonly onAnnotationBody: (value: string) => void
+  readonly onSubmitAnnotation: () => void
+  readonly onCancelAnnotation: () => void
+  readonly openThreads: readonly AnnotationThread[]
+  readonly utcOffsetMinutes: number
+  readonly loadError: string | null
+}
+
+function CanvasStage(props: CanvasStageProps): ReactElement {
+  const ExcalidrawComponent = props.ExcalidrawComponent
+  const loaded = props.ready && ExcalidrawComponent !== null
+  const editing = loaded && props.mode === 'edit'
+  return (
+    <div
+      className="cwl-canvas-stage"
+      data-testid="canvas-stage"
+      ref={props.stageRef}
+      onPointerDownCapture={props.onPointerDown}
+      onPointerUpCapture={props.onPointerUp}
+      onKeyDownCapture={props.onInteract}
+    >
+      {ExcalidrawComponent === null ? (
+        <CanvasThumbnailSlot model={props.thumbnail} />
+      ) : (
+        <ExcalidrawComponent
+          key={props.mountKey}
+          initialData={props.initialData}
+          viewModeEnabled={props.mode === 'view'}
+          theme={props.darkTheme ? 'dark' : 'light'}
+          validateEmbeddable={false}
+          excalidrawAPI={props.onApi}
+          onChange={props.onSceneChange}
+          onScrollChange={props.onScroll}
+          UIOptions={{
+            canvasActions: {
+              loadScene: false,
+              saveToActiveFile: false,
+              export: false,
+              saveAsImage: false,
+              clearCanvas: false,
+              changeViewBackgroundColor: false,
+              toggleTheme: false,
+            },
+            tools: { image: false },
+          }}
+        />
+      )}
+      {editing ? (
+        <CanvasDrawingToolbar activeTool={props.activeTool} onSelectTool={props.onSelectTool} />
+      ) : null}
+
+      {editing && props.selectedElement !== null ? (
+        <CanvasStylePanel
+          selectedElement={props.selectedElement}
+          actions={props.actions}
+          onUpdateStyle={props.onUpdateStyle}
+          onAnnotate={props.onAnnotate}
+        />
+      ) : null}
+
+      {loaded ? (
+        <CanvasZoomBar
+          viewport={props.viewport}
+          mode={props.mode}
+          onAdjustZoom={props.onAdjustZoom}
+          onRunHistory={props.onRunHistory}
+        />
+      ) : null}
+
+      {loaded ? (
+        <CanvasHighlights mode={props.mode} highlightBoxes={props.highlightBoxes} pickedBox={props.pickedBox} />
+      ) : null}
+      {loaded ? (
+        <CanvasThreadDots
+          threadGroups={props.threadGroups}
+          elementsById={props.elementsById}
+          viewport={props.viewport}
+          openElementId={props.openElementId}
+          onOpenElementChange={props.onOpenElementChange}
+        />
+      ) : null}
+
+      {props.mode === 'view' && props.selectedElement !== null ? (
+        <CanvasElementDetail selectedElement={props.selectedElement} actions={props.actions} onAnnotate={props.onAnnotate} />
+      ) : null}
+
+      {props.annotationElement === null ? null : (
+        <CanvasAnnotationCompose
+          element={props.annotationElement}
+          body={props.annotationBody}
+          attachments={props.annotationAttachments}
+          busy={props.annotationBusy}
+          error={props.annotationError}
+          onBody={props.onAnnotationBody}
+          onSubmit={props.onSubmitAnnotation}
+          onCancel={props.onCancelAnnotation}
+        />
+      )}
+
+      {props.openElementId === null ? null : (
+        <CanvasThreadsPanel
+          elementId={props.openElementId}
+          threads={props.openThreads}
+          actions={props.actions}
+          utcOffsetMinutes={props.utcOffsetMinutes}
+          onClose={() => props.onOpenElementChange(null)}
+        />
+      )}
+
+      <CanvasLoadError error={props.loadError} />
+    </div>
+  )
+}
+
+interface CanvasSidebarProps {
+  readonly sideTab: 'annotations' | 'library'
+  readonly threadCount: number
+  readonly ready: boolean
+  readonly activeThreads: readonly AnnotationThread[]
+  readonly openSuggestions: WorkItemView['elementSuggestions']
+  readonly staleSuggestions: WorkItemView['elementSuggestions']
+  readonly staleThreads: readonly AnnotationThread[]
+  readonly openElementId: string | null
+  readonly firstUnresolvedThreadId: string | null
+  readonly actions: WorkItemActions | null
+  readonly taskTitle: string | null
+  readonly utcOffsetMinutes: number
+  readonly hoveredSuggestionId: string | null
+  readonly busySuggestionId: string | null
+  readonly dirty: boolean
+  readonly saving: boolean
+  readonly revision: number
+  readonly onSelectTab: (tab: 'annotations' | 'library') => void
+  readonly onOpenLibrary: () => void
+  readonly onLocateElements: (elementIds: readonly string[]) => void
+  readonly onHoverSuggestion: (suggestionId: string | null) => void
+  readonly onResolveSuggestion: (suggestionId: string, accept: boolean) => void
+}
+
+function CanvasSidebarTabs(props: {
+  readonly sideTab: 'annotations' | 'library'
+  readonly threadCount: number
+  readonly onSelectTab: (tab: 'annotations' | 'library') => void
+}): ReactElement {
+  return (
+    <div className="cwl-canvas-side-tabs" role="tablist" aria-label="侧栏">
+      <Button
+        role="tab"
+        variant="ghost"
+        className="cwl-canvas-side-tab"
+        testId="work-item-thread-count"
+        ariaSelected={props.sideTab === 'annotations'}
+        onClick={() => props.onSelectTab('annotations')}
+      >
+        批注 {props.threadCount}
+      </Button>
+      <Button
+        role="tab"
+        variant="ghost"
+        className="cwl-canvas-side-tab"
+        testId="canvas-side-library"
+        ariaSelected={props.sideTab === 'library'}
+        onClick={() => props.onSelectTab('library')}
+      >
+        素材库
+      </Button>
+    </div>
+  )
+}
+
+function CanvasLibraryBlock(props: {
+  readonly ready: boolean
+  readonly onOpen: () => void
+}): ReactElement {
+  return (
+    <div className="cwl-canvas-side-list">
+      <div className="cwl-canvas-card">
+        <p className="cwl-canvas-card-body">使用 Excalidraw 内置素材库管理可复用图形。</p>
+        <div className="cwl-canvas-card-links">
+          <button
+            type="button"
+            className="cwl-canvas-link-btn"
+            disabled={!props.ready}
+            title={props.ready ? '打开 Excalidraw 素材库' : '画布加载中'}
+            onClick={props.onOpen}
+          >
+            打开画布素材库
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function CanvasActiveThreads(props: {
+  readonly activeThreads: readonly AnnotationThread[]
+  readonly openElementId: string | null
+  readonly firstUnresolvedThreadId: string | null
+  readonly actions: WorkItemActions | null
+  readonly onLocateElements: (elementIds: readonly string[]) => void
+}): ReactElement {
+  return (
+    <>
+      {props.activeThreads.map((thread) => {
+        const isActive = props.openElementId !== null
+          ? thread.element?.elementId === props.openElementId
+          : thread.threadId === props.firstUnresolvedThreadId
+        return (
+          <SidebarThreadCard
+            key={thread.threadId}
+            thread={thread}
+            active={isActive}
+            actions={props.actions}
+            onSelect={() => {
+              const elId = thread.element?.elementId
+              if (elId !== undefined) props.onLocateElements([elId])
+            }}
+          />
+        )
+      })}
+    </>
+  )
+}
+
+function CanvasSuggestionCard(props: {
+  readonly suggestion: CanvasSuggestion
+  readonly taskTitle: string | null
+  readonly utcOffsetMinutes: number
+  readonly hovered: boolean
+  readonly ready: boolean
+  readonly actions: WorkItemActions | null
+  readonly busy: boolean
+  readonly dirty: boolean
+  readonly saving: boolean
+  readonly onHover: (suggestionId: string | null) => void
+  readonly onLocate: (elementIds: readonly string[]) => void
+  readonly onResolve: (suggestionId: string, accept: boolean) => void
+}): ReactElement {
+  const stale = props.suggestion.status === 'stale'
+  const changeIds = props.suggestion.changes.map((change) => change.elementId)
+  return (
+    <article
+      className="cwl-canvas-card"
+      data-testid={`canvas-suggestion-${props.suggestion.suggestionId}`}
+      data-hover={props.hovered ? 'true' : undefined}
+      onMouseEnter={() => props.onHover(props.suggestion.suggestionId)}
+      onMouseLeave={() => props.onHover(null)}
+    >
+      <div className="cwl-canvas-card-head">
+        <span className="cwl-canvas-av" data-author={props.suggestion.author}>
+          {AUTHOR_AVATAR[props.suggestion.author]}
+        </span>
+        <span className="cwl-canvas-card-author">
+          {props.taskTitle ?? `${AUTHOR_LABEL[props.suggestion.author]}的建议`}
+        </span>
+        <span className="cwl-canvas-card-meta">
+          {formatClock(props.suggestion.createdAt, props.utcOffsetMinutes)} · 改 {props.suggestion.changes.length} 处
+        </span>
+      </div>
+      {props.suggestion.rationale === '' ? null : (
+        <p className="cwl-canvas-card-body">{props.suggestion.rationale}</p>
+      )}
+      {stale ? (
+        <Chip className="cwl-chip cwl-canvas-sugg-stale" tone="warn" testId={`canvas-suggestion-stale-${props.suggestion.suggestionId}`}>
+          已失效
+        </Chip>
+      ) : (
+        <div className="cwl-canvas-card-links">
+          <button
+            type="button"
+            className="cwl-canvas-link-btn"
+            disabled={!props.ready || changeIds.length === 0}
+            onClick={() => props.onLocate(changeIds)}
+          >
+            定位
+          </button>
+          <button
+            type="button"
+            className="cwl-canvas-link-btn"
+            data-testid={`canvas-accept-${props.suggestion.suggestionId}`}
+            disabled={props.actions === null || props.busy || props.dirty || props.saving}
+            onClick={() => props.onResolve(props.suggestion.suggestionId, true)}
+          >
+            接受
+          </button>
+          <button
+            type="button"
+            className="cwl-canvas-link-btn cwl-canvas-link-muted"
+            data-testid={`canvas-reject-${props.suggestion.suggestionId}`}
+            disabled={props.actions === null || props.busy || props.dirty || props.saving}
+            onClick={() => props.onResolve(props.suggestion.suggestionId, false)}
+          >
+            拒绝
+          </button>
+        </div>
+      )}
+    </article>
+  )
+}
+
+function CanvasSuggestionList(props: {
+  readonly openSuggestions: WorkItemView['elementSuggestions']
+  readonly staleSuggestions: WorkItemView['elementSuggestions']
+  readonly taskTitle: string | null
+  readonly utcOffsetMinutes: number
+  readonly hoveredSuggestionId: string | null
+  readonly ready: boolean
+  readonly actions: WorkItemActions | null
+  readonly busySuggestionId: string | null
+  readonly dirty: boolean
+  readonly saving: boolean
+  readonly onHoverSuggestion: (suggestionId: string | null) => void
+  readonly onLocateElements: (elementIds: readonly string[]) => void
+  readonly onResolveSuggestion: (suggestionId: string, accept: boolean) => void
+}): ReactElement {
+  return (
+    <>
+      {[...props.openSuggestions, ...props.staleSuggestions].map((suggestion) => (
+        <CanvasSuggestionCard
+          key={suggestion.suggestionId}
+          suggestion={suggestion}
+          taskTitle={props.taskTitle}
+          utcOffsetMinutes={props.utcOffsetMinutes}
+          hovered={props.hoveredSuggestionId === suggestion.suggestionId}
+          ready={props.ready}
+          actions={props.actions}
+          busy={props.busySuggestionId !== null}
+          dirty={props.dirty}
+          saving={props.saving}
+          onHover={props.onHoverSuggestion}
+          onLocate={props.onLocateElements}
+          onResolve={props.onResolveSuggestion}
+        />
+      ))}
+    </>
+  )
+}
+
+function CanvasStaleThreads(props: {
+  readonly staleThreads: readonly AnnotationThread[]
+  readonly actions: WorkItemActions | null
+  readonly utcOffsetMinutes: number
+}): ReactElement {
+  return (
+    <section className="cwl-canvas-stale-group" data-testid="canvas-stale-threads">
+      <h3 className="cwl-canvas-suggestions-h">元素已删除</h3>
+      {props.staleThreads.map((thread) => (
+        <CanvasThread
+          key={thread.threadId}
+          thread={thread}
+          actions={props.actions}
+          utcOffsetMinutes={props.utcOffsetMinutes}
+        />
+      ))}
+    </section>
+  )
+}
+
+function CanvasAnnotationsPanel(props: {
+  readonly activeThreads: readonly AnnotationThread[]
+  readonly openSuggestions: WorkItemView['elementSuggestions']
+  readonly staleSuggestions: WorkItemView['elementSuggestions']
+  readonly staleThreads: readonly AnnotationThread[]
+  readonly openElementId: string | null
+  readonly firstUnresolvedThreadId: string | null
+  readonly actions: WorkItemActions | null
+  readonly taskTitle: string | null
+  readonly utcOffsetMinutes: number
+  readonly hoveredSuggestionId: string | null
+  readonly busySuggestionId: string | null
+  readonly dirty: boolean
+  readonly saving: boolean
+  readonly ready: boolean
+  readonly onLocateElements: (elementIds: readonly string[]) => void
+  readonly onHoverSuggestion: (suggestionId: string | null) => void
+  readonly onResolveSuggestion: (suggestionId: string, accept: boolean) => void
+}): ReactElement {
+  const empty = props.activeThreads.length === 0
+    && props.openSuggestions.length === 0
+    && props.staleSuggestions.length === 0
+    && props.staleThreads.length === 0
+  return (
+    <div className="cwl-canvas-side-list">
+      {empty ? (
+        <EmptyState className="cwl-empty" testId="canvas-suggestions-empty" role="status">
+          没有待处理的批注或建议。
+        </EmptyState>
+      ) : null}
+
+      <CanvasActiveThreads
+        activeThreads={props.activeThreads}
+        openElementId={props.openElementId}
+        firstUnresolvedThreadId={props.firstUnresolvedThreadId}
+        actions={props.actions}
+        onLocateElements={props.onLocateElements}
+      />
+
+      <CanvasSuggestionList
+        openSuggestions={props.openSuggestions}
+        staleSuggestions={props.staleSuggestions}
+        taskTitle={props.taskTitle}
+        utcOffsetMinutes={props.utcOffsetMinutes}
+        hoveredSuggestionId={props.hoveredSuggestionId}
+        ready={props.ready}
+        actions={props.actions}
+        busySuggestionId={props.busySuggestionId}
+        dirty={props.dirty}
+        saving={props.saving}
+        onHoverSuggestion={props.onHoverSuggestion}
+        onLocateElements={props.onLocateElements}
+        onResolveSuggestion={props.onResolveSuggestion}
+      />
+
+      {props.staleThreads.length === 0 ? null : (
+        <CanvasStaleThreads
+          staleThreads={props.staleThreads}
+          actions={props.actions}
+          utcOffsetMinutes={props.utcOffsetMinutes}
+        />
+      )}
+    </div>
+  )
+}
+
+function CanvasSidebarFooter(props: {
+  readonly saving: boolean
+  readonly dirty: boolean
+  readonly revision: number
+}): ReactElement {
+  return (
+    <footer className="cwl-canvas-side-foot">
+      <span>
+        {props.saving ? '保存中…' : props.dirty ? '未保存' : '已保存'} · <span data-testid="work-item-revision">r{props.revision}</span> · 实时
+      </span>
+      <span>导出的 PNG / SVG 进 Artifact 工作室</span>
+    </footer>
+  )
+}
+
+function CanvasSidebar(props: CanvasSidebarProps): ReactElement {
+  return (
+    <aside className="cwl-canvas-side" data-testid="canvas-suggestions" aria-label="侧栏">
+      <CanvasSidebarTabs
+        sideTab={props.sideTab}
+        threadCount={props.threadCount}
+        onSelectTab={props.onSelectTab}
+      />
+
+      {props.sideTab === 'library' ? (
+        <CanvasLibraryBlock ready={props.ready} onOpen={props.onOpenLibrary} />
+      ) : (
+        <CanvasAnnotationsPanel
+          activeThreads={props.activeThreads}
+          openSuggestions={props.openSuggestions}
+          staleSuggestions={props.staleSuggestions}
+          staleThreads={props.staleThreads}
+          openElementId={props.openElementId}
+          firstUnresolvedThreadId={props.firstUnresolvedThreadId}
+          actions={props.actions}
+          taskTitle={props.taskTitle}
+          utcOffsetMinutes={props.utcOffsetMinutes}
+          hoveredSuggestionId={props.hoveredSuggestionId}
+          busySuggestionId={props.busySuggestionId}
+          dirty={props.dirty}
+          saving={props.saving}
+          ready={props.ready}
+          onLocateElements={props.onLocateElements}
+          onHoverSuggestion={props.onHoverSuggestion}
+          onResolveSuggestion={props.onResolveSuggestion}
+        />
+      )}
+
+      <CanvasSidebarFooter saving={props.saving} dirty={props.dirty} revision={props.revision} />
+    </aside>
   )
 }
 
@@ -1656,6 +2757,111 @@ function CanvasThread({
   )
 }
 
+function hasReplyContent(reply: string, attachments: ReturnType<typeof useAttachments>): boolean {
+  return !attachments.reading && (reply.trim() !== '' || attachments.list.length > 0)
+}
+
+function sidebarThreadAuthor(thread: AnnotationThread): WorkItemAuthor {
+  return thread.comments[0]?.author ?? 'user'
+}
+
+function sidebarThreadLabel(thread: AnnotationThread): string {
+  return thread.element?.label || thread.element?.elementId || ''
+}
+
+function SidebarThreadComments(props: {
+  readonly comments: AnnotationThread['comments']
+}): ReactElement {
+  return (
+    <>
+      {props.comments.map((comment) => (
+        <div key={comment.commentId}>
+          <p className="cwl-canvas-card-body">{comment.body}</p>
+          <AttachmentList items={comment.attachments} />
+        </div>
+      ))}
+    </>
+  )
+}
+
+function SidebarThreadActions(props: {
+  readonly busy: boolean
+  readonly canReply: boolean
+  readonly onReply: () => void
+  readonly onAsk: () => void
+  readonly onResolve: () => void
+}): ReactElement {
+  return (
+    <div className="cwl-canvas-card-links">
+      <button
+        type="button"
+        className="cwl-canvas-link-btn"
+        disabled={props.busy || !props.canReply}
+        onClick={props.onReply}
+      >
+        回复
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-link-btn"
+        disabled={props.busy}
+        onClick={props.onAsk}
+      >
+        让主题修改
+      </button>
+      <button
+        type="button"
+        className="cwl-canvas-link-btn cwl-canvas-link-muted"
+        disabled={props.busy}
+        onClick={props.onResolve}
+      >
+        解决
+      </button>
+    </div>
+  )
+}
+
+function SidebarThreadReply(props: {
+  readonly threadId: string
+  readonly reply: string
+  readonly attachments: ReturnType<typeof useAttachments>
+  readonly busy: boolean
+  readonly expanded: boolean
+  readonly canReply: boolean
+  readonly onFocus: () => void
+  readonly onReply: (value: string) => void
+  readonly onSubmit: () => void
+  readonly onAsk: () => void
+  readonly onResolve: () => void
+}): ReactElement {
+  return (
+    <div className="cwl-canvas-card-reply" onClick={(event) => event.stopPropagation()}>
+      <div className="cwl-att-compose" onPaste={props.attachments.onPaste}>
+        <CommentInput
+          label="回复批注"
+          className="cwl-canvas-reply-input"
+          placeholder="让主题修改，或回复…"
+          value={props.reply}
+          disabled={props.busy}
+          onFocus={props.onFocus}
+          onValue={props.onReply}
+          onSubmit={props.onSubmit}
+        />
+        {props.expanded || props.attachments.list.length > 0 ? <AttachmentTray pending={props.attachments} disabled={props.busy} testId={`canvas-side-reply-${props.threadId}`} /> : null}
+      </div>
+      {props.expanded || props.reply.trim() !== '' || props.attachments.list.length > 0 ? (
+        <SidebarThreadActions
+          busy={props.busy}
+          canReply={props.canReply}
+          onReply={props.onSubmit}
+          onAsk={props.onAsk}
+          onResolve={props.onResolve}
+        />
+      ) : null}
+    </div>
+  )
+}
+
 function SidebarThreadCard({
   thread,
   active,
@@ -1669,13 +2875,12 @@ function SidebarThreadCard({
 }): ReactElement {
   const [reply, setReply] = useState('')
   const att = useAttachments()
-  const canReply = !att.reading && (reply.trim() !== '' || att.list.length > 0)
+  const canReply = hasReplyContent(reply, att)
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const first = thread.comments[0]
-  const author = first?.author ?? 'user'
-  const label = thread.element?.label || thread.element?.elementId || ''
+  const author = sidebarThreadAuthor(thread)
+  const label = sidebarThreadLabel(thread)
 
   const run = (task: () => Promise<unknown>): void => {
     setBusy(true)
@@ -1711,60 +2916,25 @@ function SidebarThreadCard({
         <span className="cwl-canvas-card-author">{AUTHOR_LABEL[author]}</span>
         {label === '' ? null : <span className="cwl-canvas-card-meta">{label}</span>}
       </div>
-      {thread.comments.map((comment) => (
-        <div key={comment.commentId}>
-          <p className="cwl-canvas-card-body">{comment.body}</p>
-          <AttachmentList items={comment.attachments} />
-        </div>
-      ))}
+      <SidebarThreadComments comments={thread.comments} />
       {thread.resolved ? (
         <div className="cwl-canvas-thread-tags">
           <Chip className="cwl-chip" tone="ok">已解决</Chip>
         </div>
       ) : actions === null ? null : (
-        <div className="cwl-canvas-card-reply" onClick={(event) => event.stopPropagation()}>
-          <div className="cwl-att-compose" onPaste={att.onPaste}>
-          <CommentInput
-            label="回复批注"
-            className="cwl-canvas-reply-input"
-            placeholder="让主题修改，或回复…"
-            value={reply}
-            disabled={busy}
-            onFocus={() => setExpanded(true)}
-            onValue={setReply}
-            onSubmit={sendReply}
-          />
-          {expanded || att.list.length > 0 ? <AttachmentTray pending={att} disabled={busy} testId={`canvas-side-reply-${thread.threadId}`} /> : null}
-          </div>
-          {expanded || reply.trim() !== '' || att.list.length > 0 ? (
-            <div className="cwl-canvas-card-links">
-              <button
-                type="button"
-                className="cwl-canvas-link-btn"
-                disabled={busy || !canReply}
-                onClick={sendReply}
-              >
-                回复
-              </button>
-              <button
-                type="button"
-                className="cwl-canvas-link-btn"
-                disabled={busy}
-                onClick={() => run(() => actions.askTopic(thread.threadId))}
-              >
-                让主题修改
-              </button>
-              <button
-                type="button"
-                className="cwl-canvas-link-btn cwl-canvas-link-muted"
-                disabled={busy}
-                onClick={() => run(() => actions.resolveThread(thread.threadId, true))}
-              >
-                解决
-              </button>
-            </div>
-          ) : null}
-        </div>
+        <SidebarThreadReply
+          threadId={thread.threadId}
+          reply={reply}
+          attachments={att}
+          busy={busy}
+          expanded={expanded}
+          canReply={canReply}
+          onFocus={() => setExpanded(true)}
+          onReply={setReply}
+          onSubmit={sendReply}
+          onAsk={() => run(() => actions.askTopic(thread.threadId))}
+          onResolve={() => run(() => actions.resolveThread(thread.threadId, true))}
+        />
       )}
       {error === null ? null : <p className="cwl-canvas-error-text" role="alert">{error}</p>}
     </article>

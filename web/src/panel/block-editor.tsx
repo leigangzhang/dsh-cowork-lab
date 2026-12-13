@@ -9,8 +9,8 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { bracketMatching } from '@codemirror/language'
 import { markdown } from '@codemirror/lang-markdown'
 import { EditorState, type Extension } from '@codemirror/state'
-import { EditorView, keymap } from '@codemirror/view'
-import { Fragment, useEffect, useRef, useState, type ReactElement } from 'react'
+import { EditorView, keymap, type ViewUpdate } from '@codemirror/view'
+import { Fragment, useEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { Button } from '../shared/ui/button.tsx'
 import { Tooltip } from '../shared/ui/tooltip.tsx'
 import {
@@ -216,15 +216,49 @@ export interface BlockEditorProps {
   readonly onCancel: () => void
 }
 
-export function BlockEditor({
-  text,
-  revision,
-  lineStart,
-  lineEnd,
-  variant = 'card',
-  onSave,
-  onCancel,
-}: BlockEditorProps): ReactElement {
+interface EditorExtensionsOptions {
+  readonly variant: 'card' | 'inline'
+  readonly onSave: () => void
+  readonly onCancel: () => void
+  readonly onFormat: (format: MarkdownFormat) => void
+  readonly onUpdate: (update: ViewUpdate) => void
+}
+
+/** 编辑器扩展：Markdown、历史、括号匹配、快捷键、换行、主题、DOM 属性与更新监听。 */
+function buildEditorExtensions(options: EditorExtensionsOptions): Extension[] {
+  return [
+    markdown(),
+    history(),
+    bracketMatching(),
+    keymap.of([
+      { key: 'Mod-Enter', run: () => { options.onSave(); return true } },
+      { key: 'Escape', run: () => { options.onCancel(); return true } },
+      { key: 'Mod-b', run: () => { options.onFormat('bold'); return true } },
+      { key: 'Mod-i', run: () => { options.onFormat('italic'); return true } },
+      ...defaultKeymap,
+      ...historyKeymap,
+    ]),
+    EditorView.lineWrapping,
+    options.variant === 'inline' ? INLINE_EDITOR_THEME : EDITOR_THEME,
+    EditorView.contentAttributes.of({
+      'aria-label': '块内 Markdown 编辑',
+      'data-testid': 'block-editor-input',
+      'spellcheck': 'false',
+    }),
+    EditorView.updateListener.of(options.onUpdate),
+  ]
+}
+
+/** 块内编辑器的状态、ref 与命令；生命周期只跟挂载有关，父组件重渲染不能重建状态。 */
+function useBlockEditorState(
+  text: string,
+  revision: number,
+  lineStart: number,
+  lineEnd: number,
+  variant: 'card' | 'inline',
+  onSave: (nextText: string, baseRevision: number) => void,
+  onCancel: () => void,
+) {
   const initialSource = blockSource(text, lineStart, lineEnd)
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -273,32 +307,18 @@ export function BlockEditor({
     let disposed = false
     const state = EditorState.create({
       doc: initialRef.current,
-      extensions: [
-        markdown(),
-        history(),
-        bracketMatching(),
-        keymap.of([
-          { key: 'Mod-Enter', run: () => { saveRef.current(); return true } },
-          { key: 'Escape', run: () => { cancelRef.current(); return true } },
-          { key: 'Mod-b', run: () => { formatRef.current('bold'); return true } },
-          { key: 'Mod-i', run: () => { formatRef.current('italic'); return true } },
-          ...defaultKeymap,
-          ...historyKeymap,
-        ]),
-        EditorView.lineWrapping,
-        variant === 'inline' ? INLINE_EDITOR_THEME : EDITOR_THEME,
-        EditorView.contentAttributes.of({
-          'aria-label': '块内 Markdown 编辑',
-          'data-testid': 'block-editor-input',
-          spellcheck: 'false',
-        }),
-        EditorView.updateListener.of((update) => {
+      extensions: buildEditorExtensions({
+        variant,
+        onSave: () => saveRef.current(),
+        onCancel: () => cancelRef.current(),
+        onFormat: (format) => formatRef.current(format),
+        onUpdate: (update) => {
           if (disposed || !(update.docChanged || update.selectionSet)) return
           const { from, to } = update.state.selection.main
           setFormatState(formatStateAt(update.state.doc.toString(), { from, to }))
           if (update.docChanged) setDirty(update.state.doc.toString() !== initialRef.current)
-        }),
-      ],
+        },
+      }),
     })
     const view = new EditorView({ state, parent })
     viewRef.current = view
@@ -310,65 +330,86 @@ export function BlockEditor({
     }
   }, [variant])
 
-  const tools = (
-    <FormatTools state={formatState} onFormat={(format) => formatRef.current(format)} onHeading={applyHeading} />
-  )
-
-  if (variant === 'inline') {
-    return (
-      <div
-        className="cwl-block-editor cwl-block-editor-inline"
-        data-testid="block-editor"
-        data-line-start={lineStart}
-        data-line-end={lineEnd}
-        data-revision={revision}
-      >
-        <div
-          className="cwl-block-editor-toolbar cwl-block-editor-toolbar-float"
-          role="toolbar"
-          aria-label="Markdown 格式"
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          {tools}
-          <span className="cwl-be-actions">
-            <Button
-              variant="ghost"
-              className="cwl-be-action cwl-be-action-cancel"
-              testId="block-cancel"
-              ariaLabel="取消编辑（Escape）"
-              onClick={() => cancelRef.current()}
-            >
-              取消
-            </Button>
-            <Button
-              variant="ghost"
-              className="cwl-be-action cwl-be-action-save"
-              testId="block-save"
-              ariaLabel="保存编辑（Mod-Enter）"
-              onClick={() => saveRef.current()}
-            >
-              保存
-            </Button>
-          </span>
-        </div>
-        <div className="cwl-block-editor-host cwl-block-editor-host-inline" ref={hostRef} />
-        {dirty ? <span className="cwl-block-editor-dirty cwl-block-editor-dirty-inline" data-testid="block-editor-dirty">未保存</span> : null}
-      </div>
-    )
+  return {
+    hostRef,
+    dirty,
+    formatState,
+    save: (): void => saveRef.current(),
+    cancel: (): void => cancelRef.current(),
+    onFormat: (format: MarkdownFormat): void => formatRef.current(format),
+    onHeading: applyHeading,
   }
+}
 
+interface EditorLayoutProps {
+  readonly hostRef: RefObject<HTMLDivElement>
+  readonly tools: ReactElement
+  readonly dirty: boolean
+  readonly lineStart: number
+  readonly lineEnd: number
+  readonly revision: number
+  readonly onSave: () => void
+  readonly onCancel: () => void
+}
+
+/** inline：工作项编辑态悬浮工具条 + 无撑高内联编辑。 */
+function InlineEditorLayout(props: EditorLayoutProps): ReactElement {
+  return (
+    <div
+      className="cwl-block-editor cwl-block-editor-inline"
+      data-testid="block-editor"
+      data-line-start={props.lineStart}
+      data-line-end={props.lineEnd}
+      data-revision={props.revision}
+    >
+      <div
+        className="cwl-block-editor-toolbar cwl-block-editor-toolbar-float"
+        role="toolbar"
+        aria-label="Markdown 格式"
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        {props.tools}
+        <span className="cwl-be-actions">
+          <Button
+            variant="ghost"
+            className="cwl-be-action cwl-be-action-cancel"
+            testId="block-cancel"
+            ariaLabel="取消编辑（Escape）"
+            onClick={props.onCancel}
+          >
+            取消
+          </Button>
+          <Button
+            variant="ghost"
+            className="cwl-be-action cwl-be-action-save"
+            testId="block-save"
+            ariaLabel="保存编辑（Mod-Enter）"
+            onClick={props.onSave}
+          >
+            保存
+          </Button>
+        </span>
+      </div>
+      <div className="cwl-block-editor-host cwl-block-editor-host-inline" ref={props.hostRef} />
+      {props.dirty ? <span className="cwl-block-editor-dirty cwl-block-editor-dirty-inline" data-testid="block-editor-dirty">未保存</span> : null}
+    </div>
+  )
+}
+
+/** card：独立演示卡片样式。 */
+function CardEditorLayout(props: EditorLayoutProps): ReactElement {
   return (
     <div
       className="cwl-block-editor"
       data-testid="block-editor"
-      data-line-start={lineStart}
-      data-line-end={lineEnd}
-      data-revision={revision}
+      data-line-start={props.lineStart}
+      data-line-end={props.lineEnd}
+      data-revision={props.revision}
     >
       <div className="cwl-block-editor-toolbar" role="toolbar" aria-label="Markdown 格式" onMouseDown={(event) => event.preventDefault()}>
-        {tools}
+        {props.tools}
       </div>
-      <div className="cwl-block-editor-host" ref={hostRef} />
+      <div className="cwl-block-editor-host" ref={props.hostRef} />
       <div className="cwl-block-editor-footer">
         <span className="cwl-block-editor-hint">Mod-Enter 保存 · Escape 取消</span>
         <div className="cwl-block-editor-actions">
@@ -376,7 +417,7 @@ export function BlockEditor({
             variant="ghost"
             className="cwl-btn cwl-block-editor-cancel"
             testId="block-cancel"
-            onClick={() => cancelRef.current()}
+            onClick={props.onCancel}
           >
             取消
           </Button>
@@ -384,13 +425,41 @@ export function BlockEditor({
             variant="primary"
             className="cwl-btn cwl-block-editor-save"
             testId="block-save"
-            onClick={() => saveRef.current()}
+            onClick={props.onSave}
           >
             保存
           </Button>
         </div>
       </div>
-      {dirty ? <span className="cwl-block-editor-dirty" data-testid="block-editor-dirty">未保存</span> : null}
+      {props.dirty ? <span className="cwl-block-editor-dirty" data-testid="block-editor-dirty">未保存</span> : null}
     </div>
   )
+}
+
+export function BlockEditor({
+  text,
+  revision,
+  lineStart,
+  lineEnd,
+  variant = 'card',
+  onSave,
+  onCancel,
+}: BlockEditorProps): ReactElement {
+  const editor = useBlockEditorState(text, revision, lineStart, lineEnd, variant, onSave, onCancel)
+  const tools = (
+    <FormatTools state={editor.formatState} onFormat={editor.onFormat} onHeading={editor.onHeading} />
+  )
+  const layout: EditorLayoutProps = {
+    hostRef: editor.hostRef,
+    tools,
+    dirty: editor.dirty,
+    lineStart,
+    lineEnd,
+    revision,
+    onSave: editor.save,
+    onCancel: editor.cancel,
+  }
+
+  if (variant === 'inline') return <InlineEditorLayout {...layout} />
+  return <CardEditorLayout {...layout} />
 }

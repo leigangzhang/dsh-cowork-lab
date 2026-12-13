@@ -23,6 +23,22 @@ export interface LeafBlock {
 
 const LINE_ATTR = 'data-source-line-start'
 
+/** 按 TreeWalker 顺序收集块里的文本节点，拼出块渲染文字。 */
+function collectBlockTexts(el: HTMLElement): { texts: TextEntry[]; rendered: string } {
+  const texts: TextEntry[] = []
+  let rendered = ''
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const value = node.nodeValue ?? ''
+    if (value === '') continue
+    // 建议预览是批注层插进去的，不属于原文；对齐时跳过。
+    if (node.parentElement?.closest('.cwl-anno-ins-inline') != null) continue
+    texts.push({ node: node as Text, from: rendered.length })
+    rendered += value
+  }
+  return { texts, rendered }
+}
+
 export function collectBlocks(root: HTMLElement, text: string): readonly LeafBlock[] {
   const blocks: LeafBlock[] = []
   for (const el of root.querySelectorAll<HTMLElement>(`[${LINE_ATTR}]`)) {
@@ -31,17 +47,7 @@ export function collectBlocks(root: HTMLElement, text: string): readonly LeafBlo
     const lineEnd = Number(el.getAttribute('data-source-line-end') ?? lineStart)
     if (!Number.isFinite(lineStart) || !Number.isFinite(lineEnd)) continue
     const range = blockRange(text, lineStart, lineEnd)
-    const texts: TextEntry[] = []
-    let rendered = ''
-    const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      const value = node.nodeValue ?? ''
-      if (value === '') continue
-      // 建议预览是批注层插进去的，不属于原文；对齐时跳过。
-      if (node.parentElement?.closest('.cwl-anno-ins-inline') != null) continue
-      texts.push({ node: node as Text, from: rendered.length })
-      rendered += value
-    }
+    const { texts, rendered } = collectBlockTexts(el)
     blocks.push({
       el,
       start: range.start,
@@ -83,6 +89,50 @@ const trimRange = (text: string, start: number, end: number): { start: number; e
   return s < e ? { start: s, end: e } : null
 }
 
+/** 选区起点所在的块；不在块里时取起点之后的第一个块。 */
+function startBlockIndex(blocks: readonly LeafBlock[], range: Range): number {
+  const direct = blockIndexOf(blocks, range.startContainer)
+  if (direct >= 0) return direct
+  return blocks.findIndex((block) => range.comparePoint(block.el, 0) >= 0)
+}
+
+/** 选区终点所在的块；不在块里时取终点之前的最后一个块。 */
+function endBlockIndex(blocks: readonly LeafBlock[], range: Range): number {
+  const direct = blockIndexOf(blocks, range.endContainer)
+  if (direct >= 0) return direct
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const block = blocks[i] as LeafBlock
+    if (range.comparePoint(block.el, block.el.childNodes.length) <= 0) return i
+  }
+  return -1
+}
+
+/** 从 first 块往后找起点；起点在 first 块里的具体位置由选区给出。 */
+function projectStart(blocks: readonly LeafBlock[], first: number, last: number, range: Range): number | null {
+  const from = blockIndexOf(blocks, range.startContainer) === first
+    ? renderedOffset(blocks[first] as LeafBlock, range.startContainer, range.startOffset) ?? 0
+    : 0
+  for (let i = first; i <= last; i += 1) {
+    const block = blocks[i] as LeafBlock
+    const hit = renderedToSource(block.map, i === first ? from : 0, block.length)
+    if (hit !== null) return block.start + hit.start
+  }
+  return null
+}
+
+/** 从 last 块往前找终点；终点在 last 块里的具体位置由选区给出。 */
+function projectEnd(blocks: readonly LeafBlock[], first: number, last: number, range: Range): number | null {
+  for (let i = last; i >= first; i -= 1) {
+    const block = blocks[i] as LeafBlock
+    const to = i === last && blockIndexOf(blocks, range.endContainer) === last
+      ? renderedOffset(block, range.endContainer, range.endOffset) ?? block.length
+      : block.length
+    const hit = renderedToSource(block.map, 0, to)
+    if (hit !== null) return block.start + hit.end
+  }
+  return null
+}
+
 /**
  * 选区 → 源码 [start, end)（去掉首尾空白）。选区两端都要在带行号的块里；落在块之间时，起点取下一块开头、终点取上一块结尾。
  */
@@ -91,40 +141,12 @@ export function rangeToSource(
   range: Range,
   text: string,
 ): { readonly start: number; readonly end: number } | null {
-  let first = blockIndexOf(blocks, range.startContainer)
-  let last = blockIndexOf(blocks, range.endContainer)
-  if (first < 0) first = blocks.findIndex((block) => range.comparePoint(block.el, 0) >= 0)
-  if (last < 0) {
-    for (let i = blocks.length - 1; i >= 0; i -= 1) {
-      const block = blocks[i] as LeafBlock
-      if (range.comparePoint(block.el, block.el.childNodes.length) <= 0) {
-        last = i
-        break
-      }
-    }
-  }
+  const first = startBlockIndex(blocks, range)
+  const last = endBlockIndex(blocks, range)
   if (first < 0 || last < 0 || last < first) return null
 
-  const startBlock = blocks[first] as LeafBlock
-  const from = blockIndexOf(blocks, range.startContainer) === first
-    ? renderedOffset(startBlock, range.startContainer, range.startOffset) ?? 0
-    : 0
-  let start: number | null = null
-  for (let i = first; i <= last && start === null; i += 1) {
-    const block = blocks[i] as LeafBlock
-    const hit = renderedToSource(block.map, i === first ? from : 0, block.length)
-    if (hit !== null) start = block.start + hit.start
-  }
-
-  let end: number | null = null
-  for (let i = last; i >= first && end === null; i -= 1) {
-    const block = blocks[i] as LeafBlock
-    const to = i === last && blockIndexOf(blocks, range.endContainer) === last
-      ? renderedOffset(block, range.endContainer, range.endOffset) ?? block.length
-      : block.length
-    const hit = renderedToSource(block.map, 0, to)
-    if (hit !== null) end = block.start + hit.end
-  }
+  const start = projectStart(blocks, first, last, range)
+  const end = projectEnd(blocks, first, last, range)
   if (start === null || end === null || end <= start) return null
   return trimRange(text, start, end)
 }
