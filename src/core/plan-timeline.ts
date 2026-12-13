@@ -419,7 +419,7 @@ function buildTokenTimeline(
   window: TimelineWindow | undefined,
   now: IsoTime,
 ): TokenTimeline {
-  const requested = window?.bucketMinutes ?? DEFAULT_TOKEN_BUCKET_MINUTES
+  const requested = Number(window?.bucketMinutes) // 缺省为 NaN，和非法值一起落到默认值
   const bucketMinutes = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_TOKEN_BUCKET_MINUTES
   const bucketMilliseconds = bucketMinutes * MILLISECONDS_PER_MINUTE
   const to = window?.to ?? now
