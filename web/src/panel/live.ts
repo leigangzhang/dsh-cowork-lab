@@ -43,22 +43,22 @@ import {
   createReconciler,
   createRunParamsCommand,
   createStudioCommands,
-  createWorkItemCommands,
+  createDocumentCommands,
   effectiveRunParams,
   EMPTY_PROJECTION,
   EMPTY_STUDIO_ASSETS,
-  EMPTY_WORK_ITEMS,
+  EMPTY_DOCUMENTS,
   handleCoworkPlan,
   patchNotices,
   planTimeline,
   projectEvents,
   projectReviews,
   projectStudioAssets,
-  projectWorkItems,
+  projectDocuments,
   runtimeView,
   serializeCanvasScene,
   studioEntries,
-  workItemView,
+  documentView,
   type InboxResolver,
   type MemoryCommands,
   type PatchCommands,
@@ -68,8 +68,8 @@ import {
   type StudioCommands,
   type StudioAssetProjection,
   type SubmitPatchResult,
-  type WorkItemCommands,
-  type WorkItemProjection,
+  type DocumentCommands,
+  type DocumentProjection,
 } from '../../../src/core/index.ts'
 import {
   DEFAULT_RUN_PARAMS,
@@ -97,9 +97,9 @@ import {
   type TaskDraft,
   type TaskId,
   type ToolCaller,
-  type WorkItem,
-  type WorkItemId,
-  type WorkItemView,
+  type Document,
+  type DocumentId,
+  type DocumentView,
   type AnnotationThread,
   type CanvasElement,
 } from '../../../src/protocol/index.ts'
@@ -121,7 +121,7 @@ const BLOCKED_BODY = '收件箱标题要不要带来源计划的名称？演示�
 const SEED_POLICY_TEXT = '不要改 docs/protocol.md'
 
 /** T-0030 的种子：T4 产出的工作项。 */
-const BOARD_WORK_ITEM: WorkItemId = 'W1'
+const BOARD_DOCUMENT: DocumentId = 'W1'
 const BOARD_DOC_PATH = 'docs/p2-board.md'
 const ANNOTATED_SENTENCE = '让用户一眼看清哪些任务在跑、哪些在等依赖'
 const INDEPENDENT_SENTENCE = '默认展示当前计划，不额外选择'
@@ -169,7 +169,7 @@ const BOARD_DOC = [
 ].join('\n')
 
 /** T-0039 的种子：T3 产出的图表工作项（7 节点、2 分组、带文字的连线）。 */
-const DIAGRAM_WORK_ITEM: WorkItemId = 'W2'
+const DIAGRAM_DOCUMENT: DocumentId = 'W2'
 const DIAGRAM_DOC_PATH = 'docs/p6-runtime-flow.mmd'
 const DIAGRAM_SUGGESTED_QUOTE = 'D[追加事件]'
 const DIAGRAM_TEXT = [
@@ -289,7 +289,7 @@ function canvasArrow(
 }
 
 /** T-0040 的种子：T2 产出的画布工作项（9 个元素，含文字、两个箭头）。 */
-const CANVAS_WORK_ITEM: WorkItemId = 'W3'
+const CANVAS_DOCUMENT: DocumentId = 'W3'
 const CANVAS_DOC_PATH = 'docs/p6-inbox-sketch.excalidraw'
 const CANVAS_BOX_A = canvasRect('box-a', 40, 80, 160, 80)
 const CANVAS_TEXT_A = canvasText('text-a', 60, 105, 120, 30, '主题上报')
@@ -462,7 +462,7 @@ export interface LiveSnapshot {
 export interface LiveStudioSnapshot {
   readonly assets: StudioAssetProjection
   readonly entries: readonly StudioEntry[]
-  readonly views: readonly WorkItemView[]
+  readonly views: readonly DocumentView[]
 }
 
 export interface LiveCore {
@@ -486,15 +486,15 @@ export interface LiveCore {
   /** P7：项目级运行参数默认（POST /run-params/defaults 的原型）。 */
   setProjectRunParams(patch: Partial<RunParams>): Promise<SetRunParamsResult>
   /** 工作项的七条命令：加批注、回复、解决、让主题修改、提建议、处理建议、改版。 */
-  readonly workItems: WorkItemCommands
+  readonly documents: DocumentCommands
   /** 工作室的资料增删命令（P6 补充）。 */
   readonly studioCommands: StudioCommands
   /** 一个工作项的完整视图（从事件日志折叠）；不存在为 null。 */
-  workItem(workItemId: WorkItemId): Promise<WorkItemView | null>
+  document(documentId: DocumentId): Promise<DocumentView | null>
   /** 任务 → 工作项；计划列表用它判断哪些任务有文档。 */
-  workItemsForTask(taskId: TaskId): Promise<readonly WorkItem[]>
+  documentsForTask(taskId: TaskId): Promise<readonly Document[]>
   /** 全部工作项视图（Artifact 工作室用），按更新时间倒序。 */
-  workItemViews(): Promise<readonly WorkItemView[]>
+  documentViews(): Promise<readonly DocumentView[]>
   /** 工作室条目与资料投影（左侧主区 Cowork 用）。 */
   studioSnapshot(): Promise<LiveStudioSnapshot>
   /** 活动流（T-0046，GET /activity 的原型）：全部事件 → activityEntries，新的在前。 */
@@ -595,7 +595,7 @@ export function createLiveCore(
     ports,
     store,
     newDecisionId: () => `D${++decisionSeq}`,
-    newWorkItemId: () => `DW${decisionSeq}`,
+    newDocumentId: () => `DW${decisionSeq}`,
     utcOffsetMinutes: DEFAULT_RUN_PARAMS.utcOffsetMinutes,
   })
   const reconciler = createReconciler({ projectId: PROJECT_ID, ports, store, newInboxItemId })
@@ -672,13 +672,13 @@ export function createLiveCore(
   let commentSeq = 0
   let suggestionSeq = 0
   let assetSeq = 0
-  const readWorkItems = async (): Promise<WorkItemProjection> => projectWorkItems(
-    EMPTY_WORK_ITEMS,
+  const readDocuments = async (): Promise<DocumentProjection> => projectDocuments(
+    EMPTY_DOCUMENTS,
     await ports.events.read(),
   )
 
   /** 工作项的产出任务当前 / 最近一条 assignment 的会话。 */
-  const resolveSession = async (item: WorkItem): Promise<SessionId | null> => {
+  const resolveSession = async (item: Document): Promise<SessionId | null> => {
     const projection = await store.snapshot()
     const candidates = [...projection.assignments.values()].filter(
       (assignment) => assignment.taskId === item.taskId && assignment.sessionId !== null,
@@ -693,7 +693,7 @@ export function createLiveCore(
     return pool.at(-1)?.sessionId ?? null
   }
 
-  const workItems = createWorkItemCommands({
+  const documents = createDocumentCommands({
     projectId: PROJECT_ID,
     ports,
     newThreadId: () => `TH${++threadSeq}`,
@@ -809,13 +809,13 @@ export function createLiveCore(
     for (const event of written) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
 
-  const seedDocWorkItem = async (itemNow: IsoTime): Promise<void> => {
-    // T-0030 的种子：T4 产出一份工作项，并把它挂到任务的 workItemId 上。
+  const seedDocDocument = async (itemNow: IsoTime): Promise<void> => {
+    // T-0030 的种子：T4 产出一份工作项，并把它挂到任务的 documentId 上。
     // 没有「改任务」的核心命令，关联走 plan.patched 的 tasks 快照（投影按 id 覆盖）。
     const boardTask = (await store.snapshot()).tasks.get(BOARD_TASK)
     if (boardTask === undefined) throw new Error(`live 种子任务不存在：${BOARD_TASK}`)
-    const workItem: WorkItem = {
-      workItemId: BOARD_WORK_ITEM,
+    const doc: Document = {
+      documentId: BOARD_DOCUMENT,
       planId: PLAN_ID,
       taskId: BOARD_TASK,
       title: boardTask.title,
@@ -829,15 +829,15 @@ export function createLiveCore(
     const itemEvents = await ports.events.append([{
       at: itemNow,
       projectId: PROJECT_ID,
-      type: 'workitem.created',
+      type: 'document.created',
       actor: 'topic',
-      payload: { item: workItem },
+      payload: { item: doc },
     }])
     for (const event of itemEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
 
     const linkPlan = (await store.snapshot()).plans.get(PLAN_ID)
     if (linkPlan === undefined) throw new Error(`live 种子计划不存在：${PLAN_ID}`)
-    const linkedTask: Task = { ...boardTask, workItemId: workItem.workItemId, planRev: linkPlan.rev + 1 }
+    const linkedTask: Task = { ...boardTask, documentId: doc.documentId, planRev: linkPlan.rev + 1 }
     const linkEvents = await ports.events.append([{
       at: itemNow,
       projectId: PROJECT_ID,
@@ -850,7 +850,7 @@ export function createLiveCore(
         patch: {
           planId: PLAN_ID,
           baseRev: linkPlan.rev,
-          reason: `关联工作项 ${workItem.workItemId}`,
+          reason: `关联工作项 ${doc.documentId}`,
           ops: [],
         },
         features: [],
@@ -860,12 +860,12 @@ export function createLiveCore(
     for (const event of linkEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
 
-  const seedDiagramWorkItem = async (itemNow: IsoTime): Promise<void> => {
-    // T-0039 的种子：T3 产出一份图表工作项，并挂到任务的 workItemId 上。
+  const seedDiagramDocument = async (itemNow: IsoTime): Promise<void> => {
+    // T-0039 的种子：T3 产出一份图表工作项，并挂到任务的 documentId 上。
     const diagramTask = (await store.snapshot()).tasks.get(STALE_TASK)
     if (diagramTask === undefined) throw new Error(`live 种子任务不存在：${STALE_TASK}`)
-    const diagramItem: WorkItem = {
-      workItemId: DIAGRAM_WORK_ITEM,
+    const diagramItem: Document = {
+      documentId: DIAGRAM_DOCUMENT,
       planId: PLAN_ID,
       taskId: STALE_TASK,
       title: '实时推送流程',
@@ -879,7 +879,7 @@ export function createLiveCore(
     const diagramEvents = await ports.events.append([{
       at: itemNow,
       projectId: PROJECT_ID,
-      type: 'workitem.created',
+      type: 'document.created',
       actor: 'topic',
       payload: { item: diagramItem },
     }])
@@ -889,7 +889,7 @@ export function createLiveCore(
     if (diagramPlan === undefined) throw new Error(`live 种子计划不存在：${PLAN_ID}`)
     const linkedDiagramTask: Task = {
       ...diagramTask,
-      workItemId: diagramItem.workItemId,
+      documentId: diagramItem.documentId,
       planRev: diagramPlan.rev + 1,
     }
     const diagramLinkEvents = await ports.events.append([{
@@ -904,7 +904,7 @@ export function createLiveCore(
         patch: {
           planId: PLAN_ID,
           baseRev: diagramPlan.rev,
-          reason: `关联工作项 ${diagramItem.workItemId}`,
+          reason: `关联工作项 ${diagramItem.documentId}`,
           ops: [],
         },
         features: [],
@@ -925,27 +925,27 @@ export function createLiveCore(
       annotatedAt + ANNOTATED_SENTENCE.length,
       1,
     )
-    const { threadId } = await workItems.addAnnotation({
-      workItemId: BOARD_WORK_ITEM,
+    const { threadId } = await documents.addAnnotation({
+      documentId: BOARD_DOCUMENT,
       anchor: annotatedAnchor(),
       body: '这句话有点长，拆开更好读。',
       author: 'user',
     })
-    await workItems.reply({
+    await documents.reply({
       threadId,
       body: '好，我提一个短一点的版本。',
       author: 'topic',
     })
-    await workItems.propose({
-      workItemId: BOARD_WORK_ITEM,
+    await documents.propose({
+      documentId: BOARD_DOCUMENT,
       anchor: annotatedAnchor(),
       replacement: '让用户一眼看清任务在跑还是在等依赖',
       author: 'topic',
       threadId,
       rationale: '回应批注：缩短句子。',
     })
-    await workItems.propose({
-      workItemId: BOARD_WORK_ITEM,
+    await documents.propose({
+      documentId: BOARD_DOCUMENT,
       anchor: anchorFromRange(BOARD_DOC, independentAt, independentAt + INDEPENDENT_SENTENCE.length, 1),
       replacement: '默认展示当前计划，不额外选择视图',
       author: 'topic',
@@ -963,7 +963,7 @@ export function createLiveCore(
       if (suggestedAt < 0) throw new Error('live 图表种子句子不在正文里')
       const diagramSuggestion: Suggestion = {
         suggestionId: 'SG-diagram-demo',
-        workItemId: DIAGRAM_WORK_ITEM,
+        documentId: DIAGRAM_DOCUMENT,
         threadId: null,
         anchor: anchorFromRange(
           DIAGRAM_TEXT,
@@ -989,12 +989,12 @@ export function createLiveCore(
     }
   }
 
-  const seedCanvasWorkItem = async (itemNow: IsoTime): Promise<void> => {
-    // T-0040 的种子：T2 产出一份画布工作项，并挂到任务的 workItemId 上。
+  const seedCanvasDocument = async (itemNow: IsoTime): Promise<void> => {
+    // T-0040 的种子：T2 产出一份画布工作项，并挂到任务的 documentId 上。
     const canvasTask = (await store.snapshot()).tasks.get('T2')
     if (canvasTask === undefined) throw new Error('live 种子任务不存在：T2')
-    const canvasItem: WorkItem = {
-      workItemId: CANVAS_WORK_ITEM,
+    const canvasItem: Document = {
+      documentId: CANVAS_DOCUMENT,
       planId: PLAN_ID,
       taskId: 'T2',
       title: '收件箱草图',
@@ -1008,7 +1008,7 @@ export function createLiveCore(
     const canvasEvents = await ports.events.append([{
       at: itemNow,
       projectId: PROJECT_ID,
-      type: 'workitem.created',
+      type: 'document.created',
       actor: 'topic',
       payload: { item: canvasItem },
     }])
@@ -1018,7 +1018,7 @@ export function createLiveCore(
     if (canvasPlan === undefined) throw new Error(`live 种子计划不存在：${PLAN_ID}`)
     const linkedCanvasTask: Task = {
       ...canvasTask,
-      workItemId: canvasItem.workItemId,
+      documentId: canvasItem.documentId,
       planRev: canvasPlan.rev + 1,
     }
     const canvasLinkEvents = await ports.events.append([{
@@ -1033,7 +1033,7 @@ export function createLiveCore(
         patch: {
           planId: PLAN_ID,
           baseRev: canvasPlan.rev,
-          reason: `关联工作项 ${canvasItem.workItemId}`,
+          reason: `关联工作项 ${canvasItem.documentId}`,
           ops: [],
         },
         features: [],
@@ -1047,7 +1047,7 @@ export function createLiveCore(
     // 固定建议 / 批注 id，不占 newSuggestionId / newThreadId 的序号（W1 的运行时建议从 SG3 开始，批注从 TH2 开始）。
     const canvasSuggestion: ElementSuggestion = {
       suggestionId: 'SG-canvas-demo',
-      workItemId: CANVAS_WORK_ITEM,
+      documentId: CANVAS_DOCUMENT,
       threadId: null,
       changes: [
         { elementId: 'box-a', baseVersion: 1, element: { ...CANVAS_BOX_A, x: 60 } },
@@ -1070,7 +1070,7 @@ export function createLiveCore(
 
     const canvasThread: AnnotationThread = {
       threadId: 'TH-canvas-demo',
-      workItemId: CANVAS_WORK_ITEM,
+      documentId: CANVAS_DOCUMENT,
       anchor: null,
       element: { elementId: 'box-b', label: '统一收件箱', revision: 1 },
       anchorStatus: 'exact',
@@ -1095,10 +1095,10 @@ export function createLiveCore(
     for (const event of canvasThreadEvents) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
   }
 
-  const seedNotesWorkItem = async (itemNow: IsoTime): Promise<void> => {
+  const seedNotesDocument = async (itemNow: IsoTime): Promise<void> => {
     // 工作室的第二张文档卡：没有批注与建议，用来验证「只看有待处理的」筛选。
-    const notesItem: WorkItem = {
-      workItemId: 'W4',
+    const notesItem: Document = {
+      documentId: 'W4',
       planId: PLAN_ID,
       taskId: null,
       title: '收件箱验收记录',
@@ -1119,7 +1119,7 @@ export function createLiveCore(
     const notesEvents = await ports.events.append([{
       at: itemNow,
       projectId: PROJECT_ID,
-      type: 'workitem.created',
+      type: 'document.created',
       actor: 'topic',
       payload: { item: notesItem },
     }])
@@ -1314,13 +1314,13 @@ export function createLiveCore(
     await seedReconcile()
     await seedPlanPolicy()
     const itemNow = ports.clock.now()
-    await seedDocWorkItem(itemNow)
-    await seedDiagramWorkItem(itemNow)
+    await seedDocDocument(itemNow)
+    await seedDiagramDocument(itemNow)
     await seedDocAnnotations()
     await seedDiagramSuggestion(itemNow)
-    await seedCanvasWorkItem(itemNow)
+    await seedCanvasDocument(itemNow)
     await seedCanvasAnnotations(itemNow)
-    await seedNotesWorkItem(itemNow)
+    await seedNotesDocument(itemNow)
     await seedStudioDemo(board)
     await seedMergeDemo(blocked, planRev)
     await seedInterjectDemo()
@@ -1436,29 +1436,29 @@ export function createLiveCore(
       return runParams.setRunParams(planId, patch)
     },
 
-    workItems,
+    documents,
 
     studioCommands,
 
-    async workItem(workItemId) {
-      return workItemView(await readWorkItems(), workItemId)
+    async document(documentId) {
+      return documentView(await readDocuments(), documentId)
     },
 
-    async workItemsForTask(taskId) {
-      const projection = await readWorkItems()
+    async documentsForTask(taskId) {
+      const projection = await readDocuments()
       return [...projection.items.values()].filter((item) => item.taskId === taskId)
     },
 
-    async workItemViews() {
-      const projection = await readWorkItems()
-      const views: WorkItemView[] = []
+    async documentViews() {
+      const projection = await readDocuments()
+      const views: DocumentView[] = []
       for (const item of projection.items.values()) {
-        const view = workItemView(projection, item.workItemId)
+        const view = documentView(projection, item.documentId)
         if (view !== null) views.push(view)
       }
       return views.sort((left, right) => (
         Date.parse(right.item.updatedAt) - Date.parse(left.item.updatedAt)
-        || left.item.workItemId.localeCompare(right.item.workItemId)
+        || left.item.documentId.localeCompare(right.item.documentId)
       ))
     },
 
@@ -1466,11 +1466,11 @@ export function createLiveCore(
       const events = await ports.events.read()
       const plans = await store.snapshot()
       const assets = projectStudioAssets(EMPTY_STUDIO_ASSETS, events)
-      const workItemProjection = projectWorkItems(EMPTY_WORK_ITEMS, events)
-      const entries = studioEntries({ plans, workItems: workItemProjection, assets, decisions: projectDecisions(events), reviews: projectReviews(events) })
-      const views: WorkItemView[] = []
-      for (const item of workItemProjection.items.values()) {
-        const view = workItemView(workItemProjection, item.workItemId)
+      const documentProjection = projectDocuments(EMPTY_DOCUMENTS, events)
+      const entries = studioEntries({ plans, documents: documentProjection, assets, decisions: projectDecisions(events), reviews: projectReviews(events) })
+      const views: DocumentView[] = []
+      for (const item of documentProjection.items.values()) {
+        const view = documentView(documentProjection, item.documentId)
         if (view !== null) views.push(view)
       }
       return { assets, entries, views }
@@ -1479,7 +1479,7 @@ export function createLiveCore(
     async activity() {
       const events = await ports.events.read()
       const plans = await store.snapshot()
-      return activityEntries(events, { plans, workItems: projectWorkItems(EMPTY_WORK_ITEMS, events) })
+      return activityEntries(events, { plans, documents: projectDocuments(EMPTY_DOCUMENTS, events) })
     },
 
     async runParamChanges() {

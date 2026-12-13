@@ -1,11 +1,11 @@
 /**
- * 批注层调用的工作项命令（P4，Claude）。原型由 live 核心的 WorkItemCommands 提供；
- * 迁回时换成面板路由（POST /work-items/:id/annotations 等，见 src/protocol/panel.ts）。
+ * 批注层调用的工作项命令（P4，Claude）。原型由 live 核心的 DocumentCommands 提供；
+ * 迁回时换成面板路由（POST /documents/:id/annotations 等，见 src/protocol/panel.ts）。
  */
-import type { CommentAttachmentInput, ElementAnchor, SessionId, TextAnchor, WorkItemId } from '../../../src/protocol/index.ts'
-import { WorkItemError, type WorkItemCommands, type WorkItemErrorCode } from '../../../src/core/index.ts'
+import type { CommentAttachmentInput, ElementAnchor, SessionId, TextAnchor, DocumentId } from '../../../src/protocol/index.ts'
+import { DocumentError, type DocumentCommands, type DocumentErrorCode } from '../../../src/core/index.ts'
 
-export interface WorkItemActions {
+export interface DocumentActions {
   addAnnotation(anchor: TextAnchor, body: string, attachments?: readonly CommentAttachmentInput[]): Promise<{ readonly threadId: string }>
   /** P6：图表或画布上点元素批注。 */
   addElementAnnotation(element: ElementAnchor, body: string, attachments?: readonly CommentAttachmentInput[]): Promise<{ readonly threadId: string }>
@@ -20,32 +20,32 @@ export interface WorkItemActions {
     baseRevision: number,
     text: string,
   ): Promise<{ readonly revision: number; readonly mergedFrom: number | null; readonly conflicts: readonly string[] }>
-  /** P6 补充（T-0045）：确认当前版本（POST /work-items/:id/confirm）。 */
+  /** P6 补充（T-0045）：确认当前版本（POST /documents/:id/confirm）。 */
   confirm(revision: number): Promise<void>
-  /** P7：图表转为画布（POST /work-items/:id/convert-to-canvas），回新画布的 id。 */
-  convertToCanvas(baseRevision: number, text: string): Promise<{ readonly workItemId: WorkItemId }>
+  /** P7：图表转为画布（POST /documents/:id/convert-to-canvas），回新画布的 id。 */
+  convertToCanvas(baseRevision: number, text: string): Promise<{ readonly documentId: DocumentId }>
 }
 
 /** 面板里的操作都以用户身份发出。 */
-export function workItemActions(commands: WorkItemCommands, workItemId: WorkItemId): WorkItemActions {
+export function documentActions(commands: DocumentCommands, documentId: DocumentId): DocumentActions {
   return {
-    addAnnotation: (anchor, body, attachments) => commands.addAnnotation({ workItemId, anchor, body, attachments, author: 'user' }),
+    addAnnotation: (anchor, body, attachments) => commands.addAnnotation({ documentId, anchor, body, attachments, author: 'user' }),
     addElementAnnotation: (element, body, attachments) =>
-      commands.addElementAnnotation({ workItemId, element, body, attachments, author: 'user' }),
+      commands.addElementAnnotation({ documentId, element, body, attachments, author: 'user' }),
     reply: (threadId, body, attachments) => commands.reply({ threadId, body, attachments, author: 'user' }),
     resolveThread: (threadId, resolved) => commands.resolveThread({ threadId, resolved }),
     askTopic: (threadId) => commands.askTopic({ threadId }),
     propose: (anchor, replacement, threadId) =>
-      commands.propose({ workItemId, anchor, replacement, author: 'user', threadId, rationale: '' }),
+      commands.propose({ documentId, anchor, replacement, author: 'user', threadId, rationale: '' }),
     resolveSuggestion: (suggestionId, accept) => commands.resolveSuggestion({ suggestionId, accept }),
-    revise: (baseRevision, text) => commands.revise({ workItemId, baseRevision, text, source: 'user' }),
-    reviseCanvas: (baseRevision, text) => commands.reviseCanvas({ workItemId, baseRevision, text }),
-    confirm: (revision) => commands.confirm({ workItemId, revision }),
-    convertToCanvas: (baseRevision, text) => commands.convertToCanvas({ workItemId, baseRevision, text }),
+    revise: (baseRevision, text) => commands.revise({ documentId, baseRevision, text, source: 'user' }),
+    reviseCanvas: (baseRevision, text) => commands.reviseCanvas({ documentId, baseRevision, text }),
+    confirm: (revision) => commands.confirm({ documentId, revision }),
+    convertToCanvas: (baseRevision, text) => commands.convertToCanvas({ documentId, baseRevision, text }),
   }
 }
 
-const ERROR_TEXT: Readonly<Record<WorkItemErrorCode, string>> = {
+const ERROR_TEXT: Readonly<Record<DocumentErrorCode, string>> = {
   unknown_item: '文档不存在',
   unknown_thread: '批注不存在',
   unknown_suggestion: '建议不存在',
@@ -63,7 +63,7 @@ const ERROR_TEXT: Readonly<Record<WorkItemErrorCode, string>> = {
   bad_attachment: '附件超出限制',
 }
 
-export function workItemErrorText(reason: unknown): string {
-  if (reason instanceof WorkItemError) return ERROR_TEXT[reason.code]
+export function documentErrorText(reason: unknown): string {
+  if (reason instanceof DocumentError) return ERROR_TEXT[reason.code]
   return reason instanceof Error ? reason.message : String(reason)
 }

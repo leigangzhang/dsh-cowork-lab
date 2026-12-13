@@ -72,8 +72,8 @@ function rebuild(): void {
 }
 
 /** 工作项实例标签的 id 约定；标题取工作项标题。 */
-export function workItemTabId(workItemId: string): string {
-  return `work-item:${workItemId}`
+export function documentTabId(documentId: string): string {
+  return `document:${documentId}`
 }
 
 export const sidebarRightTabs = {
@@ -131,19 +131,19 @@ export const sidebarRightTabs = {
   },
 }
 
-export type WorkItemTabFactory = (workItemId: string, title: string) => SidebarTabSpec
+export type DocumentTabFactory = (documentId: string, title: string) => SidebarTabSpec
 
-let workItemTabFactory: WorkItemTabFactory | null = null
+let documentTabFactory: DocumentTabFactory | null = null
 
 /** 由 main.tsx 注入：工作项标签的渲染需要 live 核心，host-sim 不直接依赖它。 */
-export function registerWorkItemTabFactory(factory: WorkItemTabFactory): void {
-  workItemTabFactory = factory
+export function registerDocumentTabFactory(factory: DocumentTabFactory): void {
+  documentTabFactory = factory
 }
 
 /** 计划列表等面板入口打开工作项标签；同一 id 只开一个。 */
-export function openWorkItem(workItemId: string, title: string): void {
-  if (workItemTabFactory === null) throw new Error('工作项标签未注册：只有 ?demo=live 会注册')
-  sidebarRightTabs.open(workItemTabFactory(workItemId, title))
+export function openDocument(documentId: string, title: string): void {
+  if (documentTabFactory === null) throw new Error('工作项标签未注册：只有 ?demo=live 会注册')
+  sidebarRightTabs.open(documentTabFactory(documentId, title))
 }
 
 /** 右侧 Cowork 面板的切换请求：工作室的报告卡 / 工作项卡切到计划 / 收件箱条目 / 选中任务。 */

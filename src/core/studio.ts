@@ -1,7 +1,7 @@
 /**
  * Artifact 工作室与工作项阶段（P6 补充）。规则以 tests/rules/studio.test.ts（模块 studio）为准。
  *
- * 一、workItemStage(view, taskStatus) → WorkItemStage：taskStatus 是工作项所属任务的当前状态（没有任务为 null）。
+ * 一、documentStage(view, taskStatus) → DocumentStage：taskStatus 是工作项所属任务的当前状态（没有任务为 null）。
  *    按顺序，第一条命中的生效：
  *    1. view.confirmedRevision === view.item.revision → 'done'
  *    2. taskStatus === 'cancelled' → 'done'
@@ -27,11 +27,11 @@
  *    'http://' 或 'https://' 开头 → invalid_link；另一条资料的 location 相同 → duplicate；role、title、location 都和原来一样 → no_change。
  *    asset = { ...原资料, role, title, location（去空白后） }，事件 studio.asset_updated。
  *
- * 四、studioEntries({ plans, workItems, assets }) → StudioEntry[]：
- *  - 工作项：每个工作项一条。entryId `work-item:<workItemId>`；subtype markdown → '文档'、diagram → '图表'、canvas → '画布'；
- *    title = item.title；task = plans.tasks.get(taskId)；stage = workItemStage(workItemView(...), task?.status ?? null)；
+ * 四、studioEntries({ plans, documents, assets }) → StudioEntry[]：
+ *  - 工作项：每个工作项一条。entryId `document:<documentId>`；subtype markdown → '文档'、diagram → '图表'、canvas → '画布'；
+ *    title = item.title；task = plans.tasks.get(taskId)；stage = documentStage(documentView(...), task?.status ?? null)；
  *    subtitle = (task ? `${task.taskId} ${task.title}` : '手动打开') + ' · ' + 阶段名（confirm 待确认、feedback 需反馈、
- *    active 进行中、done 已完成）；at = item.updatedAt；linked = taskId !== null；target work-item；sessionId null；removable false。
+ *    active 进行中、done 已完成）；at = item.updatedAt；linked = taskId !== null；target document；sessionId null；removable false。
  *  - 报告（重规划）：plans.proposals 里每份提案一条。entryId `report:<proposalId>`；subtype '重规划'；
  *    title = `重规划：<patch.reason 换行换成空格后取前 40 个码点>`；
  *    subtitle = `<状态名> · 取消 <cancelledTaskIds 数> 个任务 · 改动 <tasks 数> 个任务`，状态名 open 待审核、applied 已应用、
@@ -51,9 +51,9 @@
  *  - 决策记录（P7，1.4.0）：input.decisions（可选，projectDecisions 的结果）每条一条。entryId `decision:<decisionId>`；
  *    category 'decision'；subtype = 类别名（DECISION_CLASS_NAMES）；title = record.title；
  *    subtitle = `<状态名（提案 / 已落地 / 已驳回）> · <date>`，supersedes 非 null 时再加 ` · 推翻 <supersedes>`；
- *    at = updatedAt；linked = taskId !== null；target work-item（record.workItemId）；sessionId null；removable false。
+ *    at = updatedAt；linked = taskId !== null；target document（record.documentId）；sessionId null；removable false。
  *    记录正文的工作项不再单独出一条「工作项」。
- *  - 排序：at 降序，同时间按 entryId 升序。
+ *  - 排序：at 降序，同时间按类别（decision / input / output / report / document）和 entryId 升序；document 排最后，保持改名前的列表顺序。
  */
 import type {
   DecisionId,
@@ -68,14 +68,14 @@ import type {
   StudioAsset,
   StudioEntry,
   TaskStatus,
-  WorkItemStage,
-  WorkItemView,
+  DocumentStage,
+  DocumentView,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
 import { DECISION_CLASS_NAMES, DECISION_STATUS_NAMES } from './decision.ts'
 import { ProjectionError } from './errors.ts'
 import type { Projection } from './plan-projection.ts'
-import { workItemView, type WorkItemProjection } from './work-item.ts'
+import { documentView, type DocumentProjection } from './document.ts'
 
 export interface StudioAssetProjection {
   readonly seq: number
@@ -112,14 +112,14 @@ export interface StudioCommands {
   ): Promise<void>
 }
 
-const STAGE_NAMES: Record<WorkItemStage, string> = {
+const STAGE_NAMES: Record<DocumentStage, string> = {
   confirm: '待确认',
   feedback: '需反馈',
   active: '进行中',
   done: '已完成',
 }
 
-const WORK_ITEM_SUBTYPES = {
+const DOCUMENT_SUBTYPES = {
   markdown: '文档',
   diagram: '图表',
   canvas: '画布',
@@ -147,12 +147,23 @@ function assetSubtype(asset: StudioAsset): string {
   return dot === -1 ? '文件' : name.slice(dot + 1).toUpperCase()
 }
 
+/** 同 at 的类别顺序沿用改名前的 entryId 字典序；document 排最后，避免卡片换位。 */
+const CATEGORY_SORT_ORDER: Readonly<Record<StudioEntry['category'], number>> = {
+  decision: 0,
+  input: 1,
+  output: 2,
+  report: 3,
+  document: 4,
+}
+
 function compareEntries(left: StudioEntry, right: StudioEntry): number {
   if (left.at !== right.at) return left.at < right.at ? 1 : -1
+  const byCategory = CATEGORY_SORT_ORDER[left.category] - CATEGORY_SORT_ORDER[right.category]
+  if (byCategory !== 0) return byCategory
   return left.entryId < right.entryId ? -1 : left.entryId > right.entryId ? 1 : 0
 }
 
-export function workItemStage(view: WorkItemView, taskStatus: TaskStatus | null): WorkItemStage {
+export function documentStage(view: DocumentView, taskStatus: TaskStatus | null): DocumentStage {
   if (view.confirmedRevision === view.item.revision) return 'done'
   if (taskStatus === 'cancelled') return 'done'
   if (
@@ -353,7 +364,7 @@ function decisionEntries(decisions: ReadonlyMap<DecisionId, DecisionRecord>): St
       subtitle: `${DECISION_STATUS_NAMES[record.status]} · ${record.date}${record.supersedes === null ? '' : ` · 推翻 ${record.supersedes}`}`,
       at: record.updatedAt,
       linked: record.taskId !== null,
-      target: { kind: 'work-item', workItemId: record.workItemId },
+      target: { kind: 'document', documentId: record.documentId },
       sessionId: null,
       removable: false,
     })
@@ -361,28 +372,28 @@ function decisionEntries(decisions: ReadonlyMap<DecisionId, DecisionRecord>): St
   return entries
 }
 
-function workItemEntries(
+function documentEntries(
   plans: Projection,
-  workItems: WorkItemProjection,
+  documents: DocumentProjection,
   decisions: ReadonlyMap<DecisionId, DecisionRecord>,
 ): StudioEntry[] {
   const entries: StudioEntry[] = []
-  const decisionWorkItems = new Set([...decisions.values()].map((record) => record.workItemId))
+  const decisionDocuments = new Set([...decisions.values()].map((record) => record.documentId))
 
-  for (const item of workItems.items.values()) {
-    if (decisionWorkItems.has(item.workItemId)) continue
-    const view = workItemView(workItems, item.workItemId)
+  for (const item of documents.items.values()) {
+    if (decisionDocuments.has(item.documentId)) continue
+    const view = documentView(documents, item.documentId)
     if (view === null) continue
     const task = item.taskId === null ? undefined : plans.tasks.get(item.taskId)
     entries.push({
-      entryId: `work-item:${item.workItemId}`,
-      category: 'work-item',
-      subtype: WORK_ITEM_SUBTYPES[item.kind],
+      entryId: `document:${item.documentId}`,
+      category: 'document',
+      subtype: DOCUMENT_SUBTYPES[item.kind],
       title: item.title,
-      subtitle: `${task === undefined ? '手动打开' : `${task.taskId} ${task.title}`} · ${STAGE_NAMES[workItemStage(view, task?.status ?? null)]}`,
+      subtitle: `${task === undefined ? '手动打开' : `${task.taskId} ${task.title}`} · ${STAGE_NAMES[documentStage(view, task?.status ?? null)]}`,
       at: item.updatedAt,
       linked: item.taskId !== null,
-      target: { kind: 'work-item', workItemId: item.workItemId },
+      target: { kind: 'document', documentId: item.documentId },
       sessionId: null,
       removable: false,
     })
@@ -463,7 +474,7 @@ function assetEntries(plans: Projection, assets: StudioAssetProjection): StudioE
 
 export function studioEntries(input: {
   readonly plans: Projection
-  readonly workItems: WorkItemProjection
+  readonly documents: DocumentProjection
   readonly assets: StudioAssetProjection
   readonly decisions?: ReadonlyMap<DecisionId, DecisionRecord>
   readonly reviews?: readonly ReviewReport[]
@@ -471,7 +482,7 @@ export function studioEntries(input: {
   const decisions = input.decisions ?? new Map<DecisionId, DecisionRecord>()
   return [
     ...decisionEntries(decisions),
-    ...workItemEntries(input.plans, input.workItems, decisions),
+    ...documentEntries(input.plans, input.documents, decisions),
     ...proposalEntries(input.plans),
     ...reviewEntries(input.plans, input.reviews ?? []),
     ...assetEntries(input.plans, input.assets),

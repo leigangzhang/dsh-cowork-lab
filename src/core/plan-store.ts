@@ -22,7 +22,7 @@
  *      features：按草稿顺序，{ featureId, planId, title, dependsOn, topicId: draft.topicId ?? null, ownedScope, status: 'pending' }
  *      tasks：按草稿顺序，{ taskId, planId, featureId, title, contract: { ...draft.contract, policiesRev: 0 }, dependsOn,
  *               status: 'pending', gate: risk = high ? 'pending' : 'none', attempts: 0, planRev: 1,
- *               readySince: null, workItemId: null }
+ *               readySince: null, documentId: null }
  *    - plan.validated：{ planId, rev: 1, issues }（issues 只剩 warning，可能为空）
  *    返回 { planId, issues }。
  *
@@ -192,7 +192,7 @@ export function createPlanStore(projectId: ProjectId, ports: Ports, options: Pla
         attempts: 0,
         planRev: 1,
         readySince: null,
-        workItemId: null,
+        documentId: null,
       }))
 
       const created: NewDomainEvent = {

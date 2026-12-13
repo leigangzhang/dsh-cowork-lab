@@ -41,7 +41,7 @@ import type { TaskTransitionCause } from './task-state.ts'
 import type { TaskHandoff } from './tools.ts'
 import type { InboxItem } from './panel.ts'
 import type { StudioEventPayloads } from './studio.ts'
-import type { WorkItemEventPayloads } from './work-item.ts'
+import type { DocumentEventPayloads } from './document.ts'
 
 /**
  * 看门狗对账产生的信号类型；只产生信号，不直接改业务状态。
@@ -75,8 +75,8 @@ export type WatchdogAction = (typeof WATCHDOG_ACTIONS)[number]
 export const SESSION_RULES = ['R1', 'R2', 'R3', 'R6', 'R7', 'R8', 'R9', 'R10'] as const
 export type SessionRule = (typeof SESSION_RULES)[number]
 
-/** 事件类型 → 载荷。新增事件类型属于协议变更。工作项、批注、建议的事件（P4）见 work-item.ts。 */
-export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayloads {
+/** 事件类型 → 载荷。新增事件类型属于协议变更。工作项、批注、建议的事件（P4）见 document.ts。 */
+export interface EventPayloads extends DocumentEventPayloads, StudioEventPayloads {
   /**
    * P7（1.2.0）：cowork_plan propose 预留计划 id、记下目标与批准模式；planner 子代理随后用这个 id 提交整份计划。
    * 不建计划对象，计划由之后的 plan.created 建立。
@@ -177,15 +177,15 @@ export interface EventPayloads extends WorkItemEventPayloads, StudioEventPayload
   'interjection.classified': { readonly interjection: Interjection }
   /** P7（1.3.0）：用户在活动流里撤回一条插话；撤回时插件已反做（撤规则、给会话发撤回、不再采纳补丁）。 */
   'interjection.revoked': { readonly interjectionId: string }
-  /** P7（1.4.0）：新的决策记录；同一次 append 里先写正文的 workitem.created。 */
+  /** P7（1.4.0）：新的决策记录；同一次 append 里先写正文的 document.created。 */
   'decision.proposed': { readonly decision: DecisionRecord }
-  /** P7（1.4.0）：落地或驳回；同一次 append 里先写骨架重写的 workitem.revised（revision 即那一版）。 */
+  /** P7（1.4.0）：落地或驳回；同一次 append 里先写骨架重写的 document.revised（revision 即那一版）。 */
   'decision.resolved': {
     readonly decisionId: DecisionId
     readonly status: Exclude<DecisionStatus, 'proposed'>
     readonly revision: number
   }
-  /** P8（1.8.0）：kind = done 的上报另带 handoff（交接文档由它生成，见 documents.ts）。 */
+  /** P8（1.8.0）：kind = done 的上报另带 handoff（交接文档由它生成，见 generated-docs.ts）。 */
   'message.posted': { readonly message: Message; readonly handoff?: TaskHandoff }
   /** P8（1.8.0）：用户把 seq ≤ upToSeq 的通知标为已读。 */
   'notification.read': { readonly upToSeq: number }
@@ -273,8 +273,8 @@ export const EVENT_TYPES = [
   'host.suspended',
   'inbox.item_added',
   'inbox.item_resolved',
-  'workitem.created',
-  'workitem.revised',
+  'document.created',
+  'document.revised',
   'annotation.added',
   'annotation.replied',
   'annotation.resolved',
@@ -282,7 +282,7 @@ export const EVENT_TYPES = [
   'suggestion.proposed',
   'suggestion.elements_proposed',
   'suggestion.resolved',
-  'workitem.confirmed',
+  'document.confirmed',
   'studio.asset_added',
   'studio.asset_removed',
   'studio.asset_updated',

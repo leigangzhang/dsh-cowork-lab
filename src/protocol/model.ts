@@ -18,7 +18,7 @@ export type TaskId = string
 export type AssignmentId = string
 export type TopicId = string
 export type SessionId = string
-export type WorkItemId = string
+export type DocumentId = string
 export type MessageId = string
 export type TimerId = string
 export type InboxItemId = string
@@ -153,7 +153,7 @@ export interface DecisionRecord {
   /** 首次提出的日期（yyyy-mm-dd，按运行参数时区）；落地 / 驳回不改。 */
   readonly date: string
   /** 正文所在的工作项（markdown）。 */
-  readonly workItemId: WorkItemId
+  readonly documentId: DocumentId
   readonly planId: PlanId | null
   readonly taskId: TaskId | null
   /** 推翻的旧记录；没有为 null。 */
@@ -277,7 +277,7 @@ export type GateState = (typeof GATE_STATES)[number]
 
 /** 上游产物引用：只传引用，不转贴全文。 */
 export interface ArtifactRef {
-  readonly kind: 'handoff' | 'decision' | 'doc' | 'commit' | 'path' | 'work-item'
+  readonly kind: 'handoff' | 'decision' | 'doc' | 'commit' | 'path' | 'document'
   /** 路径、commit sha、记录 id 或工作项 id。 */
   readonly ref: string
   /** 产出这个引用的上游任务；外部引用为 `null`。 */
@@ -327,7 +327,7 @@ export interface Task {
   /** 进入 ready 的时间；用于等待老化排序。未就绪时为 `null`。 */
   readonly readySince: IsoTime | null
   /** 关联的工作项；写任务开工后产生。 */
-  readonly workItemId: WorkItemId | null
+  readonly documentId: DocumentId | null
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +355,7 @@ export interface Assignment {
   readonly taskId: TaskId
   readonly topicId: TopicId | null
   readonly sessionId: SessionId | null
-  readonly workItemId: WorkItemId | null
+  readonly documentId: DocumentId | null
   readonly state: AssignmentState
   /** 预留时占用的写集合（等于任务契约的 inScope）。 */
   readonly lockedPaths: readonly RepoPath[]

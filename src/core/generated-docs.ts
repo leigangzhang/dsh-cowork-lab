@@ -1,8 +1,8 @@
 /**
- * 只读文档（P8，协议 1.8.0，模块 documents）：计划全文、补丁差异、任务契约、交接，由投影与事件生成，不可编辑、不可批注。
- * 规则以 tests/rules/documents.test.ts 为准。下面的 Markdown 模板逐字照写（空行即一个 \n\n）；「- x」一行一项。
+ * 只读文档（P8，协议 1.8.0，模块 generated-docs）：计划全文、补丁差异、任务契约、交接，由投影与事件生成，不可编辑、不可批注。
+ * 规则以 tests/rules/generated-docs.test.ts 为准。下面的 Markdown 模板逐字照写（空行即一个 \n\n）；「- x」一行一项。
  *
- * 一、documentList({ projection, events }) → DocumentSummary[]（按 at 降序，同时刻按 docId 升序）：
+ * 一、generatedDocList({ projection, events }) → GeneratedDocSummary[]（按 at 降序，同时刻按 docId 升序）：
  *  - plan:<planId>：每个计划。title `计划 v<rev> · <goal>`，planId，taskId null，at = plan.updatedAt。
  *  - patch:<proposalId>：每个补丁提案。title `补丁 v<patch.baseRev + 1>：<patch.reason>`，planId，taskId null，
  *    at = resolvedAt ?? createdAt。
@@ -11,7 +11,7 @@
  *  - handoff:<msgId>：每条带 handoff 的 message.posted。title `交接 · <taskId>`（message.taskId 为 null 时 `交接`），
  *    planId = 任务的（找不到为 null），taskId = message.taskId，at = 事件 at。
  *
- * 二、documentView(docId, { projection, events }) → DocumentView | null（docId 不存在为 null）；摘要字段同第一节。
+ * 二、generatedDocView(docId, { projection, events }) → GeneratedDocView | null（docId 不存在为 null）；摘要字段同第一节。
  *  - plan：text =
  *      `# 计划 v<rev> · <goal>` + `\n\n状态：<status> · 批准：<autonomy>`
  *      + 每个 Feature（projection.features 里 planId 相同的，按 Map 顺序）：`\n\n## <feature.title>` + 它的任务（按
@@ -44,8 +44,8 @@
  */
 import type {
   DiffLine,
-  DocumentSummary,
-  DocumentView,
+  GeneratedDocSummary,
+  GeneratedDocView,
   DomainEvent,
   Plan,
   Task,
@@ -53,7 +53,7 @@ import type {
 } from '../protocol/index.ts'
 import type { Projection } from './plan-projection.ts'
 
-export interface DocumentsInput {
+export interface GeneratedDocsInput {
   readonly projection: Pick<Projection, 'plans' | 'features' | 'tasks' | 'proposals'>
   readonly events: readonly DomainEvent[]
 }
@@ -72,7 +72,7 @@ function taskSnapshot(event: DomainEvent, taskId: string): Task | undefined {
   return event.payload.tasks.find((task) => task.taskId === taskId)
 }
 
-function contractAt(task: Task, input: DocumentsInput): string {
+function contractAt(task: Task, input: GeneratedDocsInput): string {
   let at: string | null = null
   for (const event of orderedEvents(input.events)) {
     const snapshot = taskSnapshot(event, task.taskId)
@@ -81,7 +81,7 @@ function contractAt(task: Task, input: DocumentsInput): string {
   return at ?? input.projection.plans.get(task.planId)?.createdAt ?? ''
 }
 
-function planSummary(plan: Plan): DocumentSummary {
+function planSummary(plan: Plan): GeneratedDocSummary {
   return {
     docId: `plan:${plan.planId}`,
     kind: 'plan',
@@ -92,7 +92,7 @@ function planSummary(plan: Plan): DocumentSummary {
   }
 }
 
-function contractSummary(task: Task, input: DocumentsInput): DocumentSummary {
+function contractSummary(task: Task, input: GeneratedDocsInput): GeneratedDocSummary {
   return {
     docId: `contract:${task.taskId}`,
     kind: 'contract',
@@ -103,9 +103,9 @@ function contractSummary(task: Task, input: DocumentsInput): DocumentSummary {
   }
 }
 
-export function documentList(input: DocumentsInput): readonly DocumentSummary[] {
+export function generatedDocList(input: GeneratedDocsInput): readonly GeneratedDocSummary[] {
   const { projection } = input
-  const summaries: DocumentSummary[] = []
+  const summaries: GeneratedDocSummary[] = []
   for (const plan of projection.plans.values()) summaries.push(planSummary(plan))
   for (const proposal of projection.proposals.values()) {
     summaries.push({
@@ -207,7 +207,7 @@ export function lineDiff(a: string, b: string): readonly DiffLine[] {
   return result
 }
 
-function planText(plan: Plan, input: DocumentsInput): string {
+function planText(plan: Plan, input: GeneratedDocsInput): string {
   const { projection } = input
   const lines: string[] = [
     `# 计划 v${plan.rev} · ${plan.goal}`,
@@ -230,7 +230,7 @@ function planText(plan: Plan, input: DocumentsInput): string {
   return lines.join('\n')
 }
 
-function previousContract(taskId: string, input: DocumentsInput): Task | undefined {
+function previousContract(taskId: string, input: GeneratedDocsInput): Task | undefined {
   const events = orderedEvents(input.events)
   let lastContainingIndex = -1
   for (let index = 0; index < events.length; index++) {
@@ -259,13 +259,13 @@ function handoffText(taskId: string | null, handoff: TaskHandoff): string {
   return lines.join('\n')
 }
 
-function planDocument(summary: DocumentSummary, input: DocumentsInput): DocumentView | null {
+function planDocument(summary: GeneratedDocSummary, input: GeneratedDocsInput): GeneratedDocView | null {
   const plan = summary.planId === null ? undefined : input.projection.plans.get(summary.planId)
   if (plan === undefined) return null
   return { ...summary, text: planText(plan, input), diff: null, refs: [] }
 }
 
-function patchDocument(summary: DocumentSummary, docId: string, input: DocumentsInput): DocumentView | null {
+function patchDocument(summary: GeneratedDocSummary, docId: string, input: GeneratedDocsInput): GeneratedDocView | null {
   const proposal = input.projection.proposals.get(docId.slice('patch:'.length))
   if (proposal === undefined) return null
   const diff: DiffLine[] = []
@@ -282,7 +282,7 @@ function patchDocument(summary: DocumentSummary, docId: string, input: Documents
   }
 }
 
-function contractDocument(summary: DocumentSummary, docId: string, input: DocumentsInput): DocumentView | null {
+function contractDocument(summary: GeneratedDocSummary, docId: string, input: GeneratedDocsInput): GeneratedDocView | null {
   const taskId = docId.slice('contract:'.length)
   const task = input.projection.tasks.get(taskId)
   if (task === undefined) return null
@@ -293,7 +293,7 @@ function contractDocument(summary: DocumentSummary, docId: string, input: Docume
   return { ...summary, text, diff, refs: task.contract.inputs }
 }
 
-function handoffDocument(summary: DocumentSummary, docId: string, input: DocumentsInput): DocumentView | null {
+function handoffDocument(summary: GeneratedDocSummary, docId: string, input: GeneratedDocsInput): GeneratedDocView | null {
   const msgId = docId.slice('handoff:'.length)
   let handoff: TaskHandoff | undefined
   for (const event of orderedEvents(input.events)) {
@@ -304,8 +304,8 @@ function handoffDocument(summary: DocumentSummary, docId: string, input: Documen
   return { ...summary, text: handoffText(summary.taskId, handoff), diff: null, refs: handoff.outputs }
 }
 
-export function documentView(docId: string, input: DocumentsInput): DocumentView | null {
-  const summary = documentList(input).find((entry) => entry.docId === docId)
+export function generatedDocView(docId: string, input: GeneratedDocsInput): GeneratedDocView | null {
+  const summary = generatedDocList(input).find((entry) => entry.docId === docId)
   if (summary === undefined) return null
 
   if (summary.kind === 'plan') return planDocument(summary, input)

@@ -44,7 +44,7 @@ import {
   type TopicView,
 } from '../../../src/protocol/index.ts'
 import { dagLayout, effectiveRunParams, taskEstimateMinutes, taskPredecessors, type TaskObservation } from '../../../src/core/index.ts'
-import { openCoworkPanel, openWorkItem } from '../host/host-sim.ts'
+import { openCoworkPanel, openDocument } from '../host/host-sim.ts'
 import { patchOverlay, type NodeDiff, type PatchOverlay } from './patch-preview.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
@@ -749,12 +749,12 @@ function DagLegend({ compact }: { readonly compact: boolean }): ReactElement {
 interface DagSummaryProps {
   readonly current: TaskObservation
   readonly topic: TopicView | null
-  readonly workItem: string | null
+  readonly doc: string | null
   readonly mergeQueueIndex: number
   readonly now: IsoTime
 }
 
-function DagSummary({ current, topic, workItem, mergeQueueIndex, now }: DagSummaryProps): ReactElement {
+function DagSummary({ current, topic, doc, mergeQueueIndex, now }: DagSummaryProps): ReactElement {
   return (
     <div className="cwl-dag-summary" data-testid="dag-summary" aria-label="选中任务">
       <span className="cwl-dag-summary-title">{current.taskId} {current.title}</span>
@@ -774,12 +774,12 @@ function DagSummary({ current, topic, workItem, mergeQueueIndex, now }: DagSumma
         >
           打开会话
         </button>
-        {workItem === null ? null : (
+        {doc === null ? null : (
           <button
             type="button"
             className="cwl-dag-footer-link"
-            data-testid="dag-open-work-item"
-            onClick={() => openWorkItem(workItem, current.title)}
+            data-testid="dag-open-document"
+            onClick={() => openDocument(doc, current.title)}
           >
             契约（工作项）
           </button>
@@ -809,7 +809,7 @@ interface DagDetailProps {
   readonly preds: readonly string[]
   readonly succs: readonly string[]
   readonly pct: number | null
-  readonly workItem: string | null
+  readonly doc: string | null
   readonly inbox: InboxItem | null
   readonly task: Task | null
   readonly mergeQueueIndex: number
@@ -944,25 +944,25 @@ function DagDetailDeps({
 }
 
 function DagDetailFooter({
-  workItem,
+  doc,
   inbox,
   title,
   onFocusInbox,
 }: {
-  readonly workItem: string | null
+  readonly doc: string | null
   readonly inbox: InboxItem | null
   readonly title: string
   readonly onFocusInbox?: (itemId: string) => void
 }): ReactElement | null {
-  if (workItem === null && (inbox === null || onFocusInbox === undefined)) return null
+  if (doc === null && (inbox === null || onFocusInbox === undefined)) return null
   return (
     <div className="cwl-dag-footer-links">
-      {workItem === null ? null : (
+      {doc === null ? null : (
         <button
           type="button"
           className="cwl-dag-footer-link"
-          data-testid="dag-open-work-item"
-          onClick={() => openWorkItem(workItem, title)}
+          data-testid="dag-open-document"
+          onClick={() => openDocument(doc, title)}
         >
           契约（工作项）
         </button>
@@ -982,7 +982,7 @@ function DagDetailFooter({
 }
 
 function DagDetail(props: DagDetailProps): ReactElement {
-  const { current, display, diff, preds, succs, pct, workItem, inbox, task, mergeQueueIndex } = props
+  const { current, display, diff, preds, succs, pct, doc, inbox, task, mergeQueueIndex } = props
   const { now, utcOffset, subtitle, contextText, onSelect, onClose, onFocusInbox } = props
   return (
     <aside className="cwl-dag-detail-pane" data-testid="dag-detail" aria-label="选中任务">
@@ -1019,7 +1019,7 @@ function DagDetail(props: DagDetailProps): ReactElement {
           <span className="cwl-dag-kv-val">{current.attempts} 次</span>
         </div>
       </div>
-      <DagDetailFooter workItem={workItem} inbox={inbox} title={current.title} onFocusInbox={onFocusInbox} />
+      <DagDetailFooter doc={doc} inbox={inbox} title={current.title} onFocusInbox={onFocusInbox} />
     </aside>
   )
 }
@@ -1099,7 +1099,7 @@ function defaultActiveTaskId(
 
 interface DagCurrentDetail {
   readonly task: Task | null
-  readonly workItem: string | null
+  readonly doc: string | null
   readonly inbox: InboxItem | null
   readonly display: TaskListDisplay | null
   readonly topic: TopicView | null
@@ -1114,7 +1114,7 @@ interface DagCurrentDetail {
 
 const EMPTY_DETAIL: DagCurrentDetail = {
   task: null,
-  workItem: null,
+  doc: null,
   inbox: null,
   display: null,
   topic: null,
@@ -1149,7 +1149,7 @@ function currentDetailOf(
   const topic = topics.get(current.featureId) ?? null
   return {
     task,
-    workItem: task?.workItemId ?? null,
+    doc: task?.documentId ?? null,
     inbox,
     display: taskListDisplay(current.status, inbox),
     topic: topics.get(current.featureId) ?? null,
@@ -1405,7 +1405,7 @@ function DagSidePanel(props: DagSidePanelProps): ReactElement {
       <DagSummary
         current={current}
         topic={detail.topic}
-        workItem={detail.workItem}
+        doc={detail.doc}
         mergeQueueIndex={detail.mergeQueueIndex}
         now={now}
       />
@@ -1421,7 +1421,7 @@ function DagSidePanel(props: DagSidePanelProps): ReactElement {
       preds={detail.preds}
       succs={detail.succs}
       pct={detail.pct}
-      workItem={detail.workItem}
+      doc={detail.doc}
       inbox={detail.inbox}
       task={detail.task}
       mergeQueueIndex={detail.mergeQueueIndex}

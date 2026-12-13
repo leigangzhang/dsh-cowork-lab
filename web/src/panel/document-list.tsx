@@ -1,36 +1,36 @@
 /**
  * 右侧 Cowork 面板「工作项」标签（P6 补充，T-0045）：工作项列表。
  *
- * - 数据：live.workItemViews() + 本地投影里的任务（标题、状态），阶段由核心 workItemStage 算；
+ * - 数据：live.documentViews() + 本地投影里的任务（标题、状态），阶段由核心 documentStage 算；
  *   收到任意项目事件后按 seq 重读。
  * - 阶段 Chip：全部 / 待确认 / 需反馈 / 进行中（带计数）；右侧搜索图标展开后按标题过滤。
  * - 分组顺序：待确认、需反馈、进行中；已完成收成底部一条虚线框，点开展开。
  * - 行：种类徽标、标题、副标题（任务 · taskId · 批注 N）、相对时间；点行在右侧栏开标签（同一 id 不重开）。
  */
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from 'react'
-import type { IsoTime, Task, WorkItemKind, WorkItemStage, WorkItemView } from '../../../src/protocol/index.ts'
-import { workItemStage, type Projection } from '../../../src/core/index.ts'
-import { openWorkItem, sidebarRightTabs, workItemTabId } from '../host/host-sim.ts'
+import type { IsoTime, Task, DocumentKind, DocumentStage, DocumentView } from '../../../src/protocol/index.ts'
+import { documentStage, type Projection } from '../../../src/core/index.ts'
+import { openDocument, sidebarRightTabs, documentTabId } from '../host/host-sim.ts'
 import { Button } from '../shared/ui/button.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { Input } from '../shared/ui/field.tsx'
 import type { LiveCore } from './live.ts'
 
-export interface WorkItemSummary {
-  readonly view: WorkItemView
-  readonly stage: WorkItemStage
+export interface DocumentSummary {
+  readonly view: DocumentView
+  readonly stage: DocumentStage
   readonly task: Task | null
   readonly openThreads: number
 }
 
 /** 种类徽标：markdown MD、diagram 图、canvas 画。宿主标签的小图标也用它。 */
-export const KIND_BADGE: Readonly<Record<WorkItemKind, string>> = {
+export const KIND_BADGE: Readonly<Record<DocumentKind, string>> = {
   markdown: 'MD',
   diagram: '图',
   canvas: '画',
 }
 
-export function KindBadge({ kind, small = false }: { readonly kind: WorkItemKind; readonly small?: boolean }): ReactElement {
+export function KindBadge({ kind, small = false }: { readonly kind: DocumentKind; readonly small?: boolean }): ReactElement {
   return (
     <span className="cwl-wil-kind" data-kind={kind} data-size={small ? 'small' : undefined} aria-hidden="true">
       {KIND_BADGE[kind]}
@@ -39,16 +39,16 @@ export function KindBadge({ kind, small = false }: { readonly kind: WorkItemKind
 }
 
 /** 待确认 + 需反馈：宿主 Cowork 标签上的计数徽标。 */
-export function attentionCount(summaries: readonly WorkItemSummary[]): number {
+export function attentionCount(summaries: readonly DocumentSummary[]): number {
   return summaries.filter((entry) => entry.stage === 'confirm' || entry.stage === 'feedback').length
 }
 
 /** 全部工作项的摘要；live 为 null 时是空表。 */
-export function useWorkItemSummaries(
+export function useDocumentSummaries(
   live: LiveCore | null,
   projection: Projection,
-): readonly WorkItemSummary[] | null {
-  const [views, setViews] = useState<readonly WorkItemView[] | null>(null)
+): readonly DocumentSummary[] | null {
+  const [views, setViews] = useState<readonly DocumentView[] | null>(null)
   const seq = projection.seq
   useEffect(() => {
     if (live === null) {
@@ -56,7 +56,7 @@ export function useWorkItemSummaries(
       return undefined
     }
     let alive = true
-    void live.workItemViews().then(
+    void live.documentViews().then(
       (loaded) => {
         if (alive) setViews(loaded)
       },
@@ -76,7 +76,7 @@ export function useWorkItemSummaries(
       return {
         view,
         task,
-        stage: workItemStage(view, task?.status ?? null),
+        stage: documentStage(view, task?.status ?? null),
         openThreads: view.threads.filter((thread) => !thread.resolved).length,
       }
     })
@@ -92,7 +92,7 @@ const STAGE_FILTERS = [
 type StageFilter = (typeof STAGE_FILTERS)[number]['id']
 
 const GROUPS = STAGE_FILTERS.filter((entry) => entry.id !== 'all') as ReadonlyArray<{
-  readonly id: Exclude<WorkItemStage, 'done'>
+  readonly id: Exclude<DocumentStage, 'done'>
   readonly label: string
 }>
 
@@ -105,19 +105,19 @@ export function relativeTime(at: IsoTime, now: IsoTime): string {
   return `${Math.floor(hours / 24)} 天`
 }
 
-function subtitle(entry: WorkItemSummary): string {
+function subtitle(entry: DocumentSummary): string {
   const parts = entry.task === null ? ['手动打开'] : [entry.task.title, entry.task.taskId]
   if (entry.openThreads > 0) parts.push(`批注 ${entry.openThreads}`)
   return parts.join(' · ')
 }
 
-function filterByTitle(entries: readonly WorkItemSummary[], query: string): readonly WorkItemSummary[] {
+function filterByTitle(entries: readonly DocumentSummary[], query: string): readonly DocumentSummary[] {
   const needle = query.trim().toLowerCase()
   if (needle === '') return entries
   return entries.filter((entry) => entry.view.item.title.toLowerCase().includes(needle))
 }
 
-function countStages(entries: readonly WorkItemSummary[]): ReadonlyMap<string, number> {
+function countStages(entries: readonly DocumentSummary[]): ReadonlyMap<string, number> {
   const counts = new Map<string, number>([['all', entries.length]])
   for (const entry of entries) counts.set(entry.stage, (counts.get(entry.stage) ?? 0) + 1)
   return counts
@@ -137,7 +137,7 @@ function StageChips(props: StageChipsProps): ReactElement {
           key={entry.id}
           variant="ghost"
           className="cwl-studio-chip"
-          testId={`work-item-filter-${entry.id}`}
+          testId={`document-filter-${entry.id}`}
           ariaPressed={props.filter === entry.id}
           onClick={() => props.onFilter(entry.id)}
         >
@@ -159,7 +159,7 @@ function SearchButton(props: SearchButtonProps): ReactElement {
     <Button
       variant="ghost"
       className="cwl-btn cwl-wil-search-btn"
-      testId="work-item-search-toggle"
+      testId="document-search-toggle"
       ariaLabel="搜索工作项"
       ariaPressed={props.open}
       onClick={props.onToggle}
@@ -183,7 +183,7 @@ function SearchBar(props: SearchBarProps): ReactElement | null {
   return (
     <Input
       className="cwl-input cwl-wil-search"
-      testId="work-item-search"
+      testId="document-search"
       label="按标题过滤"
       placeholder="按标题过滤"
       type="search"
@@ -193,29 +193,29 @@ function SearchBar(props: SearchBarProps): ReactElement | null {
   )
 }
 
-interface WorkItemRowProps {
-  readonly entry: WorkItemSummary
+interface DocumentRowProps {
+  readonly entry: DocumentSummary
   readonly now: IsoTime
   readonly openIds: ReadonlySet<string>
 }
 
-function WorkItemRow(props: WorkItemRowProps): ReactElement {
+function DocumentRow(props: DocumentRowProps): ReactElement {
   const { item } = props.entry.view
-  const tabId = workItemTabId(item.workItemId)
+  const tabId = documentTabId(item.documentId)
   return (
     <li>
       <button
         type="button"
         className="cwl-wil-row"
-        data-testid={`work-item-row-${item.workItemId}`}
+        data-testid={`document-row-${item.documentId}`}
         data-stage={props.entry.stage}
         data-open={props.openIds.has(tabId) ? 'true' : undefined}
-        onClick={() => openWorkItem(item.workItemId, item.title)}
+        onClick={() => openDocument(item.documentId, item.title)}
       >
         <KindBadge kind={item.kind} />
         <span className="cwl-wil-text">
           <span className="cwl-wil-title">{item.title}</span>
-          <span className="cwl-wil-sub" data-testid={`work-item-row-sub-${item.workItemId}`}>{subtitle(props.entry)}</span>
+          <span className="cwl-wil-sub" data-testid={`document-row-sub-${item.documentId}`}>{subtitle(props.entry)}</span>
         </span>
         <span className="cwl-wil-time">{relativeTime(item.updatedAt, props.now)}</span>
       </button>
@@ -223,28 +223,28 @@ function WorkItemRow(props: WorkItemRowProps): ReactElement {
   )
 }
 
-interface WorkItemGroupsProps {
+interface DocumentGroupsProps {
   readonly filter: StageFilter
-  readonly entries: readonly WorkItemSummary[]
+  readonly entries: readonly DocumentSummary[]
   readonly now: IsoTime
   readonly openIds: ReadonlySet<string>
 }
 
-function WorkItemGroups(props: WorkItemGroupsProps): ReactElement {
+function DocumentGroups(props: DocumentGroupsProps): ReactElement {
   return (
     <>
       {GROUPS.filter((group) => props.filter === 'all' || props.filter === group.id).map((group) => {
         const rows = props.entries.filter((entry) => entry.stage === group.id)
         if (rows.length === 0) return null
         return (
-          <section key={group.id} className="cwl-wil-group" data-testid={`work-item-group-${group.id}`}>
+          <section key={group.id} className="cwl-wil-group" data-testid={`document-group-${group.id}`}>
             <h3 className="cwl-wil-group-head">
               <span>{group.label}</span>
               <span className="cwl-wil-group-count">{rows.length}</span>
             </h3>
             <ul className="cwl-wil-rows">
               {rows.map((entry) => (
-                <WorkItemRow key={entry.view.item.workItemId} entry={entry} now={props.now} openIds={props.openIds} />
+                <DocumentRow key={entry.view.item.documentId} entry={entry} now={props.now} openIds={props.openIds} />
               ))}
             </ul>
           </section>
@@ -256,7 +256,7 @@ function WorkItemGroups(props: WorkItemGroupsProps): ReactElement {
 
 interface DoneGroupProps {
   readonly filter: StageFilter
-  readonly entries: readonly WorkItemSummary[]
+  readonly entries: readonly DocumentSummary[]
   readonly open: boolean
   readonly now: IsoTime
   readonly openIds: ReadonlySet<string>
@@ -268,11 +268,11 @@ function DoneGroup(props: DoneGroupProps): ReactElement | null {
   const done = props.entries.filter((entry) => entry.stage === 'done')
   if (done.length === 0) return null
   return (
-    <section className="cwl-wil-group" data-testid="work-item-group-done">
+    <section className="cwl-wil-group" data-testid="document-group-done">
       <button
         type="button"
         className="cwl-wil-done"
-        data-testid="work-item-done-toggle"
+        data-testid="document-done-toggle"
         aria-expanded={props.open}
         onClick={props.onToggle}
       >
@@ -286,7 +286,7 @@ function DoneGroup(props: DoneGroupProps): ReactElement | null {
       {props.open ? (
         <ul className="cwl-wil-rows">
           {done.map((entry) => (
-            <WorkItemRow key={entry.view.item.workItemId} entry={entry} now={props.now} openIds={props.openIds} />
+            <DocumentRow key={entry.view.item.documentId} entry={entry} now={props.now} openIds={props.openIds} />
           ))}
         </ul>
       ) : null}
@@ -295,16 +295,16 @@ function DoneGroup(props: DoneGroupProps): ReactElement | null {
 }
 
 interface NoMatchesProps {
-  readonly summaries: readonly WorkItemSummary[] | null
-  readonly matched: readonly WorkItemSummary[]
+  readonly summaries: readonly DocumentSummary[] | null
+  readonly matched: readonly DocumentSummary[]
 }
 
 function NoMatches(props: NoMatchesProps): ReactElement | null {
   if (props.summaries === null || props.matched.length > 0) return null
-  return <p className="cwl-wil-none" data-testid="work-item-none">没有匹配的工作项。</p>
+  return <p className="cwl-wil-none" data-testid="document-none">没有匹配的工作项。</p>
 }
 
-export function WorkItemList({
+export function DocumentList({
   live,
   projection,
   emptyText,
@@ -313,7 +313,7 @@ export function WorkItemList({
   readonly projection: Projection
   readonly emptyText: string
 }): ReactElement {
-  const summaries = useWorkItemSummaries(live, projection)
+  const summaries = useDocumentSummaries(live, projection)
   const tabs = useSyncExternalStore(sidebarRightTabs.subscribe, sidebarRightTabs.getSnapshot)
   const [filter, setFilter] = useState<StageFilter>('all')
   const [searchOpen, setSearchOpen] = useState(false)
@@ -335,7 +335,7 @@ export function WorkItemList({
   }
 
   return (
-    <div className="cwl-wil" data-testid="work-item-list" data-loaded={summaries === null ? 'false' : 'true'}>
+    <div className="cwl-wil" data-testid="document-list" data-loaded={summaries === null ? 'false' : 'true'}>
       <div className="cwl-wil-bar">
         <StageChips filter={filter} counts={counts} onFilter={setFilter} />
         <SearchButton
@@ -349,7 +349,7 @@ export function WorkItemList({
       <SearchBar open={searchOpen} query={query} onQuery={setQuery} />
 
       <div className="cwl-wil-groups">
-        <WorkItemGroups filter={filter} entries={matched} now={now} openIds={openIds} />
+        <DocumentGroups filter={filter} entries={matched} now={now} openIds={openIds} />
         <DoneGroup
           filter={filter}
           entries={matched}

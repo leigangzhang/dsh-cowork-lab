@@ -2,7 +2,7 @@
  * 工作项列表（T-0045）与宿主标签图标 / 徽标的样式。颜色只用 var(--cwk-*)；字重 ≤ 500；圆角只用 --cwk-radius-*。
  * 阶段 Chip 复用工作室的 .cwl-studio-chip。
  */
-export const WORK_ITEM_LIST_CSS = `
+export const DOCUMENT_LIST_CSS = `
 .cwl-panel-body:has(> .cwl-wil) { padding: 0; display: flex; }
 .cwl-wil { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .cwl-wil-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 6px; }
