@@ -328,7 +328,8 @@ function foldPlanPolicyChangedEvent(state: FoldState, event: PlanPolicyChangedEv
   })
 }
 
-function foldPlanMetadataEvent(state: FoldState, event: PlanMetadataEvent): void {
+/* 下面按族折叠的函数返回类型为 true：漏掉一个事件类型时函数会走到末尾，编译报错。 */
+function foldPlanMetadataEvent(state: FoldState, event: PlanMetadataEvent): true {
   switch (event.type) {
     case 'plan.status_changed': {
       const current = requirePlan(state.plans, event.seq, event.payload.planId)
@@ -341,14 +342,14 @@ function foldPlanMetadataEvent(state: FoldState, event: PlanMetadataEvent): void
         rev: event.payload.rev,
         updatedAt: event.at,
       })
-      break
+      return true
     }
     case 'plan.patched':
       foldPlanPatchedEvent(state, event)
-      break
+      return true
     case 'plan.policy_changed':
       foldPlanPolicyChangedEvent(state, event)
-      break
+      return true
     case 'plan.deadline_changed': {
       const current = requirePlan(state.plans, event.seq, event.payload.planId)
       state.plans.set(event.payload.planId, {
@@ -357,7 +358,7 @@ function foldPlanMetadataEvent(state: FoldState, event: PlanMetadataEvent): void
         deadline: event.payload.deadline,
         updatedAt: event.at,
       })
-      break
+      return true
     }
     case 'plan.run_params_changed': {
       const current = requirePlan(state.plans, event.seq, event.payload.planId)
@@ -368,14 +369,12 @@ function foldPlanMetadataEvent(state: FoldState, event: PlanMetadataEvent): void
         autonomy: event.payload.runParams.autonomy ?? current.autonomy,
         updatedAt: event.at,
       })
-      break
+      return true
     }
-    default:
-      unknownEvent(event)
   }
 }
 
-function foldPlanProposalEvent(state: FoldState, event: PlanProposalEvent): void {
+function foldPlanProposalEvent(state: FoldState, event: PlanProposalEvent): true {
   switch (event.type) {
     case 'plan.patch_proposed': {
       const proposal = event.payload.proposal
@@ -384,7 +383,7 @@ function foldPlanProposalEvent(state: FoldState, event: PlanProposalEvent): void
         throw new ProjectionError(event.seq, `补丁提案已存在：${proposal.proposalId}`)
       }
       state.proposals.set(proposal.proposalId, proposal)
-      break
+      return true
     }
     case 'plan.patch_resolved': {
       const current = state.proposals.get(event.payload.proposalId)
@@ -393,19 +392,17 @@ function foldPlanProposalEvent(state: FoldState, event: PlanProposalEvent): void
         throw new ProjectionError(event.seq, `补丁提案已结束：${event.payload.proposalId}`)
       }
       state.proposals.set(current.proposalId, { ...current, status: event.payload.status, resolvedAt: event.at })
-      break
+      return true
     }
-    default:
-      unknownEvent(event)
   }
 }
 
-function foldTaskAndFeatureEvent(state: FoldState, event: TaskAndFeatureEvent): void {
+function foldTaskAndFeatureEvent(state: FoldState, event: TaskAndFeatureEvent): true {
   switch (event.type) {
     case 'feature.topic_bound': {
       const current = requireFeature(state.features, event.seq, event.payload.featureId)
       state.features.set(event.payload.featureId, { ...current, topicId: event.payload.topicId })
-      break
+      return true
     }
     case 'task.status_changed': {
       const current = requireTask(state.tasks, event.seq, event.payload.taskId)
@@ -421,10 +418,8 @@ function foldTaskAndFeatureEvent(state: FoldState, event: TaskAndFeatureEvent): 
         readySince: event.payload.to === 'ready' ? event.at : event.payload.to === 'pending' ? null : current.readySince,
         attempts: event.payload.to === 'dispatched' ? current.attempts + 1 : current.attempts,
       })
-      break
+      return true
     }
-    default:
-      unknownEvent(event)
   }
 }
 
@@ -446,14 +441,14 @@ function foldAssignmentProgressEvent(state: FoldState, event: AssignmentProgress
   })
 }
 
-function foldAssignmentEvent(state: FoldState, event: AssignmentEvent): void {
+function foldAssignmentEvent(state: FoldState, event: AssignmentEvent): true {
   switch (event.type) {
     case 'assignment.reserved': {
       if (state.assignments.has(event.payload.assignment.assignmentId)) {
         throw new ProjectionError(event.seq, `指派已存在：${event.payload.assignment.assignmentId}`)
       }
       state.assignments.set(event.payload.assignment.assignmentId, event.payload.assignment)
-      break
+      return true
     }
     case 'assignment.dispatched': {
       const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
@@ -468,32 +463,30 @@ function foldAssignmentEvent(state: FoldState, event: AssignmentEvent): void {
         dispatchedAt: event.at,
         tokensAtStart: event.payload.sessionTokens ?? current.tokensAtStart,
       })
-      break
+      return true
     }
     case 'assignment.progress':
       foldAssignmentProgressEvent(state, event)
-      break
+      return true
     case 'assignment.released': {
       const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
       if (current.state === 'released') {
         throw new ProjectionError(event.seq, '指派已经释放')
       }
       state.assignments.set(event.payload.assignmentId, { ...current, state: 'released', releasedAt: event.at })
-      break
+      return true
     }
-    default:
-      unknownEvent(event)
   }
 }
 
-function foldInboxEvent(state: FoldState, event: InboxEvent): void {
+function foldInboxEvent(state: FoldState, event: InboxEvent): true {
   switch (event.type) {
     case 'inbox.item_added': {
       if (state.inbox.has(event.payload.item.itemId)) {
         throw new ProjectionError(event.seq, `收件箱条目已存在：${event.payload.item.itemId}`)
       }
       state.inbox.set(event.payload.item.itemId, event.payload.item)
-      break
+      return true
     }
     case 'inbox.item_resolved': {
       const current = requireInboxItem(state.inbox, event.seq, event.payload.itemId)
@@ -509,33 +502,29 @@ function foldInboxEvent(state: FoldState, event: InboxEvent): void {
           ? { actionId: resolution, note: null }
           : { actionId: resolution.slice(0, split), note: resolution.slice(split + 1) },
       })
-      break
+      return true
     }
-    default:
-      unknownEvent(event)
   }
 }
 
-function foldMiscEvent(state: FoldState, event: MiscEvent): void {
+function foldMiscEvent(state: FoldState, event: MiscEvent): true {
   switch (event.type) {
     case 'host.suspended':
       if (Date.parse(event.payload.to) > Date.parse(event.payload.from)) {
         state.suspensions.push({ from: event.payload.from, to: event.payload.to })
       }
-      break
+      return true
     case 'document.created': {
       const taskId = event.payload.item.taskId
       const task = taskId === null ? undefined : state.tasks.get(taskId)
       if (task !== undefined && task.documentId === null) {
         state.tasks.set(task.taskId, { ...task, documentId: event.payload.item.documentId })
       }
-      break
+      return true
     }
     case 'project.run_params_changed':
       state.projectRunParams = event.payload.runParams
-      break
-    default:
-      unknownEvent(event)
+      return true
   }
 }
 
