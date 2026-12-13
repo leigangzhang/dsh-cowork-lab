@@ -1686,24 +1686,26 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
         },
       },
     )
-    await orchestrator.recordReview('T4', 'pass', '评审通过，等导出 API 合并后再合')
-    const t4Snapshot = await store.snapshot()
-    const t4Task = t4Snapshot.tasks.get('T4')
-    const t4Feature = t4Task === undefined ? undefined : t4Snapshot.features.get(t4Task.featureId)
-    if (t4Task === undefined || t4Feature === undefined) throw new Error('design 19:15 T4 不在快照里')
-    mergeHost.conflicts.set('conflict-t4', ['src/store/schema.ts'])
-    const t4Blocked = await mergeFlow.merge({
-      task: t4Task,
-      feature: t4Feature,
-      head: 'conflict-t4',
-      changedPaths: ['web/src/export/button.tsx'],
-      gates: [{ command: 'npm run check', exitCode: 0 }],
-      requiredGates: [],
-      review: { head: 'conflict-t4', verdict: 'pass' },
-      otherFeatures: [],
-      inFlight: [],
-    })
-    if (t4Blocked.status !== 'conflict') throw new Error(`design 19:15 T4 未被合并冲突置为 blocked：${t4Blocked.status}`)
+    if (!studioScene) {
+      await orchestrator.recordReview('T4', 'pass', '评审通过，等导出 API 合并后再合')
+      const t4Snapshot = await store.snapshot()
+      const t4Task = t4Snapshot.tasks.get('T4')
+      const t4Feature = t4Task === undefined ? undefined : t4Snapshot.features.get(t4Task.featureId)
+      if (t4Task === undefined || t4Feature === undefined) throw new Error('design 19:15 T4 不在快照里')
+      mergeHost.conflicts.set('conflict-t4', ['src/store/schema.ts'])
+      const t4Blocked = await mergeFlow.merge({
+        task: t4Task,
+        feature: t4Feature,
+        head: 'conflict-t4',
+        changedPaths: ['web/src/export/button.tsx'],
+        gates: [{ command: 'npm run check', exitCode: 0 }],
+        requiredGates: [],
+        review: { head: 'conflict-t4', verdict: 'pass' },
+        otherFeatures: [],
+        inFlight: [],
+      })
+      if (t4Blocked.status !== 'conflict') throw new Error(`design 19:15 T4 未被合并冲突置为 blocked：${t4Blocked.status}`)
+    }
 
     // 19:21 决策 D2：schema.ts 冲突按排序处理（Studio.dc.html 画板只有 D1 一条决策记录）
     if (!studioScene) {
@@ -1728,9 +1730,10 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       }
     }
 
-    // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文）
-    ports.clock.set(atLocal(19, 23))
-    updateSession(t2.sessionId, { running: true, totalTokens: 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: atLocal(19, 23) })
+    // 19:23 T2 交付并通过独立评审 → merge_ready（合并中，1 分钟前，46% 上下文；Studio 画板时刻为 19:18）
+    const t2ReviewAt = studioScene ? atLocal(19, 18) : atLocal(19, 23)
+    ports.clock.set(t2ReviewAt)
+    updateSession(t2.sessionId, { running: true, totalTokens: 380_000, contextTokens: 161_000, contextWindow: 350_000, lastEventAt: t2ReviewAt })
     await orchestrator.taskReport(
       { topicId: t2.topicId, sessionId: t2.sessionId },
       {

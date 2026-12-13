@@ -729,9 +729,15 @@ export function ArtifactStudio({
                         variant="ghost"
                         className="cwl-studio-action"
                         testId={`studio-source-${entry.entryId}`}
-                        onClick={() => openEntry(entry)}
+                        onClick={() => {
+                          if (entry.subtype === '评审' && entry.sessionId !== null) {
+                            openCoworkPanel('topics')
+                          } else {
+                            openEntry(entry)
+                          }
+                        }}
                       >
-                        {entry.target.kind === 'plan' ? '打开计划' : '打开来源'}
+                        {entry.subtype === '评审' ? '打开来源' : entry.target.kind === 'plan' ? '打开计划' : '打开来源'}
                       </Button>
                     ) : null}
                     {entry.category === 'decision' ? (

@@ -180,7 +180,7 @@ export const ARTIFACT_STUDIO_CSS = `
   font-size: 11px; font-weight: 400; white-space: nowrap;
 }
 .cwl-studio-card-meta .cwl-chip[data-tone="accent"] { background: var(--cwk-accentSoft); color: var(--cwl-selected-ink); }
-.cwl-studio-card-meta .cwl-chip[data-tone="warn"] { background: var(--cwk-warnSoft); color: var(--cwk-warn); }
+.cwl-studio-card-meta .cwl-chip[data-tone="warn"] { background: var(--cwk-warnSoft); color: var(--cwl-warn-ink); }
 .cwl-studio-card-meta .cwl-chip[data-tone="model"] { background: var(--cwl-model-soft); color: var(--cwl-model); }
 .cwl-studio-card-meta .cwl-chip[data-tone="ok"] { background: var(--cwk-successSoft); color: var(--cwk-success); }
 .cwl-studio-card-meta .cwl-chip[data-tone="neutral"] { background: var(--cwk-surfaceMuted); color: var(--cwk-muted); }
