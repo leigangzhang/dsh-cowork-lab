@@ -238,12 +238,15 @@ function writesInbox(finding: WatchdogFinding, task: Task): boolean {
   return false
 }
 
+const ALERT_LABELS: Readonly<Partial<Record<WatchdogFinding['kind'], string>>> = {
+  approval_pending: '审批挂起',
+  overrun: '超时',
+}
+
 function inboxLabel(finding: WatchdogFinding): string {
   if (finding.action === 'mark_suspect') return '疑似停滞'
   if (finding.action === 'reclaim') return '会话丢失'
-  if (finding.kind === 'approval_pending') return '审批挂起'
-  if (finding.kind === 'overrun') return '超时'
-  return '告警'
+  return ALERT_LABELS[finding.kind] ?? '告警'
 }
 
 function inboxActions(finding: WatchdogFinding): readonly InboxAction[] {

@@ -213,13 +213,9 @@ export function suggestionSegments(text: string, revision: number, suggestions: 
   }
 
   const segments: SuggestionSegment[] = []
+  // 每段未被建议覆盖的原文都紧跟在 delete / insert 段之后（或位于开头），不会与已有 text 段相邻。
   const pushText = (value: string): void => {
     if (value === '') return
-    const last = segments[segments.length - 1]
-    if (last !== undefined && last.kind === 'text') {
-      segments[segments.length - 1] = { kind: 'text', text: last.text + value }
-      return
-    }
     segments.push({ kind: 'text', text: value })
   }
 
