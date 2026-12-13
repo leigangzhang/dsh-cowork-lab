@@ -263,3 +263,26 @@ test('阅读态：文档目录可展开收起；批注按钮是批注栏唯一�
   await expect(page.getByTestId('annotation-gutter')).toHaveCount(0)
   await expect(page.getByTestId('annotation-resolved-toggle')).toHaveCount(0)
 })
+
+test('批注附件：选图和粘贴文件后发表，卡片里能看大图', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  await selectText(page, '窄面板')
+  await page.getByTestId('selection-comment').click()
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  await page.getByTestId('annotation-draft-file').setInputFiles({ name: '截图.png', mimeType: 'image/png', buffer: png })
+  await expect(page.getByTestId('annotation-draft-pending')).toHaveCount(1)
+  await page.getByTestId('annotation-draft-input').evaluate((input) => {
+    const data = new DataTransfer()
+    data.items.add(new File(['a,b'], '数据.csv', { type: 'text/csv' }))
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByTestId('annotation-draft-pending')).toHaveCount(2)
+  // 只带附件、不写字也能发表。
+  await page.getByTestId('annotation-draft-save').click()
+  await expect(page.getByTestId('annotation-draft')).toHaveCount(0)
+  const list = page.getByTestId('comment-attachments')
+  await expect(list.getByRole('link', { name: /数据\.csv/ })).toHaveAttribute('download', '数据.csv')
+  await list.getByRole('button', { name: '查看图片 截图.png' }).click()
+  await expect(page.getByRole('dialog', { name: '截图.png' })).toBeVisible()
+})

@@ -11,7 +11,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactElement,
 } from 'react'
 import { relocateAnchor } from '../../../src/core/index.ts'
@@ -20,6 +19,8 @@ import { MarkdownText, type MarkdownHighlight } from '../host/markdown-text.tsx'
 import { blockRange, layoutCards, type CardSlot } from './annotation-map.ts'
 import { blockSource } from './block-edit.ts'
 import { BlockEditor } from './block-editor.tsx'
+import { AttachmentList } from './comment-attachments.tsx'
+import { EditReplyBox } from './edit-reply-box.tsx'
 import { formatClock } from './plan-view-data.ts'
 import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
 
@@ -116,7 +117,6 @@ export function EditableDocument({
   const [selectedHeading, setSelectedHeading] = useState<number | null>(null)
   const [activeCardId, setActiveCardId] = useState<string | null>(null)
   const [showAllThreads, setShowAllThreads] = useState(false)
-  const [replyDrafts, setReplyDrafts] = useState<Readonly<Record<string, string>>>({})
   const [busyCard, setBusyCard] = useState<string | null>(null)
   const [cardError, setCardError] = useState<string | null>(null)
 
@@ -246,11 +246,19 @@ export function EditableDocument({
   useLayoutEffect(() => {
     if (!wide || !showThreads) return
     const next = new Map<string, number>()
-    for (const [id, el] of cardEls.current) next.set(id, el.offsetHeight)
+    for (const [id, el] of cardEls.current) {
+      next.set(id, el.offsetHeight)
+      resizeRef.current ??= new ResizeObserver(() => setResized((value) => value + 1))
+      resizeRef.current.observe(el)
+    }
     setCardHeights((prev) => (
       prev.size === next.size && [...next].every(([id, h]) => prev.get(id) === h) ? prev : next
     ))
   })
+
+  // 回复框里加了附件会让卡片变高，要重新量。
+  const [, setResized] = useState(0)
+  const resizeRef = useRef<ResizeObserver | null>(null)
 
   const cardTops = useMemo(() => {
     const slots: CardSlot[] = cards.map((card) => ({
@@ -298,21 +306,6 @@ export function EditableDocument({
         setCardError(workItemErrorText(reason))
       },
     )
-  }
-
-  const submitReply = (threadId: string): void => {
-    const body = (replyDrafts[threadId] ?? '').trim()
-    if (actions === null || body === '') return
-    runCardAction(threadId, () => actions.reply(threadId, body).then(() => {
-      setReplyDrafts((prev) => ({ ...prev, [threadId]: '' }))
-    }))
-  }
-
-  const onReplyKeyDown = (threadId: string, event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault()
-      submitReply(threadId)
-    }
   }
 
   const jumpToHeading = (lineStart: number): void => {
@@ -475,7 +468,7 @@ export function EditableDocument({
                             </button>
                           </span>
                         </div>
-                        <div className="cwl-edit-card-body">{first.body}</div>
+                        <div className="cwl-edit-card-body">{first.body}<AttachmentList items={first.attachments} /></div>
                       </>
                     ) : null}
                     {rest.map((comment) => (
@@ -485,19 +478,14 @@ export function EditableDocument({
                           <span className="cwl-edit-card-author">{authorLabel(comment.author, topicName)}</span>
                           <span className="cwl-edit-card-time">{formatClock(comment.createdAt, utcOffsetMinutes)}</span>
                         </div>
-                        <div className="cwl-edit-card-body">{comment.body}</div>
+                        <div className="cwl-edit-card-body">{comment.body}<AttachmentList items={comment.attachments} /></div>
                       </div>
                     ))}
-                    <input
-                      type="text"
-                      className="cwl-edit-reply-input"
-                      placeholder="让主题修改，或回复…"
-                      aria-label="回复批注"
+                    <EditReplyBox
                       disabled={actions === null || busyCard !== null}
-                      value={replyDrafts[thread.threadId] ?? ''}
-                      onClick={(event) => event.stopPropagation()}
-                      onChange={(event) => setReplyDrafts((prev) => ({ ...prev, [thread.threadId]: event.target.value }))}
-                      onKeyDown={(event) => onReplyKeyDown(thread.threadId, event)}
+                      onSend={(body, attachments, done) => {
+                        if (actions !== null) runCardAction(thread.threadId, () => actions.reply(thread.threadId, body, attachments).then(done))
+                      }}
                     />
                   </div>
                 )

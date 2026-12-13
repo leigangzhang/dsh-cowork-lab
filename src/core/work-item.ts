@@ -27,6 +27,8 @@
  *    事件 annotation.added（actor = author），thread = { threadId: newThreadId(), workItemId, anchor: 重定位后的锚点,
  *    anchorStatus: 'exact', comments: [{ commentId: newCommentId(), author, body: 去首尾空白, createdAt: now }],
  *    resolved: false, askedAt: null, askedSessionId: null, createdAt: now }。返回 { threadId }。
+ *  - 附件（1.12.0）：addAnnotation、addElementAnnotation、reply 可带 attachments；超过个数或大小、名字为空、地址不是
+ *    data: / http(s): / 站内路径 → bad_attachment。有附件时正文可以为空。attachmentId = `<commentId>-<序号从 1>`。
  *  - reply({ threadId, body, author })：unknown_thread；empty_body。事件 annotation.replied（actor = author）。返回 { commentId }。
  *  - resolveThread({ threadId, resolved })：unknown_thread。事件 annotation.resolved（actor 'user'）。
  *  - askTopic({ threadId })：unknown_thread；sessionId = await deps.resolveSession(工作项)，null → no_session。
@@ -112,8 +114,14 @@
  *    title = `<源 title>（画布）`；planId、taskId 取源工作项；kind 'canvas'；text = serializeCanvasScene(解析结果)；
  *    revision 1；createdAt = updatedAt = now。事件 workitem.created（actor 'user'）。返回 { workItemId }。
  */
+import {
+  COMMENT_ATTACHMENT_MAX_BYTES,
+  COMMENT_ATTACHMENT_MAX_COUNT,
+} from '../protocol/index.ts'
 import type {
   AnnotationComment,
+  IsoTime,
+  CommentAttachmentInput,
   AnnotationThread,
   DomainEvent,
   ElementAnchor,
@@ -418,6 +426,7 @@ export const WORK_ITEM_ERROR_CODES = [
   'invalid_element',
   'duplicate_element',
   'stale_element',
+  'bad_attachment',
 ] as const
 export type WorkItemErrorCode = (typeof WORK_ITEM_ERROR_CODES)[number]
 
@@ -446,8 +455,14 @@ export interface WorkItemCommands {
     readonly anchor: TextAnchor
     readonly body: string
     readonly author: WorkItemAuthor
+    readonly attachments?: readonly CommentAttachmentInput[]
   }): Promise<{ readonly threadId: string }>
-  reply(input: { readonly threadId: string; readonly body: string; readonly author: WorkItemAuthor }): Promise<{ readonly commentId: string }>
+  reply(input: {
+    readonly threadId: string
+    readonly body: string
+    readonly author: WorkItemAuthor
+    readonly attachments?: readonly CommentAttachmentInput[]
+  }): Promise<{ readonly commentId: string }>
   resolveThread(input: { readonly threadId: string; readonly resolved: boolean }): Promise<void>
   askTopic(input: { readonly threadId: string }): Promise<{ readonly sessionId: SessionId }>
   propose(input: {
@@ -471,6 +486,7 @@ export interface WorkItemCommands {
     readonly element: ElementAnchor
     readonly body: string
     readonly author: WorkItemAuthor
+    readonly attachments?: readonly CommentAttachmentInput[]
   }): Promise<{ readonly threadId: string }>
   /** P6：画布按元素提建议。 */
   proposeElements(input: {
@@ -525,6 +541,37 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
     return thread
   }
 
+  type CommentInput = {
+    readonly body: string
+    readonly author: WorkItemAuthor
+    readonly attachments?: readonly CommentAttachmentInput[]
+  }
+
+  /** 正文与附件一起校验；放在版本、锚点检查之前，保持文件头写的顺序。 */
+  const checkComment = (input: CommentInput, emptyMessage: string): void => {
+    const attachments = input.attachments ?? []
+    if (input.body.trim() === '' && attachments.length === 0) throw new WorkItemError('empty_body', emptyMessage)
+    const bad = attachments.length > COMMENT_ATTACHMENT_MAX_COUNT || attachments.some((file) =>
+      file.name.trim() === ''
+      || !(file.size >= 0 && file.size <= COMMENT_ATTACHMENT_MAX_BYTES)
+      || !/^(data:|https?:\/\/|\/)/.test(file.url))
+    if (bad) throw new WorkItemError('bad_attachment', '附件超限或地址不被接受')
+  }
+
+  const newComment = (input: CommentInput, createdAt: IsoTime): AnnotationComment => {
+    const commentId = deps.newCommentId()
+    const attachments = input.attachments ?? []
+    return {
+      commentId,
+      author: input.author,
+      body: input.body.trim(),
+      createdAt,
+      ...(attachments.length === 0
+        ? {}
+        : { attachments: attachments.map((file, index) => ({ ...file, attachmentId: `${commentId}-${index + 1}` })) }),
+    }
+  }
+
   return {
     async addAnnotation(input) {
       const projection = await snapshot()
@@ -532,8 +579,7 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       if (item.kind === 'canvas') {
         throw new WorkItemError('wrong_kind', '画布工作项不能加文字批注')
       }
-      const body = input.body.trim()
-      if (body === '') throw new WorkItemError('empty_body', '批注正文不能为空')
+      checkComment(input, '批注正文不能为空')
       if (input.anchor.revision !== item.revision) {
         throw new WorkItemError(
           'stale_revision',
@@ -546,6 +592,7 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       }
 
       const now = ports.clock.now()
+      const comment = newComment(input, now)
       const threadId = deps.newThreadId()
       const thread: AnnotationThread = {
         threadId,
@@ -553,12 +600,7 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
         anchor: relocated.anchor,
         element: null,
         anchorStatus: 'exact',
-        comments: [{
-          commentId: deps.newCommentId(),
-          author: input.author,
-          body,
-          createdAt: now,
-        }],
+        comments: [comment],
         resolved: false,
         askedAt: null,
         askedSessionId: null,
@@ -571,16 +613,10 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
     async reply(input) {
       const projection = await snapshot()
       const thread = threadOrThrow(projection, input.threadId)
-      const body = input.body.trim()
-      if (body === '') throw new WorkItemError('empty_body', '回复正文不能为空')
 
+      checkComment(input, '回复正文不能为空')
       const now = ports.clock.now()
-      const comment: AnnotationComment = {
-        commentId: deps.newCommentId(),
-        author: input.author,
-        body,
-        createdAt: now,
-      }
+      const comment = newComment(input, now)
       await append([{
         at: now,
         projectId,
@@ -610,7 +646,9 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       const sessionId = await deps.resolveSession(item)
       if (sessionId === null) throw new WorkItemError('no_session', `工作项没有可投递的主题会话：${item.workItemId}`)
 
-      const lastBody = thread.comments.at(-1)?.body ?? ''
+      const last = thread.comments.at(-1)
+      const names = (last?.attachments ?? []).map((file) => file.name).join('、')
+      const lastBody = `${last?.body ?? ''}${names === '' ? '' : `（附件：${names}）`}`
       let text: string
       if (thread.anchor === null) {
         const element = thread.element
@@ -813,8 +851,7 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       if (item.kind === 'markdown') {
         throw new WorkItemError('wrong_kind', 'markdown 工作项不能加元素批注')
       }
-      const body = input.body.trim()
-      if (body === '') throw new WorkItemError('empty_body', '批注正文不能为空')
+      checkComment(input, '批注正文不能为空')
       if (input.element.revision !== item.revision) {
         throw new WorkItemError(
           'stale_revision',
@@ -852,6 +889,7 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
       }
 
       const now = ports.clock.now()
+      const comment = newComment(input, now)
       const threadId = deps.newThreadId()
       const thread: AnnotationThread = {
         threadId,
@@ -859,12 +897,7 @@ export function createWorkItemCommands(deps: WorkItemCommandDeps): WorkItemComma
         anchor,
         element,
         anchorStatus: 'exact',
-        comments: [{
-          commentId: deps.newCommentId(),
-          author: input.author,
-          body,
-          createdAt: now,
-        }],
+        comments: [comment],
         resolved: false,
         askedAt: null,
         askedSessionId: null,

@@ -36,6 +36,7 @@ import {
 import type { AnnotationThread, CanvasElement, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
 import { canvasElementLabel, parseCanvasScene, WorkItemError, type CanvasScene } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
+import { AttachmentList, AttachmentTray, useAttachments } from './comment-attachments.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { Input } from '../shared/ui/field.tsx'
@@ -303,6 +304,7 @@ export function CanvasView({
   const [openElementId, setOpenElementId] = useState<string | null>(null)
   const [annotationElement, setAnnotationElement] = useState<CanvasElement | null>(null)
   const [annotationBody, setAnnotationBody] = useState('')
+  const annotationAtt = useAttachments()
   const [annotationBusy, setAnnotationBusy] = useState(false)
   const [annotationError, setAnnotationError] = useState<string | null>(null)
   const [wide, setWide] = useState(false)
@@ -696,7 +698,7 @@ export function CanvasView({
   const submitAnnotation = (): void => {
     if (annotationElement === null || actions === null) return
     const body = annotationBody.trim()
-    if (body === '') return
+    if (annotationAtt.reading || (body === '' && annotationAtt.list.length === 0)) return
     setAnnotationBusy(true)
     setAnnotationError(null)
     actions.addElementAnnotation(
@@ -706,11 +708,13 @@ export function CanvasView({
         revision: sceneRevision,
       },
       body,
+      annotationAtt.list,
     ).then(
       () => {
         setAnnotationBusy(false)
         setAnnotationElement(null)
         setAnnotationBody('')
+        annotationAtt.clear()
       },
       (reason: unknown) => {
         setAnnotationBusy(false)
@@ -1314,6 +1318,7 @@ export function CanvasView({
                     {canvasElementLabel(annotationElement) === '' ? '' : `「${canvasElementLabel(annotationElement)}」`}
                     上写批注
                   </p>
+                  <div className="cwl-att-compose" onPaste={annotationAtt.onPaste}>
                   <Input
                     label="批注内容"
                     className="cwl-input"
@@ -1326,12 +1331,14 @@ export function CanvasView({
                       if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitAnnotation()
                     }}
                   />
+                  <AttachmentTray pending={annotationAtt} disabled={annotationBusy} testId="canvas-annotation" />
+                  </div>
                   <div className="cwl-canvas-compose-actions">
                     <Button
                       variant="primary"
                       className="cwl-btn"
                       testId="canvas-annotation-save"
-                      disabled={annotationBusy || annotationBody.trim() === ''}
+                      disabled={annotationBusy || annotationAtt.reading || (annotationBody.trim() === '' && annotationAtt.list.length === 0)}
                       onClick={submitAnnotation}
                     >
                       提交批注
@@ -1559,6 +1566,8 @@ function CanvasThread({
   readonly utcOffsetMinutes: number
 }): ReactElement {
   const [reply, setReply] = useState('')
+  const att = useAttachments()
+  const canReply = !att.reading && (reply.trim() !== '' || att.list.length > 0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -1575,10 +1584,10 @@ function CanvasThread({
   }
 
   const sendReply = (): void => {
-    const body = reply.trim()
-    if (body === '' || actions === null) return
+    if (!canReply || actions === null) return
     run(async () => {
-      await actions.reply(thread.threadId, body)
+      await actions.reply(thread.threadId, reply.trim(), att.list)
+      att.clear()
       setReply('')
     })
   }
@@ -1592,6 +1601,7 @@ function CanvasThread({
             <span className="cwl-anno-time">{formatClock(comment.createdAt, utcOffsetMinutes)}</span>
           </p>
           <p className="cwl-anno-body">{comment.body}</p>
+          <AttachmentList items={comment.attachments} />
         </div>
       ))}
       <div className="cwl-canvas-thread-tags">
@@ -1600,6 +1610,7 @@ function CanvasThread({
       </div>
       {actions === null || thread.resolved ? null : (
         <div className="cwl-anno-compose">
+          <div className="cwl-att-compose" onPaste={att.onPaste}>
           <Input
             label="回复批注"
             className="cwl-input"
@@ -1612,12 +1623,14 @@ function CanvasThread({
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
             }}
           />
+          <AttachmentTray pending={att} disabled={busy} testId={`canvas-reply-${thread.threadId}`} />
+          </div>
           <div className="cwl-anno-actions">
             <Button
               variant="primary"
               className="cwl-btn"
               testId={`canvas-reply-send-${thread.threadId}`}
-              disabled={busy || reply.trim() === ''}
+              disabled={busy || !canReply}
               onClick={sendReply}
             >
               回复
@@ -1660,6 +1673,8 @@ function SidebarThreadCard({
   readonly onSelect: () => void
 }): ReactElement {
   const [reply, setReply] = useState('')
+  const att = useAttachments()
+  const canReply = !att.reading && (reply.trim() !== '' || att.list.length > 0)
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1680,10 +1695,10 @@ function SidebarThreadCard({
   }
 
   const sendReply = (): void => {
-    const body = reply.trim()
-    if (body === '' || actions === null) return
+    if (!canReply || actions === null) return
     run(async () => {
-      await actions.reply(thread.threadId, body)
+      await actions.reply(thread.threadId, reply.trim(), att.list)
+      att.clear()
       setReply('')
       setExpanded(false)
     })
@@ -1702,7 +1717,10 @@ function SidebarThreadCard({
         {label === '' ? null : <span className="cwl-canvas-card-meta">{label}</span>}
       </div>
       {thread.comments.map((comment) => (
-        <p key={comment.commentId} className="cwl-canvas-card-body">{comment.body}</p>
+        <div key={comment.commentId}>
+          <p className="cwl-canvas-card-body">{comment.body}</p>
+          <AttachmentList items={comment.attachments} />
+        </div>
       ))}
       {thread.resolved ? (
         <div className="cwl-canvas-thread-tags">
@@ -1710,6 +1728,7 @@ function SidebarThreadCard({
         </div>
       ) : actions === null ? null : (
         <div className="cwl-canvas-card-reply" onClick={(event) => event.stopPropagation()}>
+          <div className="cwl-att-compose" onPaste={att.onPaste}>
           <input
             type="text"
             className="cwl-canvas-reply-input"
@@ -1723,12 +1742,14 @@ function SidebarThreadCard({
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
             }}
           />
-          {expanded || reply.trim() !== '' ? (
+          {expanded || att.list.length > 0 ? <AttachmentTray pending={att} disabled={busy} testId={`canvas-side-reply-${thread.threadId}`} /> : null}
+          </div>
+          {expanded || reply.trim() !== '' || att.list.length > 0 ? (
             <div className="cwl-canvas-card-links">
               <button
                 type="button"
                 className="cwl-canvas-link-btn"
-                disabled={busy || reply.trim() === ''}
+                disabled={busy || !canReply}
                 onClick={sendReply}
               >
                 回复

@@ -175,6 +175,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 | 1.8.0 | 2026-12-11 | P8 第二批：`PolicyCheck` 与 `policy_violation` 信号；通知（`NOTIFICATION_KINDS`、`NotificationEntry`、`NotificationsView`、事件 `notification.read`、路由 `GET /notifications`、`POST /notifications/read`）；`assignment.progress.progress?`、`Assignment.progress?`、`PlanTimeline.mergeQueue`；`TaskEstimate.minutes?`、`TaskObservation.estimateMinutes`；`ProjectMemoryView.runParamRules`；只读文档（`DOCUMENT_KINDS`、路由 `GET /documents`、`GET /documents/:docId`、`message.posted.handoff?`） |
 | 1.9.0 | 2026-12-11 | P8 第三批：`STUDIO_ASSET_SOURCES` 加 `export`、`StudioAsset.exportOf?`、`EXPORT_FORMATS`、`ExportRef`、`LibraryItem`、`OutlineEntry`；路由 `POST /work-items/:workItemId/export`、`GET /studio/library` |
 | 1.10.0 | 2026-12-12 | 收件箱权限审批与处理结果（用户定）：`INBOX_KINDS` 加 `approval`、`ApprovalRequest`、`APPROVAL_DECISIONS`、`InboxItem.approval?` / `resolution?`；端口 `ObservedSession.pendingApproval?`、`ApprovalSignal.tool? / command?`、`SessionHost.decideApproval?`。审批只在用户点「允许一次 / 拒绝」时转给宿主，插件从不自动代答；宿主不支持时仍只给「打开会话」。规则见 `src/core/reconcile.ts`、`inbox-resolve.ts`、`approval-tracker.ts` |
+| 1.12.0 | 2026-12-13 | 批注附件（用户定）：`AnnotationComment.attachments`、`CommentAttachment`，三条批注路由的请求体带 `attachments`；有附件时正文可以为空。每条最多 6 个、单个 ≤ 2 MiB，地址只收 data:、http(s): 和站内路径。迁回时宿主先上传文件再传地址 |
 | 1.11.0 | 2026-12-12 | 评审结果事件（用户定）：`REVIEW_VERDICTS`、事件 `review.recorded`；工作室多出「评审」报告卡片。规则见 `src/core/orchestrator.ts`、`studio.ts` |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。

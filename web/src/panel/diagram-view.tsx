@@ -56,6 +56,7 @@ import {
   type DiagramElement,
 } from '../../../src/core/index.ts'
 import { Button } from '../shared/ui/button.tsx'
+import { AttachmentList, AttachmentTray, useAttachments } from './comment-attachments.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
 import { Input } from '../shared/ui/field.tsx'
@@ -427,6 +428,7 @@ export function DiagramView({
   const [openElementId, setOpenElementId] = useState<string | null>(null)
   const [draftElement, setDraftElement] = useState<DiagramElement | null>(null)
   const [draftBody, setDraftBody] = useState('')
+  const draftAtt = useAttachments()
   const [busy, setBusy] = useState(false)
   const [converting, setConverting] = useState(false)
   const [convertError, setConvertError] = useState<string | null>(null)
@@ -752,17 +754,19 @@ export function DiagramView({
   const submitAnnotation = (): void => {
     if (draftElement === null || actions === null) return
     const body = draftBody.trim()
-    if (body === '') return
+    if (draftAtt.reading || (body === '' && draftAtt.list.length === 0)) return
     setBusy(true)
     setActionError(null)
     actions.addElementAnnotation(
       { elementId: draftElement.elementId, label: draftElement.label, revision: item.revision },
       body,
+      draftAtt.list,
     ).then(
       () => {
         setBusy(false)
         setDraftElement(null)
         setDraftBody('')
+        draftAtt.clear()
       },
       (reason: unknown) => {
         setBusy(false)
@@ -1185,6 +1189,7 @@ export function DiagramView({
                 <p className="cwl-diagram-compose-title">
                   在元素 {draftElement.elementId}「{draftElement.label}」上写批注
                 </p>
+                <div className="cwl-att-compose" onPaste={draftAtt.onPaste}>
                 <Input
                   label="批注内容"
                   className="cwl-input"
@@ -1197,12 +1202,14 @@ export function DiagramView({
                     if (event.key === 'Enter' && !event.nativeEvent.isComposing) submitAnnotation()
                   }}
                 />
+                <AttachmentTray pending={draftAtt} disabled={busy} testId="diagram-annotation" />
+                </div>
                 <div className="cwl-diagram-compose-actions">
                   <Button
                     variant="primary"
                     className="cwl-btn"
                     testId="diagram-annotation-save"
-                    disabled={busy || draftBody.trim() === ''}
+                    disabled={busy || draftAtt.reading || (draftBody.trim() === '' && draftAtt.list.length === 0)}
                     onClick={submitAnnotation}
                   >
                     提交批注
@@ -1266,6 +1273,8 @@ function DiagramThread({
   readonly utcOffsetMinutes: number
 }): ReactElement {
   const [reply, setReply] = useState('')
+  const att = useAttachments()
+  const canReply = !att.reading && (reply.trim() !== '' || att.list.length > 0)
   const [focused, setFocused] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1283,17 +1292,17 @@ function DiagramThread({
   }
 
   const sendReply = (): void => {
-    const body = reply.trim()
-    if (body === '' || actions === null) return
+    if (!canReply || actions === null) return
     run(async () => {
-      await actions.reply(thread.threadId, body)
+      await actions.reply(thread.threadId, reply.trim(), att.list)
       setReply('')
+      att.clear()
     })
   }
 
   const first = thread.comments[0]
   const rest = thread.comments.slice(1)
-  const showActions = focused || reply.trim() !== ''
+  const showActions = focused || reply.trim() !== '' || att.list.length > 0
 
   return (
     <article
@@ -1311,6 +1320,7 @@ function DiagramThread({
             )}
           </div>
           <p className="cwl-diagram-card-body">{first.body}</p>
+          <AttachmentList items={first.attachments} />
         </>
       )}
       {rest.map((comment) => (
@@ -1321,6 +1331,7 @@ function DiagramThread({
             <span className="cwl-diagram-meta">{formatClock(comment.createdAt, utcOffsetMinutes)}</span>
           </div>
           <p className="cwl-diagram-card-body">{comment.body}</p>
+          <AttachmentList items={comment.attachments} />
         </div>
       ))}
       <div className="cwl-diagram-thread-tags">
@@ -1338,6 +1349,7 @@ function DiagramThread({
             if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
           }}
         >
+          <div className="cwl-att-compose" onPaste={att.onPaste}>
           <Input
             label="回复批注"
             className="cwl-diagram-reply-input"
@@ -1350,13 +1362,15 @@ function DiagramThread({
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
             }}
           />
+          <AttachmentTray pending={att} disabled={busy} testId={`diagram-reply-${thread.threadId}`} />
+          </div>
           {showActions ? (
             <div className="cwl-diagram-card-actions">
               <Button
                 variant="primary"
                 className="cwl-diagram-card-btn cwl-diagram-card-btn-primary"
                 testId={`diagram-reply-send-${thread.threadId}`}
-                disabled={busy || reply.trim() === ''}
+                disabled={busy || !canReply}
                 onClick={sendReply}
               >
                 回复

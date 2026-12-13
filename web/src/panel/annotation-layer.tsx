@@ -21,12 +21,13 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from 'react'
-import type { AnnotationThread, Suggestion, TextAnchor, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
+import type { AnnotationThread, Suggestion, TextAnchor, WorkItemAuthor, WorkItemView, CommentAttachmentInput } from '../../../src/protocol/index.ts'
 import { anchorFromRange, relocateAnchor } from '../../../src/core/index.ts'
 import { MarkdownText } from '../host/markdown-text.tsx'
 import { markdownOutline } from '../../../src/core/markdown-tools.ts'
 import { DocumentOutline } from './document-outline.tsx'
 import { Button } from '../shared/ui/button.tsx'
+import { AttachmentList, AttachmentTray, useAttachments } from './comment-attachments.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { Input } from '../shared/ui/field.tsx'
 import { layoutCards, type CardSlot } from './annotation-map.ts'
@@ -404,10 +405,17 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath,
     return bottom
   }, [tops, heights])
 
+  // 卡片里的附件清单、缩略图会让卡片自己变高，要重新排位。
+  const [, setResized] = useState(0)
+  const resizeRef = useRef<ResizeObserver | null>(null)
   const cardRef = useCallback(
     (id: string) => (el: HTMLElement | null) => {
       if (el === null) cardEls.current.delete(id)
-      else cardEls.current.set(id, el)
+      else {
+        cardEls.current.set(id, el)
+        resizeRef.current ??= new ResizeObserver(() => setResized((value) => value + 1))
+        resizeRef.current.observe(el)
+      }
     },
     [],
   )
@@ -560,11 +568,11 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath,
           quote={item.text.slice(entry.start, entry.end)}
           actions={actions}
           onCancel={() => setDraft(null)}
-          onSubmit={async (text) => {
+          onSubmit={async (text, attachments) => {
             if (actions === null) return
             const anchor = anchorFromRange(item.text, entry.start, entry.end, item.revision)
             if (entry.draft.kind === 'comment') {
-              const { threadId } = await actions.addAnnotation(anchor, text)
+              const { threadId } = await actions.addAnnotation(anchor, text, attachments)
               setDraft(null)
               setActiveId(threadId)
             } else {
@@ -873,17 +881,19 @@ function ThreadCard(
   const { thread, linked, actions, active, utcOffsetMinutes } = props
   const [reply, setReply] = useState('')
   const [busy, error, run] = useBusy()
+  const att = useAttachments()
+  const canReply = !att.reading && (reply.trim() !== '' || att.list.length > 0)
   const first = thread.comments[0]
   const rest = thread.comments.slice(1)
   const openSuggestions = linked.filter((suggestion) => suggestion.status === 'open')
   const stale = thread.anchorStatus === 'stale'
 
   const sendReply = (): void => {
-    const body = reply.trim()
-    if (body === '' || actions === null) return
+    if (!canReply || actions === null) return
     run(async () => {
-      await actions.reply(thread.threadId, body)
+      await actions.reply(thread.threadId, reply.trim(), att.list)
       setReply('')
+      att.clear()
     })
   }
 
@@ -897,12 +907,13 @@ function ThreadCard(
           {thread.anchor === null ? null : <span className="cwl-anno-quote-inline">{shortQuote(thread.anchor.quote)}</span>}
         </div>
       )}
-      {first === undefined ? null : <p className="cwl-anno-body">{first.body}</p>}
+      {first === undefined || first.body === '' ? null : <p className="cwl-anno-body">{first.body}</p>}
+      <AttachmentList items={first?.attachments} />
       {active || openSuggestions.length !== 1
         ? rest.map((comment) => (
             <div className="cwl-anno-reply" key={comment.commentId} title={formatClock(comment.createdAt, utcOffsetMinutes)}>
               <Avatar author={comment.author} />
-              <span>{comment.body}</span>
+              <span>{comment.body}<AttachmentList items={comment.attachments} /></span>
             </div>
           ))
         : rest.length > 0
@@ -936,6 +947,7 @@ function ThreadCard(
 
       {active && actions !== null ? (
         <div className="cwl-anno-compose">
+          <div className="cwl-att-compose" onPaste={att.onPaste}>
           <Input
             label="回复"
             className="cwl-input"
@@ -948,8 +960,10 @@ function ThreadCard(
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) sendReply()
             }}
           />
+          <AttachmentTray pending={att} disabled={busy} testId={`annotation-reply-${thread.threadId}`} />
+          </div>
           <div className="cwl-anno-actions">
-            <Button variant="primary" className="cwl-btn" testId={`annotation-send-${thread.threadId}`} disabled={busy || reply.trim() === ''} onClick={sendReply}>
+            <Button variant="primary" className="cwl-btn" testId={`annotation-send-${thread.threadId}`} disabled={busy || !canReply} onClick={sendReply}>
               回复
             </Button>
             {!thread.resolved && !stale ? (
@@ -1008,7 +1022,7 @@ function DraftCard(
     readonly quote: string
     readonly actions: WorkItemActions | null
     readonly onCancel: () => void
-    readonly onSubmit: (text: string) => Promise<void>
+    readonly onSubmit: (text: string, attachments: readonly CommentAttachmentInput[]) => Promise<void>
   },
 ): ReactElement {
   const { draft, quote, onCancel, onSubmit } = props
@@ -1019,9 +1033,10 @@ function DraftCard(
     inputRef.current?.focus()
     if (draft.kind === 'suggest') inputRef.current?.select()
   }, [draft.kind])
-  const canSubmit = draft.kind === 'comment' ? text.trim() !== '' : text !== quote
+  const att = useAttachments()
+  const canSubmit = draft.kind === 'comment' ? !att.reading && (text.trim() !== '' || att.list.length > 0) : text !== quote
   const submit = (): void => {
-    if (canSubmit) run(() => onSubmit(draft.kind === 'comment' ? text.trim() : text))
+    if (canSubmit) run(() => onSubmit(draft.kind === 'comment' ? text.trim() : text, att.list))
   }
   return (
     <article {...frameProps('annotation-draft', props, 'draft')}>
@@ -1029,6 +1044,7 @@ function DraftCard(
         <span className="cwl-anno-author">{draft.kind === 'comment' ? '新批注' : '建议修改为'}</span>
       </p>
       {draft.kind === 'suggest' ? <Quote text={quote} struck /> : null}
+      <div className="cwl-att-compose" onPaste={draft.kind === 'comment' ? att.onPaste : undefined}>
       <Input
         label={draft.kind === 'comment' ? '批注内容' : '修改后的文字'}
         className="cwl-input"
@@ -1042,6 +1058,8 @@ function DraftCard(
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) submit()
         }}
       />
+      {draft.kind === 'comment' ? <AttachmentTray pending={att} disabled={busy} testId="annotation-draft" /> : null}
+      </div>
       <div className="cwl-anno-actions">
         <Button variant="primary" className="cwl-btn" testId="annotation-draft-save" disabled={busy || !canSubmit} onClick={submit}>
           {draft.kind === 'comment' ? '批注' : '提出建议'}
