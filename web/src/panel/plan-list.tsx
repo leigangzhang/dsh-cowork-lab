@@ -531,7 +531,7 @@ export function PlanList({
           <path d="M16 16l4 4" />
         </svg>
         <input
-          type="text"
+          type="search"
           className="cwl-pl-search-input"
           aria-label="搜索任务"
           placeholder="搜索任务、主题、路径"

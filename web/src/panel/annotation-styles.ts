@@ -1,82 +1,149 @@
 /**
  * 批注层与修订视图样式（P4，Claude）。颜色只用 var(--cwk-*)；字重 ≤ 500；圆角只用 --cwk-radius-*。
- * 高亮走 CSS Custom Highlight（::highlight），不改宿主渲染的 DOM。
+ * 高亮走 CSS Custom Highlight（::highlight），不改宿主渲染的 DOM；建议预览是唯一写进正文的 DOM 增量。
  */
 export const ANNOTATION_CSS = `
 .cwl-anno { min-width: 0; }
 .cwl-anno-grid {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 184px;
-  column-gap: 16px;
+  /* 设计稿 884 宽时批注栏 274；侧栏更窄时按 40% 收，正文不至于被挤成一条。 */
+  grid-template-columns: minmax(0, 1fr) min(274px, 40%);
+  column-gap: 0;
 }
 .cwl-anno[data-layout="rail"] .cwl-anno-grid { grid-template-columns: minmax(0, 1fr) 24px; column-gap: 6px; }
-.cwl-anno-doc { min-width: 0; }
-.cwl-anno-doc .cwl-work-item-md { margin: 0; }
+.cwl-anno-doc { min-width: 0; padding: 47px 28px 20px; box-sizing: border-box; }
+.cwl-anno-doc .cwl-work-item-md { width: 100%; max-width: none; margin: 0; font-size: 14px; line-height: 1.75; }
 
-::highlight(cwl-anno) { background-color: color-mix(in srgb, var(--cwk-warn) 16%, transparent); }
-::highlight(cwl-anno-active) { background-color: color-mix(in srgb, var(--cwk-warn) 32%, transparent); }
+/* 阅读态正文：设计稿的 MarkdownText 排版（标题、表格、绿色引用、图稿链接卡）。 */
+.cwl-anno-doc .cwl-md h1 { margin: 0 0 6px; font-size: 24px; line-height: 1.4; }
+.cwl-anno-doc .cwl-md h2 { margin: 16px 0 4px; font-size: 17px; line-height: 1.75; }
+.cwl-anno-doc .cwl-md > p { margin: 0; }
+.cwl-anno-doc .cwl-md p + p { margin-top: 12px; }
+.cwl-anno-doc .cwl-md table {
+  width: auto; margin: 0;
+  border-collapse: collapse;
+  font-size: 13px; line-height: 1.5;
+}
+.cwl-anno-doc .cwl-md th, .cwl-anno-doc .cwl-md td {
+  padding: 6px 10px;
+  border: 1px solid var(--cwk-borderSoft);
+  background: transparent;
+  color: var(--cwk-ink);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+.cwl-anno-doc .cwl-md th { background: var(--cwl-panel-tint); font-weight: 500; }
+/* 窄栏：表格收紧一档，拉丁词（JSON / CSV）不拆行。 */
+.cwl-anno[data-layout="rail"] .cwl-anno-doc { padding: 20px 16px; }
+.cwl-anno[data-layout="rail"] .cwl-md th, .cwl-anno[data-layout="rail"] .cwl-md td { padding: 5px 8px; font-size: 12px; }
+.cwl-anno-doc .cwl-md blockquote {
+  margin: 8px 0 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--cwl-dot-ok);
+  border-radius: 0;
+  background: var(--cwk-successSoft);
+  color: var(--cwk-success);
+  font-size: 14px;
+  line-height: 1.75;
+}
+.cwl-anno-doc .cwl-md blockquote p { margin: 0; }
+.cwl-anno-doc .cwl-md a.cwl-md-artifact-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--cwk-borderSoft);
+  border-radius: var(--cwk-radius-md);
+  color: var(--cwk-soft);
+  font-size: 12px;
+  line-height: 1.75;
+  text-decoration: none;
+}
+.cwl-anno-doc .cwl-md a.cwl-md-artifact-link:hover { text-decoration: none; color: var(--cwk-soft); }
+.cwl-md-artifact-preview { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--cwk-ink); }
+.cwl-md-artifact-box {
+  display: inline-block;
+  width: 40px;
+  height: 18px;
+  box-sizing: content-box;
+  border: 1.5px solid var(--cwl-bar-run);
+  border-radius: var(--cwk-radius-xs);
+}
+
+/* 批注高亮：设计稿的黄色标记；建议是红底删除线。 */
+::highlight(cwl-anno) {
+  background-color: var(--cwl-bar-idle);
+  text-decoration: underline 2px var(--cwl-dot-warn);
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
+}
+::highlight(cwl-anno-active) { background-color: color-mix(in srgb, var(--cwl-dot-warn) 32%, transparent); }
 ::highlight(cwl-anno-sugg) {
   color: var(--cwk-danger);
   background-color: var(--cwk-dangerSoft);
   text-decoration: line-through;
   text-decoration-color: var(--cwk-danger);
 }
+
+/* 建议预览：行内替换接在原文后，整块新增落到锚点所在块下面。 */
 .cwl-anno-ins-inline {
-  position: absolute;
-  z-index: 1;
-  transform: translateY(-100%);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  padding: 0 4px;
-  border-radius: var(--cwk-radius-xs);
   background: var(--cwk-successSoft);
   color: var(--cwk-success);
-  font-size: 11px;
-  line-height: 16px;
-  text-decoration: underline;
-  pointer-events: none;
+  border-bottom: 2px solid var(--cwl-dot-ok);
+  font: inherit;
+  text-decoration: none;
 }
-.cwl-anno-doc[data-suggestions] .cwl-work-item-md p,
-.cwl-anno-doc[data-suggestions] .cwl-work-item-md li { line-height: 2.2; }
-.cwl-anno-summary {
-  margin: 0 0 12px;
-  padding: 8px 10px;
-  border-radius: var(--cwk-radius-sm);
+.cwl-anno-ins-block {
+  margin: 8px 0 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--cwl-dot-ok);
+  background: var(--cwk-successSoft);
+  color: var(--cwk-success);
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+/* 贴边卡：设计稿是 16 圆角、1px 阴影的白卡；批注卡带 2px 琥珀描边。 */
+.cwl-anno-gutter { position: relative; padding: 20px 14px 14px 0; box-sizing: border-box; }
+.cwl-anno-card, .cwl-anno-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: var(--cwk-radius-lg);
   background: var(--cwk-surface);
-  box-shadow: 0 0 0 0.5px var(--cwk-border);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--cwk-ink) 25%, transparent);
   font-size: 12px;
   line-height: 1.5;
 }
-.cwl-anno-gutter .cwl-anno-summary { position: absolute; left: 0; right: 0; margin: 0; box-sizing: border-box; transition: top 120ms ease-out; }
-.cwl-anno-summary-text { margin: 2px 0 6px; color: var(--cwk-ink); overflow-wrap: anywhere; }
-
-.cwl-anno-gutter { position: relative; }
-.cwl-anno-card {
+.cwl-anno-gutter .cwl-anno-card, .cwl-anno-gutter .cwl-anno-summary {
   position: absolute;
   left: 0;
-  right: 0;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border-radius: var(--cwk-radius-sm);
-  background: var(--cwk-surface);
-  box-shadow: 0 0 0 0.5px var(--cwk-border);
-  font-size: 12px;
-  line-height: 1.5;
-  cursor: pointer;
+  right: 14px;
+  margin: 0;
   transition: top 120ms ease-out;
 }
-.cwl-anno-card:hover:not([data-active]) { box-shadow: 0 0 0 0.5px var(--cwk-border), 0 1px 4px color-mix(in srgb, var(--cwk-ink) 10%, transparent); }
+.cwl-anno-card { cursor: pointer; }
+.cwl-anno-card[data-kind="thread"]:not([data-active]) {
+  box-shadow: 0 0 0 2px var(--cwl-dot-warn), 0 2px 6px color-mix(in srgb, var(--cwk-ink) 20%, transparent);
+}
+.cwl-anno-card:hover:not([data-active]) { box-shadow: 0 0 0 2px var(--cwl-dot-warn), 0 2px 8px color-mix(in srgb, var(--cwk-ink) 26%, transparent); }
 .cwl-anno-card[data-active] {
   cursor: default;
   box-shadow: 0 0 0 1px var(--cwk-accent), 0 2px 10px color-mix(in srgb, var(--cwk-ink) 12%, transparent);
   z-index: 2;
 }
-.cwl-anno-card[data-floating], .cwl-anno-list .cwl-anno-card { position: static; }
+.cwl-anno-card[data-floating], .cwl-anno-list .cwl-anno-card {
+  position: static;
+  box-shadow: 0 0 0 0.5px var(--cwk-border), 0 1px 3px color-mix(in srgb, var(--cwk-ink) 18%, transparent);
+}
 .cwl-anno-list .cwl-anno-card { margin-top: 8px; }
 .cwl-anno-float { position: absolute; right: 0; width: min(300px, 100%); z-index: 3; }
-
 .cwl-anno-rail { position: relative; }
 .cwl-anno-marker-slot { position: absolute; left: 0; }
 .cwl-anno-marker {
@@ -109,12 +176,36 @@ export const ANNOTATION_CSS = `
   white-space: nowrap;
 }
 
-.cwl-anno-comment + .cwl-anno-comment { margin-top: 8px; }
+.cwl-anno-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--cwk-accent);
+  color: var(--cwk-surface);
+  font-size: 10px;
+  line-height: 1;
+}
+.cwl-anno-avatar[data-author="user"] { background: var(--cwk-danger); }
+.cwl-anno-avatar[data-author="master"] { background: var(--cwl-model); }
+.cwl-anno-thread-head, .cwl-anno-summary-head { display: flex; align-items: center; gap: 6px; margin: 0; min-height: 20px; }
+.cwl-anno-quote-inline { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--cwk-soft); font-size: 12px; }
+.cwl-anno-reply { display: flex; align-items: center; gap: 6px; color: var(--cwk-ink); }
+.cwl-anno-reply > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.cwl-anno-summary-text { margin: 0; color: var(--cwk-ink); overflow-wrap: anywhere; }
+.cwl-anno-summary .cwl-anno-actions { margin: 0; justify-content: flex-end; gap: 8px; }
+.cwl-anno-summary .cwl-btn { height: 26px; padding: 0 10px; border-radius: var(--cwk-radius-md); font-weight: 400; }
+.cwl-anno-summary .cwl-btn[data-variant="secondary"] { border: 1px solid var(--cwk-border); background: var(--cwk-surface); color: var(--cwk-accent); }
+
+.cwl-anno-comment + .cwl-anno-comment { margin-top: 0; }
 .cwl-anno-comment-head { display: flex; align-items: baseline; gap: 6px; margin: 0; }
 .cwl-anno-author { font-weight: 500; color: var(--cwk-ink); }
 .cwl-anno-time { color: var(--cwk-soft); font-size: 11px; }
-.cwl-anno-body { margin: 2px 0 0; color: var(--cwk-ink); overflow-wrap: anywhere; }
-.cwl-anno-more { margin: 4px 0 0; color: var(--cwk-muted); font-size: 11px; }
+.cwl-anno-body { margin: 0; color: var(--cwk-ink); overflow-wrap: anywhere; }
+.cwl-anno-more { margin: 0; color: var(--cwk-muted); font-size: 11px; }
 .cwl-anno-quote {
   margin: 0 0 6px;
   padding: 2px 6px;
@@ -124,10 +215,10 @@ export const ANNOTATION_CSS = `
   font-size: 12px;
 }
 .cwl-anno-quote[data-struck="true"] { text-decoration: line-through; }
-.cwl-anno-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.cwl-anno-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 0; }
 .cwl-anno-tags:empty { display: none; }
 .cwl-anno-linked {
-  margin-top: 8px;
+  margin-top: 0;
   padding: 6px 8px;
   border-radius: var(--cwk-radius-xs);
   background: var(--cwk-surfaceMuted);

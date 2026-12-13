@@ -83,6 +83,17 @@ test('甘特：悬停条显示前驱 / 后继', async ({ page }) => {
   expect(t2Title).toContain('后继 —')
 })
 
+test('甘特：设计演示的关键路径是 T1→T2→T6→T7，T4 不在关键路径', async ({ page }) => {
+  await page.goto('/?hb=0&demo=design')
+  await expect(page.getByTestId('stream-connected')).toHaveText('已连接')
+  await page.getByTestId('plan-view-tab-gantt').click()
+  await expect(page.getByTestId('plan-gantt')).toBeVisible()
+  for (const id of ['T1', 'T2', 'T6', 'T7']) {
+    await expect(page.getByTestId(`gantt-bar-${id}`)).toHaveAttribute('data-critical', 'true')
+  }
+  await expect(page.getByTestId('gantt-bar-T4')).not.toHaveAttribute('data-critical', 'true')
+})
+
 test('甘特：受阻条加 danger 标记并写「受阻 · 待审核」，点击跳到收件箱', async ({ page }) => {
   await openGantt(page)
   await expect(page.getByTestId('gantt-bar-T1')).toHaveAttribute('data-blocked', 'true')

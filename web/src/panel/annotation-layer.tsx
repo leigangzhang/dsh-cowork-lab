@@ -35,6 +35,8 @@ import { workItemErrorText, type WorkItemActions } from './work-item-actions.ts'
 /** 正文栏宽度低于这个值时卡片栏收成标记轨。 */
 export const RAIL_BELOW = 440
 const CARD_GAP = 8
+/** 设计稿的批注卡顶比锚点文字行的顶高 3.34px（卡描边对齐单元格内边距，不是文字行）。 */
+const CARD_TOP_OFFSET = 3.34
 const DRAFT_ID = 'draft'
 const SUMMARY_ID = 'suggestion-summary'
 
@@ -69,6 +71,92 @@ interface AnchorBox {
   readonly bottom: number
 }
 
+/** 写进正文 DOM 的建议预览：行内替换 / 整块新增。 */
+interface InlinePreview {
+  readonly ins: HTMLElement
+  readonly prefix: Text
+  readonly suffix: Text | null
+  /** 插入前文本节点的值；React 改过原文时不再把后缀并回去。 */
+  readonly prefixValue: string
+}
+
+interface SuggestionPreview {
+  readonly kind: 'inline' | 'block'
+  /** 实际写进正文的文字（整块新增只取冒号后面的新内容）。 */
+  readonly text: string
+  /** 原文是否要画成被替换（红色删除线）。插入式的建议不标原文。 */
+  readonly markAnchor: boolean
+}
+
+/**
+ * 建议的展示方式：
+ * - 原文 + 空行 + 新增：整块新增，落到锚点所在块下方，不标原文；
+ * - 其余：行内替换，原文画删除线、替换文字接在后面（与修订视图的预览一致）。
+ */
+function suggestionPreview(suggestion: Suggestion): SuggestionPreview | null {
+  const replacement = suggestion.replacement
+  if (replacement === '') return null
+  const quote = suggestion.anchor.quote
+  if (replacement.startsWith(quote)) {
+    const rest = replacement.slice(quote.length)
+    if (/^\s*\n\s*\n/.test(rest)) {
+      const text = rest.trim()
+      return text === '' ? null : { kind: 'block', text, markAnchor: false }
+    }
+  }
+  return { kind: 'inline', text: replacement, markAnchor: true }
+}
+
+/** 在锚点末尾插一个行内 <ins>；必要时拆开文本节点，清理时再并回去。 */
+function insertInlinePreview(
+  range: Range,
+  id: string,
+  text: string,
+  sink: InlinePreview[],
+): void {
+  const owner = range.startContainer.ownerDocument
+  if (owner === null) return
+  const end = range.endContainer
+  if (end.nodeType !== Node.TEXT_NODE) return
+  const prefix = end as Text
+  const endOffset = range.endOffset
+  if (endOffset <= 0) return
+  const parent = prefix.parentNode
+  if (parent === null) return
+  const length = prefix.length
+  const suffix = endOffset < length ? prefix.splitText(endOffset) : null
+  // splitText 之后 prefix 的值才是要并回去的那一段；用它判断 React 有没有改过原文。
+  const prefixValue = prefix.nodeValue ?? ''
+  const ins = owner.createElement('ins')
+  ins.className = 'cwl-anno-ins-inline'
+  ins.setAttribute('data-testid', `suggestion-inline-${id}`)
+  ins.textContent = text
+  parent.insertBefore(ins, suffix ?? prefix.nextSibling)
+  sink.push({ ins, prefix, suffix, prefixValue })
+}
+
+/** 在锚点所在顶层块（表格落到整个 table）后面插一块绿色新增内容。 */
+function insertBlockPreview(
+  root: Element,
+  range: Range,
+  id: string,
+  text: string,
+  sink: HTMLElement[],
+): void {
+  const owner = range.startContainer.ownerDocument
+  if (owner === null) return
+  const start = range.startContainer
+  let top: HTMLElement | null = start instanceof HTMLElement ? start : start.parentElement
+  while (top !== null && top.parentElement !== root) top = top.parentElement
+  if (top === null || top.parentElement !== root) return
+  const block = owner.createElement('div')
+  block.className = 'cwl-anno-ins-block'
+  block.setAttribute('data-testid', `suggestion-block-${id}`)
+  block.textContent = text
+  root.insertBefore(block, top.nextSibling)
+  sink.push(block)
+}
+
 const sameBoxes = (left: ReadonlyMap<string, AnchorBox>, right: ReadonlyMap<string, AnchorBox>): boolean =>
   left.size === right.size &&
   [...left].every(([id, box]) => {
@@ -80,9 +168,11 @@ export interface AnnotatedDocumentProps {
   readonly view: WorkItemView
   readonly actions: WorkItemActions | null
   readonly utcOffsetMinutes: number
+  /** 正文里图稿链接的打开方式；不接时链接走普通跳转。 */
+  readonly onOpenPath?: (path: string) => void
 }
 
-export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: AnnotatedDocumentProps): ReactElement {
+export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath }: AnnotatedDocumentProps): ReactElement {
   const { item } = view
   const gridRef = useRef<HTMLDivElement>(null)
   const docRef = useRef<HTMLDivElement>(null)
@@ -128,30 +218,60 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
     return { items: placed, stale: lost, resolved: done }
   }, [view, item.text, item.revision, draft])
 
-  // 待处理建议（独立的和挂在批注下的），按原文位置排序；cardId 是承载它的卡片。
+  // 待处理建议（独立的和挂在批注下的），按原文位置排序；cardId 是承载它的卡片（没有卡时是自己，用来滚动定位）。
   const openSuggestions = useMemo(() => {
     const list: Array<{ readonly suggestion: Suggestion; readonly cardId: string; readonly start: number; readonly end: number }> = []
+    const seen = new Set<string>()
     for (const entry of items) {
-      if (entry.kind === 'suggestion') list.push({ suggestion: entry.suggestion, cardId: entry.id, start: entry.start, end: entry.end })
+      if (entry.kind === 'suggestion') {
+        list.push({ suggestion: entry.suggestion, cardId: entry.id, start: entry.start, end: entry.end })
+        seen.add(entry.suggestion.suggestionId)
+      }
       if (entry.kind === 'thread') {
         for (const suggestion of entry.linked) {
           if (suggestion.status !== 'open') continue
           const hit = relocateAnchor(item.text, item.revision, suggestion.anchor)
-          if (hit.status !== 'stale') list.push({ suggestion, cardId: entry.id, start: hit.start, end: hit.end })
+          if (hit.status !== 'stale') {
+            list.push({ suggestion, cardId: entry.id, start: hit.start, end: hit.end })
+            seen.add(suggestion.suggestionId)
+          }
         }
       }
     }
+    for (const suggestion of view.suggestions) {
+      if (suggestion.threadId !== null || suggestion.status !== 'open' || seen.has(suggestion.suggestionId)) continue
+      const hit = relocateAnchor(item.text, item.revision, suggestion.anchor)
+      if (hit.status !== 'stale') list.push({ suggestion, cardId: suggestion.suggestionId, start: hit.start, end: hit.end })
+    }
     return list.sort((left, right) => left.start - right.start || left.end - right.end)
-  }, [items, item.text, item.revision])
-  const [inserts, setInserts] = useState<ReadonlyArray<{ readonly id: string; readonly left: number; readonly top: number; readonly maxWidth: number; readonly text: string }>>([])
+  }, [items, item.text, item.revision, view.suggestions])
+  const previewsRef = useRef<{ inline: InlinePreview[]; blocks: HTMLElement[] }>({ inline: [], blocks: [] })
   const [stepIndex, setStepIndex] = useState(-1)
   const [acceptAll, setAcceptAll] = useState<{ readonly busy: boolean; readonly failed: number }>({ busy: false, failed: 0 })
 
   const focusId = draft !== null ? DRAFT_ID : activeId
   // 当前卡被处理掉（解决、接受）后清空。
   useEffect(() => {
-    if (activeId !== null && !items.some((entry) => entry.id === activeId)) setActiveId(null)
-  }, [items, activeId])
+    if (activeId !== null && !items.some((entry) => entry.id === activeId) && !openSuggestions.some((entry) => entry.cardId === activeId)) {
+      setActiveId(null)
+    }
+  }, [items, openSuggestions, activeId])
+
+  // 建议预览直接写进宿主渲染的 DOM：行内替换接在原文后面、整块新增落在锚点所在块下方。
+  // 只增不改：拆开的文本节点在清理时并回去（React 改过原文时就不并，避免重复）。
+  const clearPreviews = useCallback((): void => {
+    for (const preview of [...previewsRef.current.inline].reverse()) {
+      preview.ins.remove()
+      if (preview.suffix !== null && preview.suffix.isConnected) {
+        if (preview.prefix.isConnected && preview.prefix.nodeValue === preview.prefixValue) {
+          preview.prefix.appendData(preview.suffix.data)
+        }
+        preview.suffix.remove()
+      }
+    }
+    for (const block of previewsRef.current.blocks) block.remove()
+    previewsRef.current = { inline: [], blocks: [] }
+  }, [])
 
   // ---- 宽度 ----
   useLayoutEffect(() => {
@@ -169,53 +289,65 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
     const grid = gridRef.current
     const doc = docRef.current
     if (grid === null || doc === null) return
+    clearPreviews()
     const blocks = collectBlocks(doc, item.text)
     blocksRef.current = blocks
+    const suggestionRanges: Range[] = []
+    const suggestionRangesById = new Map<string, readonly Range[]>()
+
+    // 先算建议的预览并写进 DOM：行内替换会改变后面文字的换行，卡片位置要等它插完再量。
+    const mdRoot = doc.querySelector('.cwl-md') ?? doc
+    for (const entry of openSuggestions) {
+      const ranges = sourceToRanges(blocks, entry.start, entry.end)
+      suggestionRangesById.set(entry.suggestion.suggestionId, ranges)
+      const preview = suggestionPreview(entry.suggestion)
+      if (preview === null) continue
+      if (preview.kind === 'block') {
+        const last = ranges[ranges.length - 1]
+        if (last === undefined) continue
+        insertBlockPreview(mdRoot, last, entry.suggestion.suggestionId, preview.text, previewsRef.current.blocks)
+        continue
+      }
+      if (preview.markAnchor) suggestionRanges.push(...ranges)
+      const last = ranges[ranges.length - 1]
+      if (last === undefined) continue
+      insertInlinePreview(last, entry.suggestion.suggestionId, preview.text, previewsRef.current.inline)
+    }
+
     const origin = grid.getBoundingClientRect().top
     const next = new Map<string, AnchorBox>()
     const threadRanges: Range[] = []
     const activeRanges: Range[] = []
-    const suggestionRanges: Range[] = []
     for (const entry of items) {
       const ranges = sourceToRanges(blocks, entry.start, entry.end)
       const first = ranges[0]
       const last = ranges[ranges.length - 1]
       if (first === undefined || last === undefined) continue
-      next.set(entry.id, { top: first.getBoundingClientRect().top - origin, bottom: last.getBoundingClientRect().bottom - origin })
+      next.set(entry.id, { top: first.getBoundingClientRect().top - origin - CARD_TOP_OFFSET, bottom: last.getBoundingClientRect().bottom - origin })
       if (entry.id === focusId) activeRanges.push(...ranges)
       else if (entry.kind === 'thread') threadRanges.push(...ranges)
     }
-    const gridBox = grid.getBoundingClientRect()
-    const docRight = doc.getBoundingClientRect().right - gridBox.left
-    const nextInserts: Array<{ readonly id: string; readonly left: number; readonly top: number; readonly maxWidth: number; readonly text: string }> = []
     for (const entry of openSuggestions) {
-      const ranges = sourceToRanges(blocks, entry.start, entry.end)
-      suggestionRanges.push(...ranges)
-      const last = ranges[ranges.length - 1]
-      if (last === undefined || entry.suggestion.replacement === '') continue
-      const rects = last.getClientRects()
-      const rect = rects[rects.length - 1] ?? last.getBoundingClientRect()
-      const left = rect.left - gridBox.left
-      nextInserts.push({
-        id: entry.suggestion.suggestionId,
-        left,
-        top: rect.top - gridBox.top,
-        maxWidth: Math.max(48, docRight - left),
-        text: Array.from(entry.suggestion.replacement.replace(/\s+/g, ' ').trim()).slice(0, 40).join(''),
-      })
+      // 挂在批注下的建议由批注卡承载，不再单独高亮；独立建议没有卡片时才在这里补当前高亮。
+      if (entry.suggestion.threadId !== null || entry.cardId !== focusId) continue
+      if (items.some((item) => item.id === entry.suggestion.suggestionId)) continue
+      const ranges = suggestionRangesById.get(entry.suggestion.suggestionId)
+      if (ranges !== undefined && ranges.length > 0) activeRanges.push(...ranges)
     }
-    setInserts((previous) => (JSON.stringify(previous) === JSON.stringify(nextInserts) ? previous : nextInserts))
+    // 插过预览后文本节点被拆开，重收一遍给后面的选区 / 点击定位用。
+    blocksRef.current = collectBlocks(doc, item.text)
     setHighlight(HIGHLIGHTS.thread, threadRanges)
     setHighlight(HIGHLIGHTS.active, activeRanges)
     setHighlight(HIGHLIGHTS.suggestion, suggestionRanges)
     setBoxes((previous) => (sameBoxes(previous, next) ? previous : next))
-  }, [items, openSuggestions, item.text, item.revision, focusId, width])
+  }, [items, openSuggestions, item.text, item.revision, focusId, width, clearPreviews])
 
   useEffect(
     () => () => {
+      clearPreviews()
       for (const name of Object.values(HIGHLIGHTS)) setHighlight(name, [])
     },
-    [],
+    [clearPreviews],
   )
 
   // ---- 卡片高度 ----
@@ -230,17 +362,24 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
   const hasSummary = openSuggestions.length > 0
   const tops = useMemo(() => {
     const slots: CardSlot[] = []
-    // P7：汇总卡排在最后一条建议的锚点下面（设计稿位置），不挤动锚点更靠前的卡片。
-    if (hasSummary) {
-      let below = 0
-      for (const entry of openSuggestions) below = Math.max(below, boxes.get(entry.cardId)?.bottom ?? 0)
-      slots.push({ id: SUMMARY_ID, desired: below + CARD_GAP, height: heights.get(SUMMARY_ID) ?? 96 })
-    }
     for (const entry of items) {
       const box = boxes.get(entry.id)
       if (box === undefined) continue
       slots.push({ id: entry.id, desired: box.top, height: heights.get(entry.id) ?? 64 })
     }
+    if (!hasSummary) return layoutCards(slots, focusId, CARD_GAP)
+    const firstPass = layoutCards(slots, focusId, CARD_GAP)
+    // 设计稿的汇总卡跟在批注卡下面（间距 60），不贴着建议锚点；没有批注卡时退回最后一条建议下方。
+    let below = 0
+    for (const entry of items) {
+      if (entry.kind !== 'thread') continue
+      const top = firstPass.get(entry.id)
+      if (top !== undefined) below = Math.max(below, top + (heights.get(entry.id) ?? 64))
+    }
+    if (below === 0) {
+      for (const entry of openSuggestions) below = Math.max(below, boxes.get(entry.cardId)?.bottom ?? 0)
+    }
+    slots.push({ id: SUMMARY_ID, desired: below + (below === 0 ? CARD_GAP : 70), height: heights.get(SUMMARY_ID) ?? 114 })
     return layoutCards(slots, focusId, CARD_GAP)
   }, [items, boxes, heights, focusId, hasSummary, openSuggestions])
 
@@ -321,10 +460,15 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
     setActiveId(target.cardId)
     const box = boxes.get(target.cardId)
     const grid = gridRef.current
-    if (box !== undefined && grid !== null) {
-      const scroller = grid.closest('.cwl-work-item-body')
-      if (scroller instanceof HTMLElement) scroller.scrollTo({ top: Math.max(0, box.top - 48) })
+    const scroller = grid?.closest('.cwl-work-item-body')
+    if (!(scroller instanceof HTMLElement)) return
+    if (box !== undefined) {
+      scroller.scrollTo({ top: Math.max(0, box.top - 48) })
+      return
     }
+    const ranges = sourceToRanges(blocksRef.current, target.start, target.end)
+    const rect = ranges[0]?.getBoundingClientRect()
+    if (rect !== undefined) scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + rect.top - scroller.getBoundingClientRect().top - 80) })
   }
 
   const acceptAllSuggestions = (): void => {
@@ -349,17 +493,16 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
     <section
       className="cwl-anno-summary"
       data-testid="suggestion-summary"
+      data-kind="summary"
       aria-label="待处理建议"
       ref={rail ? undefined : cardRef(SUMMARY_ID)}
       style={rail ? undefined : { top: tops.get(SUMMARY_ID) ?? 0 }}
     >
-      <p className="cwl-anno-comment-head">
+      <p className="cwl-anno-summary-head">
+        <Avatar author={openSuggestions[0]?.suggestion.author ?? 'topic'} />
         <span className="cwl-anno-author">建议 {openSuggestions.length} 处</span>
       </p>
-      <p className="cwl-anno-summary-text">
-        {openSuggestions.slice(0, 3).map((entry) => summaryLine(entry.suggestion)).join('；')}
-        {openSuggestions.length > 3 ? ' …' : ''}
-      </p>
+      <p className="cwl-anno-summary-text">{summaryText(openSuggestions)}</p>
       {acceptAll.failed > 0 ? (
         <p className="cwl-anno-error" role="alert" data-testid="suggestion-accept-all-error">
           {acceptAll.failed} 处没能接受（和前面的修改重叠），请逐处处理。
@@ -438,16 +581,6 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
     <div className="cwl-anno" data-testid="annotated-document" data-layout={rail ? 'rail' : 'gutter'} onKeyDown={onKeyDown}>
       {rail ? summary : null}
       <div className="cwl-anno-grid" ref={gridRef}>
-        {inserts.map((entry) => (
-          <ins
-            key={entry.id}
-            className="cwl-anno-ins-inline"
-            data-testid={`suggestion-inline-${entry.id}`}
-            style={{ left: entry.left, top: entry.top, maxWidth: entry.maxWidth }}
-          >
-            {entry.text}
-          </ins>
-        ))}
         <div
           className="cwl-anno-doc"
           ref={docRef}
@@ -457,7 +590,7 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes }: Annotated
           onKeyUp={readSelection}
           onClick={onDocClick}
         >
-          <MarkdownText text={item.text} className="cwl-work-item-md" />
+          <MarkdownText text={item.text} className="cwl-work-item-md" onOpenPath={onOpenPath} />
         </div>
 
         {rail ? (
@@ -711,10 +844,20 @@ function ThreadCard(
   return (
     <article {...frameProps(`annotation-card-${thread.threadId}`, props, 'thread')}>
       {stale && thread.anchor !== null ? <Quote text={thread.anchor.quote} struck /> : null}
-      {first === undefined ? null : <Comment author={first.author} at={first.createdAt} body={first.body} utc={utcOffsetMinutes} />}
-      {active
+      {first === undefined ? null : (
+        <div className="cwl-anno-thread-head" title={`${AUTHOR_LABEL[first.author]} · ${formatClock(first.createdAt, utcOffsetMinutes)}`}>
+          <Avatar author={first.author} />
+          <span className="cwl-anno-author">{AUTHOR_LABEL[first.author]}</span>
+          {thread.anchor === null ? null : <span className="cwl-anno-quote-inline">{shortQuote(thread.anchor.quote)}</span>}
+        </div>
+      )}
+      {first === undefined ? null : <p className="cwl-anno-body">{first.body}</p>}
+      {active || openSuggestions.length !== 1
         ? rest.map((comment) => (
-            <Comment key={comment.commentId} author={comment.author} at={comment.createdAt} body={comment.body} utc={utcOffsetMinutes} />
+            <div className="cwl-anno-reply" key={comment.commentId} title={formatClock(comment.createdAt, utcOffsetMinutes)}>
+              <Avatar author={comment.author} />
+              <span>{comment.body}</span>
+            </div>
           ))
         : rest.length > 0
           ? <p className="cwl-anno-more">{rest.length} 条回复</p>
@@ -729,8 +872,8 @@ function ThreadCard(
             已请主题修改 · {formatClock(thread.askedAt, utcOffsetMinutes)}
           </Chip>
         ) : null}
-        {!active && openSuggestions.length > 0 ? (
-          <Chip className="cwl-chip" tone="accent">{openSuggestions.length} 条建议</Chip>
+        {!active && openSuggestions.length === 1 ? (
+          <Chip className="cwl-chip" tone="accent">1 条建议</Chip>
         ) : null}
       </div>
 
@@ -866,26 +1009,36 @@ function DraftCard(
   )
 }
 
-function Comment({
-  author,
-  at,
-  body,
-  utc,
-}: {
-  readonly author: WorkItemAuthor
-  readonly at: string
-  readonly body: string
-  readonly utc: number
-}): ReactElement {
-  return (
-    <div className="cwl-anno-comment">
-      <p className="cwl-anno-comment-head">
-        <span className="cwl-anno-author" data-author={author}>{AUTHOR_LABEL[author]}</span>
-        <span className="cwl-anno-time">{formatClock(at, utc)}</span>
-      </p>
-      <p className="cwl-anno-body">{body}</p>
-    </div>
-  )
+const AVATAR_CHAR: Readonly<Record<WorkItemAuthor, string>> = { user: '你', topic: '题', master: '主' }
+
+/** 批注卡里的小头像：颜色区分作者，文字用作者的首字。 */
+function Avatar({ author }: { readonly author: WorkItemAuthor }): ReactElement {
+  return <span className="cwl-anno-avatar" data-author={author} aria-hidden="true">{AVATAR_CHAR[author]}</span>
+}
+
+function shortQuote(quote: string): string {
+  return quote.length > 24 ? `${quote.slice(0, 24)}…` : quote
+}
+
+/**
+ * 汇总卡正文：独立建议、或同一批注下有多条建议时用主题给的一句话说明；
+ * 单条挂批注的建议仍列改动，能直接看出原文和新文。
+ */
+function summaryText(entries: ReadonlyArray<{ readonly suggestion: Suggestion }>): string {
+  const perThread = new Map<string, number>()
+  for (const { suggestion } of entries) {
+    if (suggestion.threadId === null) continue
+    perThread.set(suggestion.threadId, (perThread.get(suggestion.threadId) ?? 0) + 1)
+  }
+  const lines = entries.slice(0, 3).map(({ suggestion }) => {
+    const rationale = suggestion.rationale.trim().replace(/[。；;]+$/u, '')
+    const grouped = suggestion.threadId !== null && (perThread.get(suggestion.threadId) ?? 0) > 1
+    const text = rationale !== '' && (suggestion.threadId === null || grouped) ? rationale : summaryLine(suggestion)
+    return text
+  })
+  const body = lines.join('；')
+  if (body === '') return ''
+  return `${body}${/。$/u.test(body) ? '' : '。'}${entries.length > 3 ? ' …' : ''}`
 }
 
 /** 汇总卡里的一行：「原文」改为「新文」/ 删除「原文」。 */

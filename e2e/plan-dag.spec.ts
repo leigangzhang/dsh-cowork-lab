@@ -36,7 +36,7 @@ test('DAG：选中节点显示单任务观测，相连节点高亮，关闭', as
   await expect(detail).toContainText('5 分')
 
   await page.getByTestId('dag-node-T1').click()
-  await expect(detail).toContainText('冲突 · 待审核')
+  await expect(detail).toContainText('受阻 · 待审核')
   await expect(page.getByTestId('dag-node-T2')).not.toHaveAttribute('data-dim', 'true')
   await expect(page.getByTestId('dag-node-T3')).toHaveAttribute('data-dim', 'true')
 

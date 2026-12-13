@@ -1,20 +1,29 @@
 /**
- * 甘特视图（T-0028；T-0052 补头部 / 图例 / 依赖提示 / 受阻）：计划页「甘特」标签，数据来自核心 ganttLayout。
+ * 甘特视图（T-0028；T-0052 补头部 / 图例 / 依赖提示 / 受阻；P8 叠加计划时间线）：计划页「甘特」标签，
+ * 数据来自核心 ganttLayout 与 planTimeline。
  *
- * - 头部：左「预计完成 <layout.to>」，右侧「小时 / 天」刻度与「适应」按钮；天刻度在跨度不足一天时禁用，
- *   适应把时间轴缩到面板宽度、不横向滚动（窄屏不再用 520px 最小宽度）。
- * - 左侧任务列按 Feature 分组（任务号 + 标题），右侧时间轴从 layout.from 到 layout.to；
+ * - 头部：左「预计完成 <layout.to> · 截止 <plan.deadline>」，右侧「小时 / 天」刻度与「适应」按钮；
+ *   天刻度在跨度不足一天时禁用，适应把时间轴缩到面板宽度、不横向滚动（窄屏不再用 520px 最小宽度）。
+ * - 左侧任务列按 Feature 分组（Feature · 主题），右侧时间轴从 layout.from 到 layout.to；
  *   小时刻度按跨度取 15 分钟 / 30 分钟 / 1 小时 / 2 小时，天刻度落在本地午夜并显示 M/D。
+ *   小时刻度的窗口向外取整（起点到整点，终点到下一个半点），与设计稿的 18:00–21:30 对齐。
  * - 条按 bar.kind：done 实心（ok）、active 实心（accent）+ 到 expectedEnd 的虚线余量、
  *   estimated 只描边（muted）、cancelled 浅色并带删除线标签；bar 为 null 的行只留标题。
- *   blocked 的条加 danger 描边，条后写「受阻」；「待审核」需要 inbox 数据，见交付说明。
+ *   planTimeline 的 blocked / awaiting_approval / idle_unreported 区间覆盖在 active 条上：
+ *   阻塞红、等审批琥珀、空闲未上报浅黄；从 designed 的现在时刻裁到条内。
+ * - 状态文字：合并中写「合并 ≈<expectedEnd>」，受阻且有待审核冲突写「等 <合并队列首个任务> 合并后继续」，
+ *   审批挂起写「审批挂起 N 分 · 预计未知」，其余受阻 / 待审核按已有文案。
  * - 一条竖线标出现在（PlanViewData.now）；悬停条显示任务号、状态、开始–结束、活跃耗时、前驱 / 后继。
- * - 底部图例：实际运行 / 已完成 / 预计 / 取消。
+ * - 底部图例：实际运行 / 已完成 / 预计 / 空闲未上报 / 等审批 / 阻塞 / 关键路径 / 取消。
  * - 窄面板：任务列收窄到任务号，时间轴横向滚动，标签列吸在左边。
  */
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { DEFAULT_RUN_PARAMS, type TaskId } from '../../../src/protocol/index.ts'
+import {
+  DEFAULT_RUN_PARAMS,
+  type TaskId,
+  type TimelineSpanKind,
+} from '../../../src/protocol/index.ts'
 import {
   effectiveRunParams,
   ganttLayout,
@@ -25,8 +34,10 @@ import { Button } from '../shared/ui/button.tsx'
 import { Tooltip } from '../shared/ui/tooltip.tsx'
 import {
   formatClock,
+  formatDeadline,
   formatMinutes,
   TASK_STATUS_LABEL,
+  taskRunning,
   type PlanViewData,
 } from './plan-view-data.ts'
 import { ensurePlanGanttStyles } from './plan-gantt-styles.ts'
@@ -34,7 +45,9 @@ import { ensurePlanGanttStyles } from './plan-gantt-styles.ts'
 ensurePlanGanttStyles()
 
 const MINUTE_MS = 60_000
-const DAY_MS = 24 * 60 * MINUTE_MS
+const HOUR_MS = 60 * MINUTE_MS
+const HALF_HOUR_MS = 30 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
 const TICK_STEPS_MINUTES = [15, 30, 60, 120] as const
 const LEGEND = [
   { kind: 'active', label: '实际运行' },
@@ -47,11 +60,51 @@ const LEGEND = [
   { kind: 'cancelled', label: '取消' },
 ] as const
 type GanttScale = 'hour' | 'day'
+type BarTone = 'active' | 'done' | 'estimated' | 'cancelled' | 'idle' | 'wait' | 'block'
+
+const SPAN_TONE: Readonly<Record<TimelineSpanKind, BarTone>> = {
+  blocked: 'block',
+  awaiting_approval: 'wait',
+  idle_unreported: 'idle',
+}
+/** 同一时刻叠加多个区间时的优先级：阻塞 > 等审批 > 空闲未上报。 */
+const SPAN_PRIORITY: Readonly<Record<TimelineSpanKind, number>> = {
+  blocked: 3,
+  awaiting_approval: 2,
+  idle_unreported: 1,
+}
 
 interface RowGroup {
   readonly featureId: string
   readonly title: string
+  readonly topicTitle: string | null
   readonly rows: readonly GanttRow[]
+}
+
+interface DisplayWindow {
+  readonly fromMs: number
+  readonly toMs: number
+  readonly spanMs: number
+}
+
+interface BarSegment {
+  readonly tone: BarTone
+  readonly fromMs: number
+  readonly toMs: number
+}
+
+interface BarRange {
+  readonly fromMs: number
+  readonly toMs: number
+}
+
+interface NoteInfo {
+  readonly tone: 'accent' | 'warn' | 'danger' | 'neutral'
+  readonly text: string
+  readonly cancelled: boolean
+  /** 有未处理收件箱条目时可以跳到收件箱。 */
+  readonly actionable: boolean
+  readonly endMs: number
 }
 
 /** 按 Feature 顺序分组；Feature 不在 features 里时按 featureId 补一组。 */
@@ -68,10 +121,15 @@ function groupRows(data: PlanViewData, rows: readonly GanttRow[]): readonly RowG
     const featureRows = rowsByFeature.get(feature.featureId)
     if (featureRows === undefined) continue
     rowsByFeature.delete(feature.featureId)
-    groups.push({ featureId: feature.featureId, title: feature.title, rows: featureRows })
+    groups.push({
+      featureId: feature.featureId,
+      title: feature.title,
+      topicTitle: data.topicByFeature.get(feature.featureId)?.title ?? null,
+      rows: featureRows,
+    })
   }
   for (const [featureId, featureRows] of rowsByFeature) {
-    groups.push({ featureId, title: featureId, rows: featureRows })
+    groups.push({ featureId, title: featureId, topicTitle: null, rows: featureRows })
   }
   return groups
 }
@@ -127,26 +185,230 @@ function borderStyle(start: number, end: number, fromMs: number, span: number): 
   return { left: `${left}%`, width: `${width}%` }
 }
 
-/** 条后状态文字：放在整条（含 dashed 余量到 expectedEnd）之后；右边放不下放左侧，再放不下放条下方。 */
-type NotePlacement = 'after' | 'before' | 'below'
-
-interface NotePlacementInfo {
-  readonly placement: NotePlacement
-  readonly start: number
-  readonly end: number
+/** 小时刻度窗口：起点取整点、终点取下一个半点；天刻度沿用 layout 的跨度（午夜刻度自己对齐）。 */
+function displayWindow(fromMs: number, toMs: number, scale: GanttScale, utcOffsetMinutes: number): DisplayWindow {
+  const offset = utcOffsetMinutes * MINUTE_MS
+  if (scale === 'day') {
+    const spanMs = Math.max(DAY_MS, toMs - fromMs)
+    return { fromMs, toMs: fromMs + spanMs, spanMs }
+  }
+  const floorHour = Math.floor((fromMs + offset) / HOUR_MS) * HOUR_MS - offset
+  const ceilHalf = Math.ceil((toMs + offset) / HALF_HOUR_MS) * HALF_HOUR_MS - offset
+  const start = floorHour
+  const end = ceilHalf <= start ? start + HOUR_MS : ceilHalf
+  return { fromMs: start, toMs: end, spanMs: end - start }
 }
 
-function placeNote(startPercent: number, endPercent: number, visibleRightPercent: number): NotePlacement {
-  // 留出文字宽度（约 12% 的时间轴）；窄屏默认能看到的时间轴更短，按实际可视宽度算。
-  if (endPercent <= visibleRightPercent - 12) return 'after'
-  if (startPercent >= 14) return 'before'
+/** 条内区间：active 条按时间线切段，其他 kind 原样一段。 */
+function barSegments(
+  row: GanttRow,
+  timeline: PlanViewData['timeline'],
+  nowMs: number,
+): readonly BarSegment[] {
+  const bar = row.bar
+  if (bar === null) return []
+  const start = Date.parse(bar.start)
+  const end = Date.parse(bar.end)
+  if (end <= start) return []
+  const baseTone: BarTone = bar.kind === 'done'
+    ? 'done'
+    : bar.kind === 'cancelled'
+      ? 'cancelled'
+      : bar.kind === 'estimated'
+        ? 'estimated'
+        : 'active'
+  const spans = timeline === null
+    ? []
+    : timeline.spans
+      .filter((span) => span.taskId === row.taskId && span.kind in SPAN_TONE)
+      .map((span) => ({
+        kind: span.kind,
+        from: Math.max(start, Date.parse(span.from)),
+        to: Math.min(end, span.to === null ? nowMs : Date.parse(span.to)),
+      }))
+      .filter((span) => span.to > span.from)
+  if (bar.kind !== 'active' || spans.length === 0) return [{ tone: baseTone, fromMs: start, toMs: end }]
+
+  const points = new Set<number>([start, end])
+  for (const span of spans) {
+    points.add(span.from)
+    points.add(span.to)
+  }
+  const ordered = [...points].sort((left, right) => left - right)
+  const segments: BarSegment[] = []
+  for (let index = 0; index + 1 < ordered.length; index += 1) {
+    const fromMs = ordered[index]
+    const toMs = ordered[index + 1]
+    if (fromMs === undefined || toMs === undefined || toMs <= fromMs) continue
+    const middle = (fromMs + toMs) / 2
+    let tone: BarTone = baseTone
+    let rank = 0
+    for (const span of spans) {
+      if (middle < span.from || middle >= span.to) continue
+      const nextRank = SPAN_PRIORITY[span.kind] ?? 0
+      if (nextRank > rank) {
+        rank = nextRank
+        tone = SPAN_TONE[span.kind]
+      }
+    }
+    segments.push({ tone, fromMs, toMs })
+  }
+  return segments
+}
+
+/** 合并队列里排在本任务前面的第一个任务（设计稿「等 T2 合并后继续」）。 */
+function mergeQueueAhead(data: PlanViewData, taskId: TaskId): TaskId | null {
+  const queue = data.timeline?.mergeQueue ?? []
+  return queue.find((candidate) => candidate !== taskId) ?? null
+}
+
+/** 当前还开着的审批挂起区间；没有为 null。 */
+function openApprovalSpan(row: GanttRow, data: PlanViewData, nowMs: number): { fromMs: number } | null {
+  if (data.timeline === null) return null
+  let latest: number | null = null
+  for (const span of data.timeline.spans) {
+    if (span.taskId !== row.taskId || span.kind !== 'awaiting_approval') continue
+    const from = Date.parse(span.from)
+    const to = span.to === null ? nowMs : Date.parse(span.to)
+    if (from <= nowMs && to >= nowMs) latest = latest === null ? from : Math.min(latest, from)
+  }
+  return latest === null ? null : { fromMs: latest }
+}
+
+/** 虚线余量：active 条从「现在 / 前驱或冲突对策的合并结束」到 expectedEnd。 */
+function remainderRange(
+  row: GanttRow,
+  data: PlanViewData,
+  rowsByTask: ReadonlyMap<TaskId, GanttRow>,
+  predecessors: ReadonlyMap<TaskId, readonly { readonly taskId: TaskId }[]>,
+  nowMs: number,
+): BarRange | null {
+  if (row.bar === null || row.bar.kind !== 'active' || row.expectedEnd === null) return null
+  const endMs = Date.parse(row.bar.end)
+  const expected = Date.parse(row.expectedEnd)
+  if (expected <= endMs) return null
+  let startMs = nowMs
+  for (const predecessor of predecessors.get(row.taskId) ?? []) {
+    const upstream = rowsByTask.get(predecessor.taskId)?.expectedEnd
+    if (upstream !== null && upstream !== undefined) startMs = Math.max(startMs, Date.parse(upstream))
+  }
+  // 跨主题冲突的阻塞按合并队列顺延：等队列里排在前面的任务合完再继续估。
+  const pending = data.pendingInboxByTask.get(row.taskId) ?? null
+  if (row.status === 'blocked' && pending?.kind === 'conflict') {
+    const ahead = mergeQueueAhead(data, row.taskId)
+    const upstream = ahead === null ? null : rowsByTask.get(ahead)?.expectedEnd
+    if (upstream !== null && upstream !== undefined) startMs = Math.max(startMs, Date.parse(upstream))
+  }
+  return startMs < expected ? { fromMs: startMs, toMs: expected } : null
+}
+
+/** 一条状态文字；没有为 null。 */
+function noteForRow(
+  row: GanttRow,
+  data: PlanViewData,
+  endMs: number,
+  nowMs: number,
+  utcOffsetMinutes: number,
+): NoteInfo | null {
+  const bar = row.bar
+  if (bar === null) return null
+  const pending = data.pendingInboxByTask.get(row.taskId) ?? null
+
+  if (row.status === 'blocked') {
+    const actionable = pending !== null
+    if (pending?.kind === 'conflict') {
+      const ahead = mergeQueueAhead(data, row.taskId)
+      if (ahead !== null) {
+        return {
+          tone: 'danger',
+          text: `等 ${ahead} 合并后继续`,
+          cancelled: false,
+          actionable,
+          endMs,
+        }
+      }
+    }
+    return {
+      tone: 'danger',
+      text: pending === null ? '受阻' : '受阻 · 待审核',
+      cancelled: false,
+      actionable,
+      endMs,
+    }
+  }
+  if (bar.kind === 'cancelled') {
+    return { tone: 'neutral', text: '已取消', cancelled: true, actionable: false, endMs }
+  }
+  if (row.status === 'merge_ready' && row.expectedEnd !== null) {
+    return {
+      tone: 'accent',
+      text: `合并 ≈${formatClock(row.expectedEnd, utcOffsetMinutes)}`,
+      cancelled: false,
+      actionable: false,
+      endMs,
+    }
+  }
+  const approval = openApprovalSpan(row, data, nowMs)
+  if (approval !== null) {
+    const minutes = Math.max(0, Math.round((nowMs - approval.fromMs) / MINUTE_MS))
+    return {
+      tone: 'warn',
+      text: `审批挂起 ${minutes} 分 · 预计未知`,
+      cancelled: false,
+      actionable: pending !== null,
+      endMs,
+    }
+  }
+  if (pending !== null) {
+    return { tone: 'warn', text: '待审核', cancelled: false, actionable: true, endMs }
+  }
+  return null
+}
+
+/** 条后状态文字：放在整条（含虚线余量）之后；右边放不下放左侧，再放不下放条下方。 */
+type NotePlacement = 'after' | 'before' | 'below'
+
+/** 11px 状态文字的实际宽度；用 canvas 量，窄屏才能按像素判断放不放得下。 */
+const NOTE_FONT = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "WenQuanYi Zen Hei", sans-serif'
+let noteCanvas: HTMLCanvasElement | null = null
+
+function noteTextWidth(text: string): number {
+  if (typeof document === 'undefined') return Array.from(text).length * 11
+  noteCanvas ??= document.createElement('canvas')
+  const context = noteCanvas.getContext('2d')
+  if (context === null) return Array.from(text).length * 11
+  context.font = NOTE_FONT
+  return context.measureText(text).width
+}
+
+function placeNote(
+  startPercent: number,
+  endPercent: number,
+  visibleRightPercent: number,
+  timeWidth: number,
+  noteWidth: number,
+): NotePlacement {
+  // 窄屏默认能看到的时间轴更短，按像素算右边 / 左边够不够放下这条文字。
+  const after = ((visibleRightPercent - endPercent) / 100) * timeWidth
+  // 末尾允许几像素压在可视边界上（时间轴可横向滚动），与设计稿的「放条后」保持一致。
+  if (after >= noteWidth - 8) return 'after'
+  const before = (startPercent / 100) * timeWidth
+  if (before >= noteWidth) return 'before'
   return 'below'
 }
 
-function noteStyle(placement: NotePlacement, startPercent: number, endPercent: number): CSSProperties {
-  if (placement === 'after') return { left: `${Math.min(98, endPercent)}%` }
+function noteStyle(
+  placement: NotePlacement,
+  startPercent: number,
+  endPercent: number,
+  noteWidth: number,
+  timeWidth: number,
+): CSSProperties {
+  const widthPercent = (noteWidth / Math.max(1, timeWidth)) * 100
+  // 条后留至少 0.5% 再取整到整百分比，和设计稿一样让文字落在干净的位置；再夹住不让文字出右边界。
+  if (placement === 'after') return { left: `${Math.min(98, Math.ceil(endPercent + 0.5), 100 - widthPercent - 1)}%` }
   if (placement === 'before') return { left: `${startPercent}%`, transform: 'translateX(-100%)' }
-  return { left: `${Math.min(98, startPercent)}%` }
+  return { left: `${Math.max(0, Math.min(98, startPercent, 100 - widthPercent - 1))}%` }
 }
 
 export interface PlanGanttProps {
@@ -161,21 +423,31 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
   const [fit, setFit] = useState(false)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [visibleRightPercent, setVisibleRightPercent] = useState(100)
+  const [timeWidth, setTimeWidth] = useState(1)
   const layout = ganttLayout({
     now: data.now,
     features: data.features,
     tasks: data.tasks,
     assignments: data.assignments,
   })
-  const fromMs = Date.parse(layout.from)
-  const toMs = Date.parse(layout.to)
-  const span = Math.max(1, toMs - fromMs)
-  const dayEnabled = span >= DAY_MS
+  const nowMs = Date.parse(data.now)
+  const layoutFromMs = Date.parse(layout.from)
+  const layoutToMs = Date.parse(layout.to)
+  const dayEnabled = layoutToMs - layoutFromMs >= DAY_MS
   const activeScale: GanttScale = scale === 'day' && dayEnabled ? 'day' : 'hour'
-  const ticks = activeScale === 'day' ? dayTicks(fromMs, toMs, utcOffset) : tickTimes(fromMs, toMs)
+  const window = displayWindow(layoutFromMs, layoutToMs, activeScale, utcOffset)
+  const ticks = activeScale === 'day'
+    ? dayTicks(window.fromMs, window.toMs, utcOffset)
+    : tickTimes(window.fromMs, window.toMs)
   const groups = groupRows(data, layout.rows)
+  const rowsByTask = new Map(layout.rows.map((row) => [row.taskId, row]))
   const observations = new Map(data.observation.tasks.map((observation) => [observation.taskId, observation]))
-  const nowPercent = percentOf(Date.parse(data.now), fromMs, span)
+  const nowPercent = percentOf(nowMs, window.fromMs, window.spanMs)
+  const nowText = formatClock(data.now, utcOffset)
+  const badgeWidth = noteTextWidth(nowText) + 12
+  const nowX = (nowPercent / 100) * timeWidth
+  const badgeLeft = nowPercent < 5 ? nowX : nowPercent > 95 ? nowX - badgeWidth : nowX - badgeWidth / 2
+  const badgeRight = badgeLeft + badgeWidth
   const predecessors = taskPredecessors({ features: data.features, tasks: data.tasks })
   const successors = new Map<TaskId, TaskId[]>()
   for (const task of data.tasks) {
@@ -186,6 +458,10 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
     }
   }
   const eta = formatEta(layout.from, layout.to, utcOffset)
+  const deadline = data.plan.deadline === null || data.plan.deadline === undefined
+    ? null
+    : formatDeadline(data.plan.deadline, utcOffset)
+  const criticalSet = new Set(data.criticalPath)
 
   // 窄屏时间轴比可视区宽（520px 最小宽度）：量一下当前视口能看到时间轴的百分之多少，
   // 状态文字按这个可视右边界决定放右 / 左 / 下，避免像默认窄屏那样被裁在边上。
@@ -194,10 +470,11 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
     if (scroll === null) return undefined
     const measure = (): void => {
       const labels = scroll.querySelector('.cwl-gantt-labels')?.getBoundingClientRect().width ?? 0
-      const timeWidth = Math.max(1, scroll.scrollWidth - labels)
+      const nextTimeWidth = Math.max(1, scroll.scrollWidth - labels)
       const visibleWidth = Math.max(1, scroll.clientWidth - labels)
-      const next = Math.min(100, (visibleWidth / timeWidth) * 100)
+      const next = Math.min(100, (visibleWidth / nextTimeWidth) * 100)
       setVisibleRightPercent((previous) => (Math.abs(previous - next) < 0.5 ? previous : next))
+      setTimeWidth((previous) => (Math.abs(previous - nextTimeWidth) < 0.5 ? previous : nextTimeWidth))
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -205,21 +482,31 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
     return () => observer.disconnect()
   }, [activeScale, fit])
 
-  const notePlacements = new Map<TaskId, NotePlacementInfo>()
-  const criticalSet = new Set(data.criticalPath)
-  for (const row of layout.rows) {
-    if (row.bar === null) continue
-    const hasPendingInbox = data.pendingInboxByTask.has(row.taskId)
-    if (row.status !== 'blocked' && row.bar.kind !== 'cancelled' && !hasPendingInbox) continue
-    const start = percentOf(Date.parse(row.bar.start), fromMs, span)
-    const end = percentOf(Date.parse(row.expectedEnd ?? row.bar.end), fromMs, span)
-    notePlacements.set(row.taskId, { placement: placeNote(start, end, visibleRightPercent), start, end })
-  }
+  const rowViews = layout.rows.map((row) => {
+    const segments = barSegments(row, data.timeline, nowMs)
+    const remainder = remainderRange(row, data, rowsByTask, predecessors, nowMs)
+    const barEndMs = row.bar === null ? nowMs : Date.parse(row.bar.end)
+    const noteEndMs = remainder?.toMs ?? Math.max(barEndMs, row.expectedEnd === null ? 0 : Date.parse(row.expectedEnd))
+    const note = noteForRow(row, data, noteEndMs, nowMs, utcOffset)
+    const startMs = row.bar === null ? nowMs : Date.parse(row.bar.start)
+    const notePlacement = note === null
+      ? null
+      : placeNote(
+        percentOf(startMs, window.fromMs, window.spanMs),
+        percentOf(note.endMs, window.fromMs, window.spanMs),
+        visibleRightPercent,
+        timeWidth,
+        noteTextWidth(note.text),
+      )
+    return { row, segments, remainder, note, notePlacement }
+  })
+  const rowViewByTask = new Map(rowViews.map((view) => [view.row.taskId, view]))
 
   const headerItems = (
     <>
       <span className="cwl-gantt-eta">
         预计完成 <span className="cwl-gantt-eta-value" data-testid="gantt-eta">{eta}</span>
+        {deadline === null ? null : <span className="cwl-gantt-deadline"> · 截止 {deadline}</span>}
       </span>
       <div className="cwl-gantt-controls" role="group" aria-label="时间刻度与视图缩放">
         <Button
@@ -271,16 +558,20 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
             <div className="cwl-gantt-axis-spacer">任务</div>
             {groups.map((group) => (
               <Fragment key={group.featureId}>
-                <div className="cwl-gantt-group" title={group.title}>{group.title}</div>
+                <div className="cwl-gantt-group" title={group.title}>
+                  {group.title}{group.topicTitle === null ? '' : ` · ${group.topicTitle}`}
+                </div>
                 {group.rows.map((row) => {
-                  const note = notePlacements.get(row.taskId)
-                  const waiting = row.status === 'pending' || row.status === 'ready'
+                  const view = rowViewByTask.get(row.taskId)
+                  const awaiting = row.status === 'pending' || row.status === 'ready'
+                  const running = taskRunning(row.status)
                   return (
                     <div
                       className="cwl-gantt-label"
                       data-testid={`gantt-label-${row.taskId}`}
-                      data-note-below={note?.placement === 'below' ? 'true' : undefined}
-                      data-waiting={waiting ? 'true' : undefined}
+                      data-note-below={view?.notePlacement === 'below' ? 'true' : undefined}
+                      data-waiting={awaiting ? 'true' : undefined}
+                      data-running={running ? 'true' : undefined}
                       key={row.taskId}
                     >
                       <span className="cwl-gantt-id">{row.taskId}</span>
@@ -295,7 +586,7 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
             <div className="cwl-gantt-grid" aria-hidden="true">
               <span className="cwl-gantt-gridline" style={{ left: '0%' }} />
               {ticks.map((tick) => {
-                const left = percentOf(tick, fromMs, span)
+                const left = percentOf(tick, window.fromMs, window.spanMs)
                 if (left <= 0.1 || left >= 99.9) return null
                 return (
                   <span
@@ -307,22 +598,34 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
               })}
             </div>
             <div className="cwl-gantt-axis" data-testid="gantt-axis">
-              {ticks.map((tick) => {
-                const left = percentOf(tick, fromMs, span)
-                if (left >= 93) return null
-                if (left < nowPercent ? nowPercent - left < 6.5 : left - nowPercent < 3.5) return null
-                return (
-                  <span
-                    className="cwl-gantt-tick"
-                    key={tick}
-                    style={{ left: `${left}%` }}
-                  >
-                    {activeScale === 'day'
-                      ? formatDay(tick, utcOffset)
-                      : formatClock(new Date(tick).toISOString(), utcOffset)}
-                  </span>
-                )
-              })}
+              {(() => {
+                // 面板窄时时间轴只有一两百像素，30 分钟一个标签会叠在一起；标签间距不足 40px 就跳过。
+                let lastLabelX = Number.NEGATIVE_INFINITY
+                return ticks.map((tick) => {
+                  const left = percentOf(tick, window.fromMs, window.spanMs)
+                  if (left >= 93) return null
+                  if (left < nowPercent ? nowPercent - left < 6.5 : left - nowPercent < 3.5) return null
+                  const label = activeScale === 'day'
+                    ? formatDay(tick, utcOffset)
+                    : formatClock(new Date(tick).toISOString(), utcOffset)
+                  const x = (left / 100) * timeWidth
+                  const labelWidth = noteTextWidth(label) + 4
+                  // 标签出右边界、压到「现在」徽标、或和上一个标签挨太近时就不画。
+                  if (x + labelWidth > timeWidth - 1) return null
+                  if (x < badgeRight && x + labelWidth - badgeLeft > 8) return null
+                  if (x - lastLabelX < 40) return null
+                  lastLabelX = x
+                  return (
+                    <span
+                      className="cwl-gantt-tick"
+                      key={tick}
+                      style={{ left: `${left}%` }}
+                    >
+                      {label}
+                    </span>
+                  )
+                })
+              })()}
             </div>
             {groups.map((group) => (
               <Fragment key={group.featureId}>
@@ -340,28 +643,28 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
                       + `${formatClock(row.bar.start, utcOffset)}–${formatClock(row.bar.end, utcOffset)}`
                       + ` · 活跃 ${formatMinutes(active)}`
                       + ` · 前驱 ${predecessorsText} · 后继 ${successorsText}`
-                  const note = notePlacements.get(row.taskId)
+                  const view = rowViewByTask.get(row.taskId)
                   const isCritical = criticalSet.has(row.taskId)
+                  const running = taskRunning(row.status)
+                  const barStartMs = row.bar === null ? nowMs : Date.parse(row.bar.start)
+                  const barEndMs = row.bar === null ? nowMs : Date.parse(row.bar.end)
+                  const barSpan = Math.max(1, barEndMs - barStartMs)
                   return (
                     <div
                       className="cwl-gantt-track"
                       data-testid={`gantt-row-${row.taskId}`}
-                      data-note-below={note?.placement === 'below' ? 'true' : undefined}
+                      data-note-below={view?.notePlacement === 'below' ? 'true' : undefined}
+                      data-running={running ? 'true' : undefined}
                       key={row.taskId}
                     >
-                      {row.bar === null ? null : (
+                      {row.bar === null || view === undefined ? null : (
                         <span
                           className="cwl-gantt-slot"
-                          style={borderStyle(
-                            Date.parse(row.bar.start),
-                            Date.parse(row.bar.end),
-                            fromMs,
-                            span,
-                          )}
+                          style={borderStyle(barStartMs, barEndMs, window.fromMs, window.spanMs)}
                         >
                           <Tooltip label={tip}>
                             <span
-                              className={`cwl-gantt-bar cwl-gantt-bar-${row.bar.kind}`}
+                              className="cwl-gantt-bar"
                               data-testid={`gantt-bar-${row.taskId}`}
                               data-kind={row.bar.kind}
                               data-start={row.bar.start}
@@ -369,87 +672,67 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
                               data-expected-end={row.expectedEnd ?? undefined}
                               data-blocked={row.status === 'blocked' ? 'true' : undefined}
                               data-critical={isCritical ? 'true' : undefined}
-                            />
+                            >
+                              {view.segments.map((segment, index) => (
+                                <span
+                                  className="cwl-gantt-seg"
+                                  data-tone={segment.tone}
+                                  data-critical={isCritical ? 'true' : undefined}
+                                  key={index}
+                                  style={{
+                                    left: `${((segment.fromMs - barStartMs) / barSpan) * 100}%`,
+                                    width: `${((segment.toMs - segment.fromMs) / barSpan) * 100}%`,
+                                  }}
+                                />
+                              ))}
+                            </span>
                           </Tooltip>
                         </span>
                       )}
-                      {row.bar?.kind === 'active' && row.expectedEnd !== null ? (
+                      {view === undefined || view.remainder === null ? null : (
                         <span
                           className="cwl-gantt-rem"
                           data-critical={isCritical ? 'true' : undefined}
-                          style={borderStyle(
-                            Date.parse(row.bar.end),
-                            Date.parse(row.expectedEnd),
-                            fromMs,
-                            span,
-                          )}
+                          style={borderStyle(view.remainder.fromMs, view.remainder.toMs, window.fromMs, window.spanMs)}
                           aria-hidden="true"
                         />
-                      ) : null}
-                      {(() => {
-                        if (row.bar === null || note === undefined) return null
+                      )}
+                      {view === undefined || view.note === null || view.notePlacement === null ? null : (() => {
                         const pendingInbox = data.pendingInboxByTask.get(row.taskId) ?? null
-                        if (row.status === 'blocked') {
-                          const text = pendingInbox !== null ? '受阻 · 待审核' : '受阻'
-                          return pendingInbox !== null && onFocusInbox !== undefined ? (
-                            <button
-                              type="button"
-                              className="cwl-gantt-note cwl-gantt-note-danger cwl-gantt-note-btn"
-                              data-testid={`gantt-note-${row.taskId}`}
-                              data-placement={note.placement}
-                              style={noteStyle(note.placement, note.start, note.end)}
-                              onClick={() => onFocusInbox(pendingInbox.itemId)}
-                            >
-                              {text}
-                            </button>
-                          ) : (
-                            <span
-                              className="cwl-gantt-note cwl-gantt-note-danger"
-                              data-testid={`gantt-note-${row.taskId}`}
-                              data-placement={note.placement}
-                              style={noteStyle(note.placement, note.start, note.end)}
-                            >
-                              {text}
-                            </span>
-                          )
-                        }
-                        if (row.bar.kind === 'cancelled') {
+                        const noteWidth = noteTextWidth(view.note.text)
+                        const style = noteStyle(
+                          view.notePlacement,
+                          percentOf(barStartMs, window.fromMs, window.spanMs),
+                          percentOf(view.note.endMs, window.fromMs, window.spanMs),
+                          noteWidth,
+                          timeWidth,
+                        )
+                        const className = `cwl-gantt-note cwl-gantt-note-${view.note.tone}`
+                        if (view.note.actionable && pendingInbox !== null && onFocusInbox !== undefined) {
                           return (
-                            <span
-                              className="cwl-gantt-note"
-                              data-testid={`gantt-note-${row.taskId}`}
-                              data-cancelled="true"
-                              data-placement={note.placement}
-                              style={noteStyle(note.placement, note.start, note.end)}
-                            >
-                              已取消
-                            </span>
-                          )
-                        }
-                        if (pendingInbox !== null) {
-                          return onFocusInbox !== undefined ? (
                             <button
                               type="button"
-                              className="cwl-gantt-note cwl-gantt-note-warn cwl-gantt-note-btn"
+                              className={`${className} cwl-gantt-note-btn`}
                               data-testid={`gantt-note-${row.taskId}`}
-                              data-placement={note.placement}
-                              style={noteStyle(note.placement, note.start, note.end)}
+                              data-placement={view.notePlacement}
+                              style={style}
                               onClick={() => onFocusInbox(pendingInbox.itemId)}
                             >
-                              待审核
+                              {view.note.text}
                             </button>
-                          ) : (
-                            <span
-                              className="cwl-gantt-note cwl-gantt-note-warn"
-                              data-testid={`gantt-note-${row.taskId}`}
-                              data-placement={note.placement}
-                              style={noteStyle(note.placement, note.start, note.end)}
-                            >
-                              待审核
-                            </span>
                           )
                         }
-                        return null
+                        return (
+                          <span
+                            className={className}
+                            data-testid={`gantt-note-${row.taskId}`}
+                            data-cancelled={view.note.cancelled ? 'true' : undefined}
+                            data-placement={view.notePlacement}
+                            style={style}
+                          >
+                            {view.note.text}
+                          </span>
+                        )
                       })()}
                     </div>
                   )
@@ -464,7 +747,7 @@ export function PlanGantt({ data, onFocusInbox, headerSlot = null }: PlanGanttPr
               }}
               aria-hidden="true"
             >
-              {formatClock(data.now, utcOffset)}
+              {nowText}
             </span>
             <span
               className="cwl-gantt-now"

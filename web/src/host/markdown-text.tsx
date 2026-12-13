@@ -36,6 +36,8 @@ function sourceAttrs(token: Token): ElementAttrs {
 }
 
 const ABSOLUTE_HREF = /^[a-z][a-z0-9+.-]*:/i
+/** 指向工作区图稿（Mermaid 源码 / Excalidraw 场景）的链接：渲染成带缩略图的卡片。 */
+const ARTIFACT_HREF = /\.(mmd|excalidraw)$/i
 
 /** token 属性可能是 string / number；链接和标题一律按文本处理。 */
 function attrText(token: Token, name: string): string | null {
@@ -101,14 +103,25 @@ function tagOf(token: Token): string {
   }
 }
 
-function attrsOf(token: Token): ElementAttrs {
+function attrsOf(token: Token, onOpenPath?: (path: string) => void): ElementAttrs {
   const attrs = sourceAttrs(token)
   if (token.type === 'link_open') {
     const href = safeHref(attrText(token, 'href'))
     if (href !== null) {
       attrs.href = href
-      attrs.target = '_blank'
-      attrs.rel = 'noopener noreferrer'
+      if (ARTIFACT_HREF.test(href)) {
+        ;(attrs as Record<string, unknown>).className = 'cwl-md-artifact-link'
+        ;(attrs as Record<string, unknown>)['data-artifact'] = href.endsWith('.excalidraw') ? 'canvas' : 'diagram'
+        if (onOpenPath !== undefined) {
+          attrs.onClick = (event) => {
+            event.preventDefault()
+            onOpenPath(href)
+          }
+        }
+      } else {
+        attrs.target = '_blank'
+        attrs.rel = 'noopener noreferrer'
+      }
     }
     const title = attrText(token, 'title')
     if (title !== null && title !== '') attrs.title = title
@@ -174,7 +187,20 @@ interface Frame {
  * 把 token 流折成 React 元素。nesting 为 1 / -1 的 token 用栈配对，
  * 因此列表、引用、表格（thead/tr/th/td）都不用为每种嵌套写一遍递归。
  */
-function renderTokens(tokens: readonly Token[], prefix: string): ReactNode[] {
+/** 图稿链接卡左侧的缩略图：三格流程示意，纯装饰，不参与无障碍树。 */
+function artifactPreview(): ReactElement {
+  return createElement(
+    'span',
+    { className: 'cwl-md-artifact-preview', 'aria-hidden': 'true' },
+    createElement('span', { key: 'a', className: 'cwl-md-artifact-box' }),
+    '→',
+    createElement('span', { key: 'b', className: 'cwl-md-artifact-box' }),
+    '→',
+    createElement('span', { key: 'c', className: 'cwl-md-artifact-box' }),
+  )
+}
+
+function renderTokens(tokens: readonly Token[], prefix: string, onOpenPath?: (path: string) => void): ReactNode[] {
   const root: ReactNode[] = []
   const stack: Frame[] = []
   const append = (node: ReactNode): void => {
@@ -185,7 +211,7 @@ function renderTokens(tokens: readonly Token[], prefix: string): ReactNode[] {
 
   tokens.forEach((token, index) => {
     if (token.type === 'inline') {
-      for (const child of renderTokens(token.children ?? [], `${prefix}-${index}`)) append(child)
+      for (const child of renderTokens(token.children ?? [], `${prefix}-${index}`, onOpenPath)) append(child)
       return
     }
     if (token.nesting === 1) {
@@ -195,10 +221,12 @@ function renderTokens(tokens: readonly Token[], prefix: string): ReactNode[] {
     if (token.nesting === -1) {
       const frame = stack.pop()
       if (frame === undefined) return
+      const href = frame.token.type === 'link_open' ? safeHref(attrText(frame.token, 'href')) : null
+      const children = href !== null && ARTIFACT_HREF.test(href) ? [artifactPreview(), ...frame.children] : frame.children
       append(element(tagOf(frame.token), {
         key: `${prefix}-${frame.index}`,
-        ...attrsOf(frame.token),
-      }, frame.children))
+        ...attrsOf(frame.token, onOpenPath),
+      }, children))
       return
     }
     const node = leafOf(token, `${prefix}-${index}`)
@@ -211,10 +239,12 @@ function renderTokens(tokens: readonly Token[], prefix: string): ReactNode[] {
 export interface MarkdownTextProps {
   readonly text: string
   readonly className?: string
+  /** 图稿链接的宿主打开方式；不给时按普通链接跳转。 */
+  readonly onOpenPath?: (path: string) => void
 }
 
 /** 阅读态正文；块级元素带源码行范围，批注层用 [data-source-line-start] 定位。 */
-export function MarkdownText({ text, className }: MarkdownTextProps): ReactElement {
-  const nodes = useMemo(() => renderTokens(MARKDOWN.parse(text, {}), 'md'), [text])
+export function MarkdownText({ text, className, onOpenPath }: MarkdownTextProps): ReactElement {
+  const nodes = useMemo(() => renderTokens(MARKDOWN.parse(text, {}), 'md', onOpenPath), [text, onOpenPath])
   return <div className={className === undefined ? 'cwl-md' : `cwl-md ${className}`}>{nodes}</div>
 }
