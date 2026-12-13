@@ -150,7 +150,8 @@ test('接受建议：文档版本 + 1，原文被替换的批注收进「找不�
   await page.getByTestId('suggestion-accept-SG1').click()
   await expect(page.getByTestId('work-item-revision')).toHaveText('r2')
   await expect(page.getByTestId('annotated-doc')).toContainText('让用户一眼看清任务在跑还是在等依赖')
-  await expect(page.getByTestId('annotation-gutter').getByTestId('annotation-card-TH1')).toHaveCount(0)
+  await expect(page.getByTestId('annotation-gutter').getByTestId('annotation-card-TH1')).toHaveCount(1)
+  await expect(page.getByTestId('annotation-stale').getByTestId('annotation-card-TH1')).toBeVisible()
   await expect(page.getByTestId('annotation-stale')).toContainText('找不到原文的批注（1）')
   await expect(page.getByTestId('annotation-stale')).toContainText('原文已改动')
   // 另一条建议随改动重定位，仍可处理。
@@ -247,3 +248,18 @@ for (const theme of ['light', 'dark'] as const) {
     })
   }
 }
+
+test('阅读态：文档目录可展开收起；批注按钮是批注栏唯一入口', async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS.wide)
+  await openWorkItem(page)
+  const toggle = page.getByTestId('outline-toggle')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.click()
+  await expect(page.getByTestId('document-outline')).toContainText('目标')
+  await toggle.click()
+  await expect(page.getByTestId('document-outline').locator('li')).toHaveCount(0)
+
+  await page.getByTestId('work-item-thread-count').click()
+  await expect(page.getByTestId('annotation-gutter')).toHaveCount(0)
+  await expect(page.getByTestId('annotation-resolved-toggle')).toHaveCount(0)
+})

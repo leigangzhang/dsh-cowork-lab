@@ -215,7 +215,14 @@ export function WorkItemTab({
       ) : (
         <div className={editDoc ? 'cwl-work-item-body cwl-work-item-body-edit' : 'cwl-work-item-body'} data-testid="work-item-body">
           {mode === 'read' ? (
-            <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} onOpenPath={onOpenPath} />
+            <AnnotatedDocument
+              view={view}
+              actions={actions}
+              utcOffsetMinutes={utcOffsetMinutes}
+              onOpenPath={onOpenPath}
+              showThreads={showThreads}
+              onShowThreads={() => setShowThreads(true)}
+            />
           ) : mode === 'source' ? (
             <SourceView text={view.item.text} />
           ) : (

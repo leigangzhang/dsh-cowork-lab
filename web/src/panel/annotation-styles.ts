@@ -246,7 +246,39 @@ export const ANNOTATION_CSS = `
 .cwl-anno-compose .cwl-input, .cwl-anno-card > .cwl-input { width: 100%; box-sizing: border-box; margin-top: 6px; }
 .cwl-anno-error { margin: 4px 0 0; color: var(--cwk-danger); font-size: 12px; }
 
-.cwl-anno-footer { margin-top: 24px; display: flex; flex-direction: column; gap: 12px; max-width: 420px; }
+.cwl-anno-archive { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }
+.cwl-anno-archive-float {
+  top: 30px; max-height: 70%; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 10px;
+  background: var(--cwk-surface); border-radius: var(--cwk-radius-lg);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--cwk-ink) 22%, transparent);
+}
+.cwl-anno[data-layout="off"] .cwl-anno-grid { grid-template-columns: minmax(0, 1fr); }
+
+/* 文档目录：收起时只占正文左上角的空白；展开时宽处占一列、窄处盖在正文上。 */
+.cwl-anno-wrap { position: relative; display: flex; align-items: stretch; }
+.cwl-anno-wrap > .cwl-anno-grid { flex: 1; min-width: 0; }
+.cwl-toc { position: absolute; top: 0; bottom: 0; left: 8px; width: 0; z-index: 4; }
+.cwl-toc-sticky {
+  position: sticky; top: 8px; margin-top: 8px; width: max-content; max-width: 240px;
+  display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
+}
+.cwl-toc[data-open] .cwl-toc-sticky {
+  width: 220px; padding: 6px; border-radius: var(--cwk-radius-lg); background: var(--cwk-surface);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--cwk-ink) 18%, transparent);
+}
+.cwl-toc[data-open][data-docked] { position: static; flex: none; width: 196px; }
+.cwl-toc[data-open][data-docked] .cwl-toc-sticky {
+  width: auto; box-shadow: none; background: transparent; max-height: calc(100vh - 220px); overflow: auto;
+}
+.cwl-toc-toggle { font-size: 12px; font-weight: 400; color: var(--cwk-soft); }
+.cwl-toc-list { list-style: none; margin: 0; padding: 0; width: 100%; }
+.cwl-toc-item {
+  width: 100%; border: 0; background: transparent; padding: 4px 8px; text-align: left; cursor: pointer;
+  font: inherit; font-size: 12px; line-height: 1.5; color: var(--cwk-muted); border-radius: var(--cwk-radius-sm);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cwl-toc-item:hover { background: var(--cwk-surfaceMuted); color: var(--cwk-ink); }
+.cwl-anno[data-outline][data-layout="rail"] .cwl-anno-doc { padding-top: 40px; }
 .cwl-anno-list-title { margin: 0; color: var(--cwk-muted); font-size: 12px; font-weight: 500; }
 .cwl-anno-list-toggle { align-self: flex-start; }
 

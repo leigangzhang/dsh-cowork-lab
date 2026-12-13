@@ -24,6 +24,8 @@ import {
 import type { AnnotationThread, Suggestion, TextAnchor, WorkItemAuthor, WorkItemView } from '../../../src/protocol/index.ts'
 import { anchorFromRange, relocateAnchor } from '../../../src/core/index.ts'
 import { MarkdownText } from '../host/markdown-text.tsx'
+import { markdownOutline } from '../../../src/core/markdown-tools.ts'
+import { DocumentOutline } from './document-outline.tsx'
 import { Button } from '../shared/ui/button.tsx'
 import { Chip } from '../shared/ui/chip.tsx'
 import { Input } from '../shared/ui/field.tsx'
@@ -170,9 +172,13 @@ export interface AnnotatedDocumentProps {
   readonly utcOffsetMinutes: number
   /** 正文里图稿链接的打开方式；不接时链接走普通跳转。 */
   readonly onOpenPath?: (path: string) => void
+  /** 标签头的「批注」开关：关掉时不显示批注栏（高亮保留）。 */
+  readonly showThreads?: boolean
+  /** 批注栏关着时从选区新建批注，要先打开批注栏。 */
+  readonly onShowThreads?: () => void
 }
 
-export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath }: AnnotatedDocumentProps): ReactElement {
+export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath, showThreads = true, onShowThreads }: AnnotatedDocumentProps): ReactElement {
   const { item } = view
   const gridRef = useRef<HTMLDivElement>(null)
   const docRef = useRef<HTMLDivElement>(null)
@@ -186,6 +192,11 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map())
   const [showResolved, setShowResolved] = useState(false)
   const rail = width > 0 && width < RAIL_BELOW
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [rootWidth, setRootWidth] = useState(0)
+  const [outlineOpen, setOutlineOpen] = useState<boolean | null>(null)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const outline = useMemo(() => markdownOutline(item.text), [item.text])
 
   // ---- 数据：可定位的卡片、失效与已解决的批注 ----
   const { items, stale, resolved } = useMemo(() => {
@@ -277,10 +288,14 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
   useLayoutEffect(() => {
     const grid = gridRef.current
     if (grid === null) return undefined
-    const measure = (): void => setWidth(grid.getBoundingClientRect().width)
+    const measure = (): void => {
+      setWidth(grid.getBoundingClientRect().width)
+      setRootWidth(rootRef.current?.getBoundingClientRect().width ?? 0)
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(grid)
+    if (rootRef.current !== null) observer.observe(rootRef.current)
     return () => observer.disconnect()
   }, [])
 
@@ -437,6 +452,7 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
 
   const startDraft = (kind: Draft['kind']): void => {
     if (toolbar === null) return
+    onShowThreads?.()
     setDraft({ kind, start: toolbar.start, end: toolbar.end })
     setToolbar(null)
     setActiveId(null)
@@ -577,9 +593,68 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
   const focused = items.find((entry) => entry.id === focusId)
   const focusedBox = focused === undefined ? undefined : boxes.get(focused.id)
 
+  /** 找不到原文和已解决的批注：收在批注栏末尾（窄处在标记轨的弹层里），不再放到正文下方。 */
+  const hasArchive = stale.length > 0 || resolved.length > 0
+  const archive = hasArchive ? (
+    <>
+      {stale.length > 0 ? (
+        <section className="cwl-anno-list" data-testid="annotation-stale" aria-label="找不到原文的批注">
+          <h3 className="cwl-anno-list-title">找不到原文的批注（{stale.length}）</h3>
+          {stale.map((thread) => (
+            <ThreadCard
+              key={thread.threadId}
+              thread={thread}
+              linked={view.suggestions.filter((suggestion) => suggestion.threadId === thread.threadId)}
+              actions={actions}
+              utcOffsetMinutes={utcOffsetMinutes}
+              active={activeId === thread.threadId}
+              floating={false}
+              onActivate={() => setActiveId(thread.threadId)}
+            />
+          ))}
+        </section>
+      ) : null}
+      {resolved.length > 0 ? (
+        <section className="cwl-anno-list" data-testid="annotation-resolved" aria-label="已解决的批注">
+          <Button
+            variant="ghost"
+            className="cwl-btn cwl-anno-list-toggle"
+            testId="annotation-resolved-toggle"
+            ariaExpanded={showResolved}
+            onClick={() => setShowResolved((value) => !value)}
+          >
+            {showResolved ? '收起' : '显示'}已解决的批注（{resolved.length}）
+          </Button>
+          {showResolved
+            ? resolved.map((thread) => (
+                <ThreadCard
+                  key={thread.threadId}
+                  thread={thread}
+                  linked={view.suggestions.filter((suggestion) => suggestion.threadId === thread.threadId)}
+                  actions={actions}
+                  utcOffsetMinutes={utcOffsetMinutes}
+                  active={activeId === thread.threadId}
+                  floating={false}
+                  onActivate={() => setActiveId(thread.threadId)}
+                />
+              ))
+            : null}
+        </section>
+      ) : null}
+    </>
+  ) : null
+  const layout = !showThreads ? 'off' : rail ? 'rail' : 'gutter'
+  const docked = rootWidth >= 820
+  const tocOpen = outlineOpen ?? rootWidth >= 1100
+  const hasOutline = outline.length > 1
+
   return (
-    <div className="cwl-anno" data-testid="annotated-document" data-layout={rail ? 'rail' : 'gutter'} onKeyDown={onKeyDown}>
-      {rail ? summary : null}
+    <div className="cwl-anno" data-testid="annotated-document" data-layout={layout} data-outline={hasOutline || undefined} ref={rootRef} onKeyDown={onKeyDown}>
+      {layout === 'rail' ? summary : null}
+      <div className="cwl-anno-wrap">
+      {hasOutline ? (
+        <DocumentOutline entries={outline} open={tocOpen} docked={docked} docRef={docRef} onToggle={() => setOutlineOpen(!tocOpen)} />
+      ) : null}
       <div className="cwl-anno-grid" ref={gridRef}>
         <div
           className="cwl-anno-doc"
@@ -593,8 +668,20 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
           <MarkdownText text={item.text} className="cwl-work-item-md" onOpenPath={onOpenPath} />
         </div>
 
-        {rail ? (
+        {!showThreads ? null : rail ? (
           <div className="cwl-anno-rail" data-testid="annotation-rail">
+            {hasArchive ? (
+              <Button
+                variant="ghost"
+                className="cwl-anno-marker"
+                testId="annotation-archive-marker"
+                ariaLabel="已解决和找不到原文的批注"
+                ariaPressed={archiveOpen}
+                onClick={() => setArchiveOpen((value) => !value)}
+              >
+                …
+              </Button>
+            ) : null}
             {items.map((entry) => {
               const box = boxes.get(entry.id)
               if (box === undefined || entry.kind === 'draft') return null
@@ -620,10 +707,17 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
           <div className="cwl-anno-gutter" data-testid="annotation-gutter" style={{ minHeight: gutterHeight }}>
             {summary}
             {items.map((entry) => renderCard(entry, false))}
+            {hasArchive ? (
+              <div className="cwl-anno-archive" style={{ marginTop: gutterHeight }}>{archive}</div>
+            ) : null}
           </div>
         )}
 
-        {rail && focused !== undefined && focusedBox !== undefined ? (
+        {showThreads && rail && archiveOpen && hasArchive ? (
+          <div className="cwl-anno-float cwl-anno-archive-float">{archive}</div>
+        ) : null}
+
+        {showThreads && rail && focused !== undefined && focusedBox !== undefined ? (
           <div className="cwl-anno-float" style={{ top: focusedBox.bottom + 6 }}>
             {renderCard(focused, true)}
           </div>
@@ -647,55 +741,7 @@ export function AnnotatedDocument({ view, actions, utcOffsetMinutes, onOpenPath 
           </div>
         ) : null}
       </div>
-
-      {stale.length > 0 || resolved.length > 0 ? (
-        <footer className="cwl-anno-footer">
-          {stale.length > 0 ? (
-            <section className="cwl-anno-list" data-testid="annotation-stale" aria-label="找不到原文的批注">
-              <h3 className="cwl-anno-list-title">找不到原文的批注（{stale.length}）</h3>
-              {stale.map((thread) => (
-                <ThreadCard
-                  key={thread.threadId}
-                  thread={thread}
-                  linked={view.suggestions.filter((suggestion) => suggestion.threadId === thread.threadId)}
-                  actions={actions}
-                  utcOffsetMinutes={utcOffsetMinutes}
-                  active={activeId === thread.threadId}
-                  floating={false}
-                  onActivate={() => setActiveId(thread.threadId)}
-                />
-              ))}
-            </section>
-          ) : null}
-          {resolved.length > 0 ? (
-            <section className="cwl-anno-list" data-testid="annotation-resolved" aria-label="已解决的批注">
-              <Button
-                variant="ghost"
-                className="cwl-btn cwl-anno-list-toggle"
-                testId="annotation-resolved-toggle"
-                ariaExpanded={showResolved}
-                onClick={() => setShowResolved((value) => !value)}
-              >
-                {showResolved ? '收起' : '显示'}已解决的批注（{resolved.length}）
-              </Button>
-              {showResolved
-                ? resolved.map((thread) => (
-                    <ThreadCard
-                      key={thread.threadId}
-                      thread={thread}
-                      linked={view.suggestions.filter((suggestion) => suggestion.threadId === thread.threadId)}
-                      actions={actions}
-                      utcOffsetMinutes={utcOffsetMinutes}
-                      active={activeId === thread.threadId}
-                      floating={false}
-                      onActivate={() => setActiveId(thread.threadId)}
-                    />
-                  ))
-                : null}
-            </section>
-          ) : null}
-        </footer>
-      ) : null}
+      </div>
     </div>
   )
 }
