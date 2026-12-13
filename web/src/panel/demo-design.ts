@@ -21,6 +21,7 @@ import {
   createDecisions,
   createInboxResolver,
   createInterjections,
+  createMemoryCommands,
   createMergeFlow,
   createOrchestrator,
   createPatchCommands,
@@ -39,7 +40,9 @@ import {
   patchNotices,
   planTimeline as buildPlanTimeline,
   projectDecisions,
+  projectMemoryView,
   projectRunParamsDefaults,
+  projectReviews,
   projectStudioAssets,
   projectWorkItems,
   runParamChanges,
@@ -63,6 +66,7 @@ import {
   type InboxAction,
   type InboxItem,
   type InboxItemId,
+  type Interjection,
   type IsoTime,
   type NotificationsView,
   type PlanDraft,
@@ -144,6 +148,41 @@ const W1_DOC = [
   '[导出流程图 · 点击在新标签打开 · ⌘ 点击在分栏打开](docs/diagrams/export-flow.mmd "打开导出流程图")',
   '',
   '大文件会在后台生成，完成后通过邮件提醒你。',
+  '',
+].join('\n')
+
+/** scene=work-item-edit（WorkItemDoc.dc.html）：包含快速开始、内联 Mermaid 块与注意事项清单的后续版本。 */
+const W1_EDIT_DOC = [
+  '# 导出数据',
+  '',
+  '导出功能把当前视图的数据保存为 CSV 或 JSON 文件，不改动原始数据。',
+  '',
+  '## 快速开始',
+  '',
+  '1. 打开要导出的列表。',
+  '2. 点击右上角「**导出**」，选择格式。',
+  '3. 文件下载到浏览器的默认目录。',
+  '',
+  '## 文件格式',
+  '',
+  '| 格式 | 编码 | 适合 |',
+  '| --- | --- | --- |',
+  '| CSV | UTF-8 带 BOM | Excel、表格工具 |',
+  '| JSON | UTF-8 | 程序处理 |',
+  '',
+  '## 导出流程',
+  '',
+  '```mermaid',
+  'flowchart LR',
+  '  选择范围 --> 选择格式 --> 后台生成 --> 下载',
+  '```',
+  '',
+  '大文件会在后台生成，完成后通过邮件提醒你。',
+  '',
+  '## 注意事项',
+  '',
+  '- [x] 超过 10 万行时分批导出',
+  '- [ ] 补充权限说明',
   '',
 ].join('\n')
 
@@ -774,6 +813,15 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     newInboxItemId,
   })
   const runParams = createRunParamsCommand({ projectId: PROJECT_ID, ports, store })
+  let policySeq = 0
+  let conventionSeq = 0
+  const memoryCommands = createMemoryCommands({
+    projectId: PROJECT_ID,
+    ports,
+    store,
+    newPolicyId: () => `P${++policySeq}`,
+    newConventionId: () => `CV${++conventionSeq}`,
+  })
 
   const notifyCancelled = async (patch: PlanPatch, toRev: number, sinceSeq: number): Promise<void> => {
     const events = await ports.events.read(sinceSeq)
@@ -936,8 +984,29 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     const t1Done = mainOverview ? atLocal(18, 47) : atLocal(18, 52)
     const t2Start = mainOverview ? atLocal(18, 47) : atLocal(18, 52)
     const t4Merge = mainOverview ? atLocal(19, 14) : atLocal(19, 15)
-    if (mainOverview) ports.clock.set(atLocal(17, 30))
+    if (!mainOverview) {
+      // 17:00–17:35 项目默认的历史调整：项目记忆「变更记录」9 条 = 这 8 条 + 18:00 的最终值。
+      // 只改事件历史，最终值仍是设计稿的 Settings 值，计划页/甘特不受影响。
+      ports.clock.set(atLocal(17, 0))
+      await runParams.setProjectDefaults({ maxActiveTopics: 2 })
+      ports.clock.set(atLocal(17, 5))
+      await runParams.setProjectDefaults({ maxActiveTopics: 3 })
+      ports.clock.set(atLocal(17, 10))
+      await runParams.setProjectDefaults({ watchdogTickSeconds: 90 })
+      ports.clock.set(atLocal(17, 15))
+      await runParams.setProjectDefaults({ watchdogTickSeconds: 120 })
+      ports.clock.set(atLocal(17, 20))
+      await runParams.setProjectDefaults({ watchdogTickSeconds: 60 })
+      ports.clock.set(atLocal(17, 25))
+      await runParams.setProjectDefaults({ autonomy: 'auto' })
+      ports.clock.set(atLocal(17, 30))
+      await runParams.setProjectDefaults({ autonomy: 'manual' })
+      ports.clock.set(atLocal(17, 35))
+      await runParams.setProjectDefaults({ budgets: { ...DEFAULT_RUN_PARAMS.budgets, maxReplans: 3 } })
+    }
+
     // 17:30（默认 18:00）项目级运行参数默认（Settings 设计稿）
+    ports.clock.set(mainOverview ? atLocal(17, 30) : atLocal(18, 0))
     await runParams.setProjectDefaults({
       maxActiveTopics: 3,
       featureBindsTopic: true,
@@ -1090,6 +1159,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       text: '每个 PR 合并前跑 npm run check',
       enforcedBy: null,
       createdAt: ports.clock.now(),
+      check: { kind: 'require_before', trigger: 'gh pr merge', required: 'npm run check' },
     }, false)
 
     if (mainOverview) {
@@ -1268,14 +1338,71 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await reconciler.reconcile({ dryRun: false })
 
-    // 19:04 规则 r2（锁定子代理模型为 deepseek-flash），计划版本升至 v2
+    // 19:04 用户插话「以后子代理除了 reviewer 只用 deepseek-flash。」，master 措辞成规则 r2
+    // （锁定子代理模型），计划版本升至 v2。核心的 interject 用原话直接当规则文本，这里按设计稿
+    // 分别记录 master 措辞后的规则与用户原话，两条事件仍走同一个投影。
     ports.clock.set(atLocal(19, 4))
-    await appendPolicy({
+    const planAtR2 = (await store.snapshot()).plans.get(PLAN_ID)
+    if (planAtR2 === undefined) throw new Error(`design 种子计划不存在：${PLAN_ID}`)
+    const r2At = ports.clock.now()
+    const policyR2: Policy = {
       policyId: 'r2',
       text: '派生子代理时，除 reviewer 外只用 deepseek-flash',
       enforcedBy: 'subagentModel',
-      createdAt: ports.clock.now(),
+      createdAt: r2At,
+    }
+    const interjectionR2: Interjection = {
+      interjectionId: `J${++interjectionSeq}`,
+      planId: PLAN_ID,
+      kind: 'policy',
+      text: '以后子代理除了 reviewer 只用 deepseek-flash。',
+      taskId: null,
+      effect: { kind: 'policy_added', policyId: policyR2.policyId },
+      createdAt: r2At,
+      sessionId: MASTER.sessionId,
+    }
+    const r2Events = await ports.events.append([
+      {
+        at: r2At,
+        projectId: PROJECT_ID,
+        type: 'plan.policy_changed',
+        actor: 'master',
+        payload: {
+          planId: PLAN_ID,
+          rev: planAtR2.rev + 1,
+          policiesRev: planAtR2.policiesRev + 1,
+          added: policyR2,
+          removedPolicyId: null,
+        },
+      },
+      {
+        at: r2At,
+        projectId: PROJECT_ID,
+        type: 'interjection.classified',
+        actor: 'master',
+        payload: { interjection: interjectionR2 },
+      },
+    ])
+    for (const event of r2Events) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+
+    // 19:10 项目约定 4 条（项目记忆「约定与所有权」的计数与设计稿一致）
+    ports.clock.set(atLocal(19, 10))
+    await memoryCommands.addConvention({
+      text: 'schema.ts 归后端主题，前端只读',
+      paths: ['src/store/schema.ts'],
+      topicId: TOPIC_API_ID,
     })
+    await memoryCommands.addConvention({
+      text: '导出文档放 docs/export.md',
+      paths: ['docs/export.md'],
+      topicId: TOPIC_DOC_ID,
+    })
+    await memoryCommands.addConvention({
+      text: '导出按钮的样式改动先对设计稿',
+      paths: ['web/src/export/'],
+      topicId: TOPIC_UI_ID,
+    })
+    await memoryCommands.addConvention({ text: '计划补丁先提案，批准后再应用', paths: [] })
 
     // 19:12 看门狗复查（T5 询问 10 分钟无回应 → suspect 进收件箱，12 分钟前）+ 创建 3 个工作项及批注建议
     ports.clock.set(atLocal(19, 12))
@@ -1291,14 +1418,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     )
     await reconciler.reconcile({ dryRun: false })
     const itemNow = ports.clock.now()
+    const isEditScene = designScene() === 'work-item-edit'
+    const w1Text = isEditScene ? W1_EDIT_DOC : W1_DOC
     await linkWorkItem('T5', {
       workItemId: W1_ID,
       planId: PLAN_ID,
       taskId: 'T5',
-      title: '导出文档',
+      title: isEditScene ? '导出功能使用说明' : '导出文档',
       path: 'docs/export.md',
       kind: 'markdown',
-      text: W1_DOC,
+      text: w1Text,
       revision: 1,
       createdAt: itemNow,
       updatedAt: itemNow,
@@ -1308,7 +1437,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       await workItems.revise({
         workItemId: W1_ID,
         baseRevision: revision - 1,
-        text: revision % 2 === 0 ? `${W1_DOC}\n` : W1_DOC,
+        text: revision % 2 === 0 ? `${w1Text}\n` : w1Text,
         source: 'user',
       })
     }
@@ -1345,37 +1474,74 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       updatedAt: itemNow,
     })
 
-    // W1 批注 + 回复 + 建议：一条批注，两处建议（新增 BOM 说明、邮件改站内通知）。
-    const bomAt = W1_DOC.indexOf(W1_QUOTE_BOM)
-    const mailAt = W1_DOC.indexOf(W1_QUOTE_MAIL)
-    const tableTailAt = W1_DOC.indexOf(W1_QUOTE_TABLE_TAIL)
-    const { threadId: w1Thread } = await workItems.addAnnotation({
-      workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
-      body: '为什么要带 BOM？补一句说明。',
-      author: 'user',
-    })
-    await workItems.reply({
-      threadId: w1Thread,
-      body: '已补充，见表格下方建议。',
-      author: 'topic',
-    })
-    await workItems.propose({
-      workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, tableTailAt, tableTailAt + W1_QUOTE_TABLE_TAIL.length, 14),
-      replacement: `${W1_QUOTE_TABLE_TAIL}\n\n${BOM_NOTE}`,
-      author: 'topic',
-      threadId: w1Thread,
-      rationale: '新增 BOM 说明',
-    })
-    await workItems.propose({
-      workItemId: W1_ID,
-      anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
-      replacement: '站内通知',
-      author: 'topic',
-      threadId: w1Thread,
-      rationale: '「邮件」改为「站内通知」',
-    })
+    // W1 批注 + 回复 + 建议
+    if (isEditScene) {
+      const bomAt = W1_EDIT_DOC.indexOf(W1_QUOTE_BOM)
+      const mailAt = W1_EDIT_DOC.indexOf(W1_QUOTE_MAIL)
+      const resolvedAt = W1_EDIT_DOC.indexOf('超过 10 万行时分批导出')
+      const { threadId: doneThread } = await workItems.addAnnotation({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_EDIT_DOC, resolvedAt, resolvedAt + '超过 10 万行时分批导出'.length, 14),
+        body: '补一下大文件分批导出的提示。',
+        author: 'user',
+      })
+      await workItems.resolveThread({ threadId: doneThread, resolved: true })
+      ports.clock.set(atLocal(19, 28))
+      await workItems.propose({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_EDIT_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
+        replacement: '站内通知',
+        author: 'topic',
+        threadId: null,
+        rationale: '「邮件」改为「站内通知」：通知方式按产品规范统一。',
+      })
+      ports.clock.set(atLocal(19, 30))
+      const { threadId: w1Thread } = await workItems.addAnnotation({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_EDIT_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
+        body: '为什么要带 BOM？在表格下补一句说明。',
+        author: 'user',
+      })
+      ports.clock.set(atLocal(19, 31))
+      await workItems.reply({
+        threadId: w1Thread,
+        body: 'Excel 打开中文 CSV 需要 BOM，否则会乱码。我在表格下加一句，正在修改。',
+        author: 'topic',
+      })
+      ports.clock.set(itemNow)
+    } else {
+      // 默认场景（WorkItemSidebar）：一条批注，两处建议（新增 BOM 说明、邮件改站内通知）。
+      const bomAt = W1_DOC.indexOf(W1_QUOTE_BOM)
+      const mailAt = W1_DOC.indexOf(W1_QUOTE_MAIL)
+      const tableTailAt = W1_DOC.indexOf(W1_QUOTE_TABLE_TAIL)
+      const { threadId: w1Thread } = await workItems.addAnnotation({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_DOC, bomAt, bomAt + W1_QUOTE_BOM.length, 14),
+        body: '为什么要带 BOM？补一句说明。',
+        author: 'user',
+      })
+      await workItems.reply({
+        threadId: w1Thread,
+        body: '已补充，见表格下方建议。',
+        author: 'topic',
+      })
+      await workItems.propose({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_DOC, tableTailAt, tableTailAt + W1_QUOTE_TABLE_TAIL.length, 14),
+        replacement: `${W1_QUOTE_TABLE_TAIL}\n\n${BOM_NOTE}`,
+        author: 'topic',
+        threadId: w1Thread,
+        rationale: '新增 BOM 说明',
+      })
+      await workItems.propose({
+        workItemId: W1_ID,
+        anchor: anchorFromRange(W1_DOC, mailAt, mailAt + W1_QUOTE_MAIL.length, 14),
+        replacement: '站内通知',
+        author: 'topic',
+        threadId: w1Thread,
+        rationale: '「邮件」改为「站内通知」',
+      })
+    }
 
     // W2 图表节点批注 + 文字建议
     const diagSuggestAt = W2_DIAGRAM.indexOf(W2_SUGGEST_QUOTE)
@@ -1766,6 +1932,27 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       }
     }
 
+
+    // 主题页和运行总览的画板里这个会话还在（主题无响应、健康「可疑 1」要读它），这两个场景不释放。
+    if (!isTopicsScene && !mainOverview) {
+      // 19:24 固定设计稿时刻；同一时刻释放 T5 的无响应会话（session_lost）。
+      // 任务仍是 suspect、收件箱条目保留，用时还是 44/40；项目记忆的「在跑会话」从 3 回到 2，
+      // r2 的送达与设计稿一样是 2/2。
+      ports.clock.set(atLocal(19, 24))
+      const t5Assignment = [...(await store.snapshot()).assignments.values()].find(
+        (assignment) => assignment.taskId === 'T5' && assignment.state !== 'released',
+      )
+      if (t5Assignment === undefined) throw new Error('design 种子 T5 的在途 assignment 不存在')
+      const t5Released = await ports.events.append([{
+        at: ports.clock.now(),
+        projectId: PROJECT_ID,
+        type: 'assignment.released',
+        actor: 'watchdog',
+        payload: { assignmentId: t5Assignment.assignmentId, reason: 'session_lost' },
+      }])
+      for (const event of t5Released) ports.publisher.publish(PROJECT_ID, { type: 'event', event })
+    }
+
     return ports.events.head()
   }
 
@@ -1933,7 +2120,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       const plans = await store.snapshot()
       const assets = projectStudioAssets(EMPTY_STUDIO_ASSETS, events)
       const workItemProjection = projectWorkItems(EMPTY_WORK_ITEMS, events)
-      const entries = studioEntries({ plans, workItems: workItemProjection, assets, decisions: projectDecisions(events) })
+      const entries = studioEntries({ plans, workItems: workItemProjection, assets, decisions: projectDecisions(events), reviews: projectReviews(events) })
       const views: WorkItemView[] = []
       for (const item of workItemProjection.items.values()) {
         const view = workItemView(workItemProjection, item.workItemId)
@@ -1959,6 +2146,16 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
     async runParamChanges() {
       return runParamChanges(await ports.events.read())
     },
+
+    async memory() {
+      return projectMemoryView({
+        now: ports.clock.now(),
+        projection: await store.snapshot(),
+        events: await ports.events.read(),
+      })
+    },
+
+    memoryCommands,
 
     async decisions() {
       const records = [...projectDecisions(await ports.events.read()).values()]

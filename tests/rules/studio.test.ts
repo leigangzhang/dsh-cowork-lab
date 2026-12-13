@@ -14,6 +14,7 @@ import {
   ProjectionError,
   projectStudioAssets,
   StudioError,
+  projectReviews,
   studioEntries,
   workItemStage,
   type Projection,
@@ -313,5 +314,21 @@ test('studioEntries：file 资料没有扩展名时 subtype 为「文件」；�
   assert.deepEqual(entries.map((e) => [e.entryId, e.subtype, e.title, e.subtitle]), [
     ['report:PR1', '重规划', `重规划：${'一'.repeat(40)}`, '已失效 · 取消 1 个任务 · 改动 1 个任务'],
     ['output:A9', '文件', '资料 A9', '已关联会话'],
+  ])
+})
+
+test('studioEntries：每次评审出一张「评审」报告；任务不在投影里的跳过', opts, () => {
+  const base = input()
+  const task = [...base.plans.tasks.values()][0]!
+  const events = [
+    ev(1, 'review.recorded', { taskId: task.taskId, verdict: 'pass', note: '', topicId: 'topic-1', topicName: '导出 API', sessionId: 's-1' }),
+    ev(2, 'review.recorded', { taskId: task.taskId, verdict: 'needs_revision', note: '缺测试', topicId: null, topicName: null, sessionId: null }),
+    ev(3, 'review.recorded', { taskId: 'T404', verdict: 'pass', note: '', topicId: null, topicName: null, sessionId: null }),
+  ]
+  const entries = studioEntries({ plans: base.plans, workItems: EMPTY_WORK_ITEMS, assets: { seq: 0, assets: new Map() }, reviews: projectReviews(events) })
+    .filter((e) => e.subtype === '评审')
+  assert.deepEqual(entries.map((e) => [e.entryId, e.category, e.title, e.subtitle, e.linked, e.sessionId, e.target, e.removable]), [
+    ['report:review-2', 'report', `评审报告：${task.taskId} ${task.title}`, 'reviewer 子代理 · 退回', false, null, { kind: 'plan', planId: task.planId }, false],
+    ['report:review-1', 'report', `评审报告：${task.taskId} ${task.title}`, 'reviewer 子代理 · 主题「导出 API」· pass', true, 's-1', { kind: 'plan', planId: task.planId }, false],
   ])
 })

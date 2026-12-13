@@ -569,6 +569,10 @@ export interface RunParamsCardProps {
   readonly defaults?: RunParams
   /** P7：「存为项目默认」；不给就不显示这个按钮。 */
   readonly onSaveDefaults?: (patch: Partial<RunParams>) => Promise<SetRunParamsResult>
+  /** 项目记忆「打开运行参数」：递增的请求编号，变化时打开编辑弹窗。 */
+  readonly openRequest?: number
+  /** 请求已处理：调用方把 openRequest 归零，避免下次挂载再弹。 */
+  readonly onOpenRequestHandled?: () => void
   /** 面板头部的设置按钮：数字变化时打开弹窗（运行总览把设置入口放在页头）。 */
   readonly openSignal?: number
   /** 运行总览把设置入口放在页头：页内只留标题行，明细在「编辑」弹窗里。 */
@@ -580,6 +584,8 @@ export function RunParamsCard({
   onSave,
   defaults = DEFAULT_RUN_PARAMS,
   onSaveDefaults,
+  openRequest = 0,
+  onOpenRequestHandled,
   openSignal = 0,
   summaryOnly = false,
 }: RunParamsCardProps): ReactElement {
@@ -589,6 +595,11 @@ export function RunParamsCard({
   useEffect(() => {
     if (openSignal > 0) setEditing(true)
   }, [openSignal])
+  useEffect(() => {
+    if (openRequest <= 0) return
+    setEditing(true)
+    onOpenRequestHandled?.()
+  }, [openRequest, onOpenRequestHandled])
   return (
     <>
       <ReadOnlyParams plan={plan} params={params} overridden={overridden} onEdit={() => setEditing(true)} summaryOnly={summaryOnly} />

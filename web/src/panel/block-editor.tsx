@@ -46,6 +46,37 @@ const EDITOR_THEME: Extension = EditorView.theme({
   },
 })
 
+/** 块内嵌入式编辑器外观（工作项编辑态）：与纸面正文 14px / 1.75 对齐，不撑开额外空行。 */
+const INLINE_EDITOR_THEME: Extension = EditorView.theme({
+  '&': {
+    color: 'var(--cwk-ink)',
+    backgroundColor: 'transparent',
+    fontSize: '14px',
+  },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-scroller': {
+    fontFamily: 'inherit',
+    lineHeight: '1.75',
+    overflow: 'visible',
+  },
+  '.cm-content': {
+    padding: '0',
+    minHeight: '1.75em',
+    caretColor: 'var(--cwk-accent)',
+  },
+  '.cm-line': { padding: '0' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--cwk-accent)' },
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': {
+    backgroundColor: 'var(--cwl-selected)',
+  },
+  '.cm-gutters': { display: 'none' },
+  '.cm-activeLine': { backgroundColor: 'transparent' },
+  '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': {
+    backgroundColor: 'var(--cwk-accentSoft)',
+    outline: '1px solid var(--cwk-accent)',
+  },
+})
+
 interface FormatButton {
   readonly format: MarkdownFormat
   readonly label: string
@@ -64,6 +95,35 @@ const FORMAT_BUTTONS: readonly FormatButton[] = [
   { format: 'quote', label: '引用', glyph: '引用' },
 ]
 
+function inlineFormatContent(format: MarkdownFormat): ReactElement | string {
+  switch (format) {
+    case 'heading':
+      return '正文 ▾'
+    case 'bold':
+      return 'B'
+    case 'italic':
+      return 'I'
+    case 'code':
+      return '{ }'
+    case 'bullet':
+      return (
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5" />
+        </svg>
+      )
+    case 'link':
+      return (
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1" />
+        </svg>
+      )
+    case 'ordered':
+      return '1.'
+    case 'quote':
+      return '❝'
+  }
+}
+
 export interface BlockEditorProps {
   /** 整篇工作项文本。 */
   readonly text: string
@@ -72,6 +132,8 @@ export interface BlockEditorProps {
   /** 要编辑的块在全文中的行范围（1 起、闭区间）。 */
   readonly lineStart: number
   readonly lineEnd: number
+  /** card：独立演示卡片样式；inline：工作项编辑态悬浮工具条 + 无撑高内联编辑。 */
+  readonly variant?: 'card' | 'inline'
   /** 保存整篇新文本；内容没变时不会调用（等同取消）。 */
   readonly onSave: (nextText: string, baseRevision: number) => void
   readonly onCancel: () => void
@@ -82,6 +144,7 @@ export function BlockEditor({
   revision,
   lineStart,
   lineEnd,
+  variant = 'card',
   onSave,
   onCancel,
 }: BlockEditorProps): ReactElement {
@@ -147,7 +210,7 @@ export function BlockEditor({
           ...historyKeymap,
         ]),
         EditorView.lineWrapping,
-        EDITOR_THEME,
+        variant === 'inline' ? INLINE_EDITOR_THEME : EDITOR_THEME,
         EditorView.contentAttributes.of({
           'aria-label': '块内 Markdown 编辑',
           'data-testid': 'block-editor-input',
@@ -167,7 +230,72 @@ export function BlockEditor({
       view.destroy()
       viewRef.current = null
     }
-  }, [])
+  }, [variant])
+
+  if (variant === 'inline') {
+    const inlineOrder: readonly MarkdownFormat[] = ['heading', 'bold', 'italic', 'code', 'bullet', 'link', 'ordered', 'quote']
+    const buttonByFormat = new Map(FORMAT_BUTTONS.map((item) => [item.format, item]))
+    return (
+      <div
+        className="cwl-block-editor cwl-block-editor-inline"
+        data-testid="block-editor"
+        data-line-start={lineStart}
+        data-line-end={lineEnd}
+        data-revision={revision}
+      >
+        <div className="cwl-block-editor-toolbar cwl-block-editor-toolbar-float" role="toolbar" aria-label="Markdown 格式">
+          {inlineOrder.map((format) => {
+            const item = buttonByFormat.get(format)
+            if (item === undefined) return null
+            const extra = format === 'heading'
+              ? ' cwl-be-tb-wide'
+              : format === 'bold'
+                ? ' cwl-be-tb-bold'
+                : format === 'italic'
+                  ? ' cwl-be-tb-italic'
+                  : format === 'code'
+                    ? ' cwl-be-tb-mono'
+                    : ''
+            return (
+              <Button
+                key={item.format}
+                variant="ghost"
+                className={`cwl-be-tb${extra}`}
+                testId={`block-format-${item.format}`}
+                ariaLabel={`格式化：${item.label}`}
+                onClick={() => formatRef.current(item.format)}
+              >
+                <Tooltip label={item.label}>
+                  <span>{inlineFormatContent(item.format)}</span>
+                </Tooltip>
+              </Button>
+            )
+          })}
+          <span className="cwl-be-sep" aria-hidden="true" />
+          <Button
+            variant="ghost"
+            className="cwl-be-action cwl-be-action-cancel"
+            testId="block-cancel"
+            ariaLabel="取消编辑（Escape）"
+            onClick={() => cancelRef.current()}
+          >
+            取消
+          </Button>
+          <Button
+            variant="ghost"
+            className="cwl-be-action cwl-be-action-save"
+            testId="block-save"
+            ariaLabel="保存编辑（Mod-Enter）"
+            onClick={() => saveRef.current()}
+          >
+            保存
+          </Button>
+        </div>
+        <div className="cwl-block-editor-host cwl-block-editor-host-inline" ref={hostRef} />
+        {dirty ? <span className="cwl-block-editor-dirty cwl-block-editor-dirty-inline" data-testid="block-editor-dirty">未保存</span> : null}
+      </div>
+    )
+  }
 
   return (
     <div

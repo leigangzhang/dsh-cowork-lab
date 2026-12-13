@@ -39,10 +39,12 @@ export interface WorkItemTabProps {
   /** null：只读（没有接上命令）。 */
   readonly actions?: WorkItemActions | null
   readonly task?: WorkItemTaskRef | null
+  readonly topicName?: string | null
+  readonly topicActive?: boolean
   readonly topicTitle?: string | null
+  readonly onBack?: (() => void) | null
   readonly utcOffsetMinutes?: number
   readonly initialMode?: WorkItemMode
-  readonly onBack?: (() => void) | null
   /** 打开正文里指向的工作项文件（图表的链接卡）；没接上时链接走普通跳转。 */
   readonly onOpenPath?: (path: string) => void
 }
@@ -51,10 +53,12 @@ export function WorkItemTab({
   view,
   actions = null,
   task = null,
+  topicName = null,
+  topicActive = false,
   topicTitle = null,
+  onBack = null,
   utcOffsetMinutes = 0,
   initialMode = 'read',
-  onBack = null,
   onOpenPath,
 }: WorkItemTabProps): ReactElement {
   const [mode, setMode] = useState<WorkItemMode>(initialMode)
@@ -68,6 +72,7 @@ export function WorkItemTab({
   const groupedSuggestions = view.suggestions.filter((suggestion) => suggestion.threadId !== null && suggestion.status === 'open').length
   const diagram = view.item.kind === 'diagram'
   const canvas = view.item.kind === 'canvas'
+  const editDoc = !diagram && !canvas && mode === 'edit'
   const confirmed = view.confirmedRevision === view.item.revision
 
   const confirm = (): void => {
@@ -119,14 +124,39 @@ export function WorkItemTab({
       data-suggestions={pendingSuggestions}
     >
       {diagram ? null : (
-        <header className="cwl-work-item-head">
-          <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
-            <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>{' '}
-            <span className="cwl-work-item-crumb-rest">
-              {'· 工作项'}
-              {task === null ? ' · 手动打开' : ` · ${view.item.title} ${task.taskId}`}
-            </span>
-          </p>
+        <header className={editDoc ? 'cwl-work-item-head cwl-work-item-head-edit' : 'cwl-work-item-head'}>
+          {editDoc ? (
+            <div className="cwl-wi-edit-head-left" data-testid="work-item-crumb">
+              <button
+                type="button"
+                className="cwl-wi-back"
+                aria-label="返回工作项列表"
+                disabled={onBack === null}
+                title={onBack === null ? '当前为独立视图' : '返回工作项列表'}
+                onClick={onBack ?? undefined}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M15 6l-6 6 6 6" />
+                </svg>
+              </button>
+              <h1 className="cwl-wi-edit-title">{view.item.title}</h1>
+              <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>
+              {topicName !== null && topicActive ? (
+                <span className="cwl-wi-edit-badge">
+                  <span className="cwl-wi-edit-badge-dot" aria-hidden="true" />
+                  {topicName} 正在修改
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <p className="cwl-work-item-crumb" data-testid="work-item-crumb">
+              <span className="cwl-work-item-path" data-testid="work-item-path">{view.item.path}</span>{' '}
+              <span className="cwl-work-item-crumb-rest">
+                {'· 工作项'}
+                {task === null ? ' · 手动打开' : ` · ${view.item.title} ${task.taskId}`}
+              </span>
+            </p>
+          )}
           <div className="cwl-work-item-tools">
             {canvas ? null : (
               <div className="cwl-work-item-modes" role="tablist" aria-label="文档视图">
@@ -183,22 +213,36 @@ export function WorkItemTab({
           <CanvasView view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} />
         </div>
       ) : (
-        <div className="cwl-work-item-body" data-testid="work-item-body">
+        <div className={editDoc ? 'cwl-work-item-body cwl-work-item-body-edit' : 'cwl-work-item-body'} data-testid="work-item-body">
           {mode === 'read' ? (
             <AnnotatedDocument view={view} actions={actions} utcOffsetMinutes={utcOffsetMinutes} onOpenPath={onOpenPath} />
           ) : mode === 'source' ? (
             <SourceView text={view.item.text} />
           ) : (
-            <EditableDocument view={view} actions={actions} />
+            <EditableDocument
+              view={view}
+              actions={actions}
+              utcOffsetMinutes={utcOffsetMinutes}
+              showThreads={showThreads}
+              topicName={topicName}
+              onOpenPath={onOpenPath}
+            />
           )}
         </div>
       )}
       {diagram ? null : (
-        <footer className="cwl-work-item-foot">
+        <footer className={editDoc ? 'cwl-work-item-foot cwl-work-item-foot-edit' : 'cwl-work-item-foot'}>
           <span className="cwl-work-item-live">
             <span className="cwl-wil-live" aria-hidden="true" />
-            <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
+            {editDoc ? (
+              <span>已保存 · <span data-testid="work-item-revision">r{view.item.revision}</span> · 实时</span>
+            ) : (
+              <span>实时 · <span data-testid="work-item-revision">r{view.item.revision}</span></span>
+            )}
           </span>
+          {editDoc && pendingSuggestions > 0 ? (
+            <span>主题建议修改 {pendingSuggestions} 处待处理</span>
+          ) : null}
           {/* 阈值和批注层共用 RAIL_BELOW，文案不再描述不存在的底部抽屉。 */}
           {mode === 'read' ? <span className="cwl-work-item-foot-hint">栏宽 &lt; {RAIL_BELOW} 时批注收成右侧标记轨</span> : null}
         </footer>
