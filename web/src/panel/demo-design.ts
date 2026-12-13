@@ -42,6 +42,7 @@ import {
   projectDecisions,
   projectMemoryView,
   projectRunParamsDefaults,
+  projectReviews,
   projectStudioAssets,
   projectWorkItems,
   runParamChanges,
@@ -2016,7 +2017,7 @@ export function createDesignCore(stream: SimulatedEventStream): LiveCore {
       const plans = await store.snapshot()
       const assets = projectStudioAssets(EMPTY_STUDIO_ASSETS, events)
       const workItemProjection = projectWorkItems(EMPTY_WORK_ITEMS, events)
-      const entries = studioEntries({ plans, workItems: workItemProjection, assets, decisions: projectDecisions(events) })
+      const entries = studioEntries({ plans, workItems: workItemProjection, assets, decisions: projectDecisions(events), reviews: projectReviews(events) })
       const views: WorkItemView[] = []
       for (const item of workItemProjection.items.values()) {
         const view = workItemView(workItemProjection, item.workItemId)

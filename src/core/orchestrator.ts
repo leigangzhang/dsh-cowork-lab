@@ -34,6 +34,7 @@
  *
  * recordReview(taskId, verdict, note)（P1 简化：评审通过即视为已合并）：
  *    任务不存在或不是 in_review → 抛 IllegalTransitionError(当前状态或 'missing', 目标状态)，不写事件。
+ *    两种结论都先写 review.recorded（taskId、verdict、note、指派的 topicId、topics.list() 里该主题的 title、sessionId），同一次 append。
  *    pass：in_review → merge_ready（review_pass）、merge_ready → done（merged）、assignment.released { reason: 'done' }（该任务未释放的那条）。
  *      P7：deps.deferMerge 为 true 时只写 in_review → merge_ready（review_pass），任务留在 merge_ready 等 merge-flow.ts 合并，
  *      assignment 不释放（合并成功时由合并流程释放）。
@@ -307,7 +308,14 @@ export function createOrchestrator(deps: OrchestratorDeps): Orchestrator {
     }
 
     const now = ports.clock.now()
-    const events: NewDomainEvent[] = []
+    const topicName = (await topics.list()).find((topic) => topic.topicId === assignment.topicId)?.title ?? null
+    const events: NewDomainEvent[] = [{
+      at: now,
+      projectId,
+      type: 'review.recorded',
+      actor: 'plugin',
+      payload: { taskId, verdict, note, topicId: assignment.topicId, topicName, sessionId },
+    }]
     if (verdict === 'pass') {
       // P1 简化：评审通过即视为已合并，两次状态转换一次写完；P7 deferMerge 时停在 merge_ready。
       events.push(statusChanged(now, taskId, 'in_review', 'merge_ready', 'review_pass'))

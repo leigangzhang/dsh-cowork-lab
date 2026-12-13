@@ -83,6 +83,7 @@ function brief(events: readonly DomainEvent[]): string[] {
     if (e.type === 'assignment.released') return `released:${e.payload.assignmentId}:${e.payload.reason}`
     if (e.type === 'feature.topic_bound') return `bound:${e.payload.featureId}:${e.payload.topicId}`
     if (e.type === 'assignment.reserved') return `reserved:${e.payload.assignment.assignmentId}`
+    if (e.type === 'review.recorded') return `review:${e.payload.taskId}:${e.payload.verdict}`
     return e.type
   })
 }
@@ -211,7 +212,7 @@ test('编排器：上报 done → in_review，评审通过 → done 并放行下
   assert.deepEqual((await w.orch.runRound()).skipped, [{ taskId: 'T2', reason: 'deps_unmet' }])
   const head = await w.ports.events.head()
   await w.orch.recordReview('T1', 'pass', '')
-  assert.deepEqual(brief(await eventsAfter(w, head)), ['T1:in_review>merge_ready:review_pass', 'T1:merge_ready>done:merged', 'released:A1:done'])
+  assert.deepEqual(brief(await eventsAfter(w, head)), ['review:T1:pass', 'T1:in_review>merge_ready:review_pass', 'T1:merge_ready>done:merged', 'released:A1:done'])
   const next = await w.orch.runRound()
   assert.deepEqual(next.dispatched.map((d) => [d.taskId, d.route, d.topicId, d.sessionId]), [['T2', 'reuse', 'topic-1', 'mem-session-1']])
 })
@@ -226,7 +227,7 @@ test('编排器：评审退回 → running，并把意见投给主题会话', op
   )
   const head = await w.ports.events.head()
   await w.orch.recordReview('T1', 'needs_revision', '缺测试')
-  assert.deepEqual(brief(await eventsAfter(w, head)), ['T1:in_review>running:needs_revision'])
+  assert.deepEqual(brief(await eventsAfter(w, head)), ['review:T1:needs_revision', 'T1:in_review>running:needs_revision'])
   const inbox = w.ports.sessions.sessions.get('mem-session-1')!.inbox
   assert.deepEqual(inbox.at(-1), { hostMessageId: inbox.at(-1)!.hostMessageId, text: '【评审退回】T1：缺测试', mode: 'queue' })
   await assert.rejects(w.orch.recordReview('T1', 'pass', ''), IllegalTransitionError)
