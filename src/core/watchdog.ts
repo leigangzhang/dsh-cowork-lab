@@ -52,6 +52,7 @@ import type {
   AssignmentId,
   IsoTime,
   Plan,
+  PlanId,
   SessionId,
   Task,
   TaskId,
@@ -138,34 +139,49 @@ interface LeaseSignal {
   readonly limitMinutes: number
 }
 
+/** 第 4 步 a：投递后迟迟没开工。 */
+function staleDispatchSignal(
+  assignment: Assignment,
+  session: ObservedSession,
+  now: IsoTime,
+  dispatchedAt: IsoTime,
+): LeaseSignal | null {
+  if (assignment.state !== 'dispatched' || session.running) return null
+  if (!reached(now, dispatchedAt, assignment.deadlines.dispatchToStartMinutes)) return null
+  return { kind: 'stale_dispatch', at: dispatchedAt, limitMinutes: assignment.deadlines.dispatchToStartMinutes }
+}
+
+/** 第 4 步 b：会话空闲，且空闲后没有上报进展。 */
+function silentIdleSignal(assignment: Assignment, session: ObservedSession, now: IsoTime): LeaseSignal | null {
+  if (assignment.state !== 'running' || session.running || session.lastEventAt === null) return null
+  const idleSince = session.lastEventAt
+  const reportedAfterIdle =
+    assignment.lastProgressAt !== null && Date.parse(assignment.lastProgressAt) >= Date.parse(idleSince)
+  if (reportedAfterIdle || !reached(now, idleSince, assignment.deadlines.reportGraceMinutes)) return null
+  return { kind: 'silent_idle', at: idleSince, limitMinutes: assignment.deadlines.reportGraceMinutes }
+}
+
+/** 第 4 步 c：会话在跑但心跳超时。 */
+function stalledSignal(
+  assignment: Assignment,
+  session: ObservedSession,
+  now: IsoTime,
+  dispatchedAt: IsoTime,
+): LeaseSignal | null {
+  if (assignment.state !== 'running' || !session.running) return null
+  const lastProgressAt = assignment.lastProgressAt ?? assignment.startedAt ?? dispatchedAt
+  if (!reached(now, lastProgressAt, assignment.deadlines.heartbeatMinutes)) return null
+  return { kind: 'stalled', at: lastProgressAt, limitMinutes: assignment.deadlines.heartbeatMinutes }
+}
+
 /** 第 4 步：取第一个成立的时限信号。 */
 function leaseSignal(assignment: Assignment, session: ObservedSession, now: IsoTime): LeaseSignal | null {
-  const { deadlines } = assignment
   const dispatchedAt = assignment.dispatchedAt ?? assignment.reservedAt
-
-  if (assignment.state === 'dispatched' && !session.running) {
-    if (reached(now, dispatchedAt, deadlines.dispatchToStartMinutes)) {
-      return { kind: 'stale_dispatch', at: dispatchedAt, limitMinutes: deadlines.dispatchToStartMinutes }
-    }
-  }
-
-  if (assignment.state === 'running' && !session.running && session.lastEventAt !== null) {
-    const idleSince = session.lastEventAt
-    const reportedAfterIdle =
-      assignment.lastProgressAt !== null && Date.parse(assignment.lastProgressAt) >= Date.parse(idleSince)
-    if (!reportedAfterIdle && reached(now, idleSince, deadlines.reportGraceMinutes)) {
-      return { kind: 'silent_idle', at: idleSince, limitMinutes: deadlines.reportGraceMinutes }
-    }
-  }
-
-  if (assignment.state === 'running' && session.running) {
-    const lastProgressAt = assignment.lastProgressAt ?? assignment.startedAt ?? dispatchedAt
-    if (reached(now, lastProgressAt, deadlines.heartbeatMinutes)) {
-      return { kind: 'stalled', at: lastProgressAt, limitMinutes: deadlines.heartbeatMinutes }
-    }
-  }
-
-  return null
+  return (
+    staleDispatchSignal(assignment, session, now, dispatchedAt)
+    ?? silentIdleSignal(assignment, session, now)
+    ?? stalledSignal(assignment, session, now, dispatchedAt)
+  )
 }
 
 /** 注入限频：60 分钟内 ≥ INJECTIONS_PER_HOUR 次。 */
@@ -192,102 +208,175 @@ function mostRecentAt(times: readonly IsoTime[]): IsoTime | null {
   return latest
 }
 
+interface FindingBase {
+  readonly assignmentId: AssignmentId
+  readonly taskId: TaskId
+  readonly sessionId: SessionId | null
+}
+
+interface LeaseContext {
+  readonly now: IsoTime
+  readonly handled: ReadonlySet<string>
+  readonly openQueries: WatchdogInput['openQueries']
+  readonly injections: WatchdogInput['injections']
+  readonly suspensions: WatchdogInput['suspensions']
+  readonly plansById: ReadonlyMap<PlanId, Plan>
+}
+
+/** 一、候选：只看 dispatched / running。 */
+function isLeaseCandidate(assignment: Assignment): boolean {
+  return assignment.state === 'dispatched' || assignment.state === 'running'
+}
+
+/** 任务必须存在且未结束。 */
+function isActiveTask(task: Task | undefined): task is Task {
+  return task !== undefined && task.status !== 'done' && task.status !== 'cancelled'
+}
+
+/** 二.1 会话丢失。 */
+function lostSessionFinding(base: FindingBase): WatchdogFinding {
+  return {
+    kind: 'lost_session',
+    key: `lost_session:${base.assignmentId}`,
+    ...base,
+    action: 'reclaim',
+    evidence: `会话 ${base.sessionId ?? '（未绑定）'} 不存在或已归档，回收租约`,
+  }
+}
+
+/** 二.2 审批挂起：只告警，不再做后续检查。 */
+function approvalPendingFinding(
+  base: FindingBase,
+  sessionId: SessionId,
+  pendingSince: IsoTime,
+  now: IsoTime,
+  handled: ReadonlySet<string>,
+): WatchdogFinding | null {
+  const key = `approval_pending:${base.assignmentId}`
+  const waiting = elapsedMinutes(now, pendingSince)
+  if (waiting < APPROVAL_ALERT_AFTER_MINUTES || handled.has(key)) return null
+  return {
+    kind: 'approval_pending',
+    key,
+    ...base,
+    action: 'alert',
+    evidence: `会话 ${sessionId} 审批挂起 ${formatMinutes(waiting)} 分钟（≥ ${APPROVAL_ALERT_AFTER_MINUTES} 分钟）`,
+  }
+}
+
+/** 二.4 时限信号对应的 finding。 */
+function leaseSignalFinding(
+  base: FindingBase,
+  signal: LeaseSignal,
+  action: WatchdogAction,
+  now: IsoTime,
+): WatchdogFinding {
+  return {
+    kind: signal.kind,
+    key: `${signal.kind}:${base.assignmentId}`,
+    ...base,
+    action,
+    evidence: `${signal.kind}：距 ${signal.at} 已 ${formatMinutes(elapsedMinutes(now, signal.at))} 分钟（≥ ${signal.limitMinutes} 分钟）`,
+  }
+}
+
+/** 二.5 overrun（按活跃时间，扣除宿主睡眠）。 */
+function overrunFinding(
+  base: FindingBase,
+  assignment: Assignment,
+  now: IsoTime,
+  suspensions: WatchdogInput['suspensions'],
+  handled: ReadonlySet<string>,
+): WatchdogFinding | null {
+  if (assignment.state !== 'running' || assignment.startedAt === null) return null
+  const key = `overrun:${base.assignmentId}`
+  const running = activeMinutes(assignment.startedAt, now, suspensions)
+  if (running < assignment.deadlines.startToDoneMinutes || handled.has(key)) return null
+  return {
+    kind: 'overrun',
+    key,
+    ...base,
+    action: 'alert',
+    evidence: `开工 ${formatMinutes(running)} 分钟未完成（≥ ${assignment.deadlines.startToDoneMinutes} 分钟）`,
+  }
+}
+
+/** 二.6 计划 policies 比任务契约新，且注入不受限。 */
+function policiesBehindFinding(
+  base: FindingBase,
+  task: Task,
+  plan: Plan,
+  sessionId: SessionId,
+  now: IsoTime,
+  injections: WatchdogInput['injections'],
+  handled: ReadonlySet<string>,
+): WatchdogFinding | null {
+  if (plan.policiesRev <= task.contract.policiesRev) return null
+  const key = `policies_behind:${base.assignmentId}@${plan.policiesRev}`
+  const limited = injectionCapReached(now, sessionId, injections) || inInjectionCooldown(now, sessionId, injections)
+  if (handled.has(key) || limited) return null
+  return {
+    kind: 'policies_behind',
+    key,
+    ...base,
+    action: 'resend_policies',
+    evidence: `计划 policies 版本 ${plan.policiesRev} 比契约 ${task.contract.policiesRev} 新`,
+  }
+}
+
+/** 二、按顺序检查一个 assignment；命中即停的检查返回后不再做后续步骤。 */
+function evaluateAssignment(
+  context: LeaseContext,
+  assignment: Assignment,
+  task: Task,
+  sessionId: SessionId | null,
+  session: ObservedSession | undefined,
+): WatchdogFinding[] {
+  const base: FindingBase = { assignmentId: assignment.assignmentId, taskId: task.taskId, sessionId }
+  if (sessionId === null || session === undefined || session.archived) return [lostSessionFinding(base)]
+  if (session.pendingApprovalSince !== null) {
+    const finding = approvalPendingFinding(base, sessionId, session.pendingApprovalSince, context.now, context.handled)
+    return finding === null ? [] : [finding]
+  }
+  if (UNTIMED_TASK_STATUSES.has(task.status)) return []
+  const signal = leaseSignal(assignment, session, context.now)
+  if (signal !== null) {
+    if (task.status === 'suspect') return []
+    const action = decideLadderAction(assignment, sessionId, context.now, context.openQueries, context.injections)
+    return action === null ? [] : [leaseSignalFinding(base, signal, action, context.now)]
+  }
+  const overrun = overrunFinding(base, assignment, context.now, context.suspensions, context.handled)
+  const plan = context.plansById.get(task.planId)
+  const policies = plan === undefined
+    ? null
+    : policiesBehindFinding(base, task, plan, sessionId, context.now, context.injections, context.handled)
+  return [overrun, policies].filter((finding): finding is WatchdogFinding => finding !== null)
+}
+
 export function evaluateLeases(input: WatchdogInput): readonly WatchdogFinding[] {
   const { now, handledKeys, openQueries, injections } = input
   const handled = new Set(handledKeys)
   const tasksById = new Map(input.tasks.map((task) => [task.taskId, task]))
   const plansById = new Map(input.plans.map((plan) => [plan.planId, plan]))
   const sessionsById = new Map(input.sessions.map((session) => [session.sessionId, session]))
+  const context: LeaseContext = {
+    now,
+    handled,
+    openQueries,
+    injections,
+    suspensions: input.suspensions,
+    plansById,
+  }
   const findings: WatchdogFinding[] = []
 
   for (const assignment of input.assignments) {
-    // 一、候选：只看 dispatched / running，任务必须存在且未结束。
-    if (assignment.state !== 'dispatched' && assignment.state !== 'running') continue
+    if (!isLeaseCandidate(assignment)) continue
     const task = tasksById.get(assignment.taskId)
-    if (task === undefined || task.status === 'done' || task.status === 'cancelled') continue
-
+    if (!isActiveTask(task)) continue
     const sessionId = assignment.sessionId
     const session = sessionId === null ? undefined : sessionsById.get(sessionId)
-    const base = { assignmentId: assignment.assignmentId, taskId: task.taskId, sessionId }
-
-    // 二.1 会话丢失：任务 blocked / suspect 也照样回收。
-    if (sessionId === null || session === undefined || session.archived) {
-      findings.push({
-        kind: 'lost_session',
-        key: `lost_session:${assignment.assignmentId}`,
-        ...base,
-        action: 'reclaim',
-        evidence: `会话 ${sessionId ?? '（未绑定）'} 不存在或已归档，回收租约`,
-      })
-      continue
-    }
-
-    // 二.2 审批挂起：停止后续所有检查（审批期间不注入、时限暂停）。
-    if (session.pendingApprovalSince !== null) {
-      const key = `approval_pending:${assignment.assignmentId}`
-      const waiting = elapsedMinutes(now, session.pendingApprovalSince)
-      if (waiting >= APPROVAL_ALERT_AFTER_MINUTES && !handled.has(key)) {
-        findings.push({
-          kind: 'approval_pending',
-          key,
-          ...base,
-          action: 'alert',
-          evidence: `会话 ${sessionId} 审批挂起 ${formatMinutes(waiting)} 分钟（≥ ${APPROVAL_ALERT_AFTER_MINUTES} 分钟）`,
-        })
-      }
-      continue
-    }
-
-    // 二.3 不计时的任务状态。
-    if (UNTIMED_TASK_STATUSES.has(task.status)) continue
-
-    // 二.4 时限信号与处置阶梯。
-    const signal = leaseSignal(assignment, session, now)
-    if (signal !== null) {
-      if (task.status !== 'suspect') {
-        const key = `${signal.kind}:${assignment.assignmentId}`
-        const action = decideLadderAction(assignment, sessionId, now, openQueries, injections)
-        if (action !== null) {
-          findings.push({
-            kind: signal.kind,
-            key,
-            ...base,
-            action,
-            evidence: `${signal.kind}：距 ${signal.at} 已 ${formatMinutes(elapsedMinutes(now, signal.at))} 分钟（≥ ${signal.limitMinutes} 分钟）`,
-          })
-        }
-      }
-      continue
-    }
-
-    // 二.5 overrun（按活跃时间，扣除宿主睡眠）与二.6 policies 补发可以同时出现。
-    if (assignment.state === 'running' && assignment.startedAt !== null) {
-      const key = `overrun:${assignment.assignmentId}`
-      const running = activeMinutes(assignment.startedAt, now, input.suspensions)
-      if (running >= assignment.deadlines.startToDoneMinutes && !handled.has(key)) {
-        findings.push({
-          kind: 'overrun',
-          key,
-          ...base,
-          action: 'alert',
-          evidence: `开工 ${formatMinutes(running)} 分钟未完成（≥ ${assignment.deadlines.startToDoneMinutes} 分钟）`,
-        })
-      }
-    }
-
-    const plan = plansById.get(task.planId)
-    if (plan !== undefined && plan.policiesRev > task.contract.policiesRev) {
-      const key = `policies_behind:${assignment.assignmentId}@${plan.policiesRev}`
-      const limited = injectionCapReached(now, sessionId, injections) || inInjectionCooldown(now, sessionId, injections)
-      if (!handled.has(key) && !limited) {
-        findings.push({
-          kind: 'policies_behind',
-          key,
-          ...base,
-          action: 'resend_policies',
-          evidence: `计划 policies 版本 ${plan.policiesRev} 比契约 ${task.contract.policiesRev} 新`,
-        })
-      }
+    for (const finding of evaluateAssignment(context, assignment, task, sessionId, session)) {
+      findings.push(finding)
     }
   }
 

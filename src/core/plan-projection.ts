@@ -108,22 +108,483 @@ function requireInboxItem(inbox: ReadonlyMap<string, InboxItem>, seq: number, it
   return item
 }
 
-/** 所有事件类型都已在 switch 里处理；走到这里说明协议加了新事件却没补投影。 */
+/** 所有事件类型都已在分类折叠里处理；走到这里说明协议加了新事件却没补投影。 */
 function unknownEvent(event: never): never {
   throw new Error(`未处理的事件类型：${(event as unknown as { readonly type: string }).type}`)
+}
+
+/** 折叠过程中共享的可变状态；只在 projectEvents 内构造，不泄漏到返回值之外。 */
+interface FoldState {
+  plans: Map<PlanId, Plan>
+  features: Map<string, Feature>
+  tasks: Map<string, Task>
+  assignments: Map<string, Assignment>
+  inbox: Map<string, InboxItem>
+  proposals: Map<string, PatchProposal>
+  suspensions: HostSuspension[]
+  projectRunParams: Partial<RunParams>
+}
+
+type PlanCreatedEvent = Extract<DomainEvent, { type: 'plan.created' }>
+type PlanPatchedEvent = Extract<DomainEvent, { type: 'plan.patched' }>
+type PlanPolicyChangedEvent = Extract<DomainEvent, { type: 'plan.policy_changed' }>
+type PlanMetadataEvent = Extract<
+  DomainEvent,
+  { type: 'plan.status_changed' | 'plan.patched' | 'plan.policy_changed' | 'plan.deadline_changed' | 'plan.run_params_changed' }
+>
+type PlanProposalEvent = Extract<DomainEvent, { type: 'plan.patch_proposed' | 'plan.patch_resolved' }>
+type TaskAndFeatureEvent = Extract<DomainEvent, { type: 'task.status_changed' | 'feature.topic_bound' }>
+type AssignmentEvent = Extract<
+  DomainEvent,
+  { type: 'assignment.reserved' | 'assignment.dispatched' | 'assignment.progress' | 'assignment.released' }
+>
+type AssignmentProgressEvent = Extract<DomainEvent, { type: 'assignment.progress' }>
+type InboxEvent = Extract<DomainEvent, { type: 'inbox.item_added' | 'inbox.item_resolved' }>
+type MiscEvent = Extract<DomainEvent, { type: 'host.suspended' | 'workitem.created' | 'project.run_params_changed' }>
+type IgnoredEvent = Extract<
+  DomainEvent,
+  {
+    type:
+      | 'plan.proposed'
+      | 'plan.validated'
+      | 'interjection.classified'
+      | 'interjection.revoked'
+      | 'message.posted'
+      | 'message.delivered'
+      | 'message.retracted'
+      | 'timer.set'
+      | 'timer.fired'
+      | 'timer.cleared'
+      | 'watchdog.signal'
+      | 'decision.proposed'
+      | 'decision.resolved'
+      | 'workitem.revised'
+      | 'annotation.added'
+      | 'annotation.replied'
+      | 'annotation.resolved'
+      | 'annotation.asked'
+      | 'suggestion.proposed'
+      | 'suggestion.elements_proposed'
+      | 'review.recorded'
+      | 'workitem.confirmed'
+      | 'studio.asset_added'
+      | 'studio.asset_removed'
+      | 'studio.asset_updated'
+      | 'suggestion.resolved'
+      | 'session.observed'
+      | 'project.convention_changed'
+      | 'notification.read'
+  }
+>
+
+const PLAN_METADATA_EVENT_TYPES: Readonly<Record<PlanMetadataEvent['type'], true>> = {
+  'plan.status_changed': true,
+  'plan.patched': true,
+  'plan.policy_changed': true,
+  'plan.deadline_changed': true,
+  'plan.run_params_changed': true,
+}
+
+const PLAN_PROPOSAL_EVENT_TYPES: Readonly<Record<PlanProposalEvent['type'], true>> = {
+  'plan.patch_proposed': true,
+  'plan.patch_resolved': true,
+}
+
+const TASK_AND_FEATURE_EVENT_TYPES: Readonly<Record<TaskAndFeatureEvent['type'], true>> = {
+  'task.status_changed': true,
+  'feature.topic_bound': true,
+}
+
+const ASSIGNMENT_EVENT_TYPES: Readonly<Record<AssignmentEvent['type'], true>> = {
+  'assignment.reserved': true,
+  'assignment.dispatched': true,
+  'assignment.progress': true,
+  'assignment.released': true,
+}
+
+const INBOX_EVENT_TYPES: Readonly<Record<InboxEvent['type'], true>> = {
+  'inbox.item_added': true,
+  'inbox.item_resolved': true,
+}
+
+const MISC_EVENT_TYPES: Readonly<Record<MiscEvent['type'], true>> = {
+  'host.suspended': true,
+  'workitem.created': true,
+  'project.run_params_changed': true,
+}
+
+/**
+ * 这些事件不在 Projection 里，只推进 seq。
+ * 其余工作项事件由 work-item-projection.ts 折叠（P4）。
+ * P8（1.7.0）：会话观测与项目约定不在 Projection 里（见 plan-timeline.ts、project-memory.ts）。
+ */
+const IGNORED_EVENT_TYPES: Readonly<Record<IgnoredEvent['type'], true>> = {
+  'plan.proposed': true,
+  'plan.validated': true,
+  'interjection.classified': true,
+  'interjection.revoked': true,
+  'message.posted': true,
+  'message.delivered': true,
+  'message.retracted': true,
+  'timer.set': true,
+  'timer.fired': true,
+  'timer.cleared': true,
+  'watchdog.signal': true,
+  'decision.proposed': true,
+  'decision.resolved': true,
+  'workitem.revised': true,
+  'annotation.added': true,
+  'annotation.replied': true,
+  'annotation.resolved': true,
+  'annotation.asked': true,
+  'suggestion.proposed': true,
+  'suggestion.elements_proposed': true,
+  'review.recorded': true,
+  'workitem.confirmed': true,
+  'studio.asset_added': true,
+  'studio.asset_removed': true,
+  'studio.asset_updated': true,
+  'suggestion.resolved': true,
+  'session.observed': true,
+  'project.convention_changed': true,
+  'notification.read': true,
+}
+
+function isPlanMetadataEvent(event: DomainEvent): event is PlanMetadataEvent {
+  return Object.hasOwn(PLAN_METADATA_EVENT_TYPES, event.type)
+}
+
+function isPlanProposalEvent(event: DomainEvent): event is PlanProposalEvent {
+  return Object.hasOwn(PLAN_PROPOSAL_EVENT_TYPES, event.type)
+}
+
+function isTaskAndFeatureEvent(event: DomainEvent): event is TaskAndFeatureEvent {
+  return Object.hasOwn(TASK_AND_FEATURE_EVENT_TYPES, event.type)
+}
+
+function isAssignmentEvent(event: DomainEvent): event is AssignmentEvent {
+  return Object.hasOwn(ASSIGNMENT_EVENT_TYPES, event.type)
+}
+
+function isInboxEvent(event: DomainEvent): event is InboxEvent {
+  return Object.hasOwn(INBOX_EVENT_TYPES, event.type)
+}
+
+function isMiscEvent(event: DomainEvent): event is MiscEvent {
+  return Object.hasOwn(MISC_EVENT_TYPES, event.type)
+}
+
+function isIgnoredEvent(event: DomainEvent): event is IgnoredEvent {
+  return Object.hasOwn(IGNORED_EVENT_TYPES, event.type)
+}
+
+function foldPlanCreatedEvent(state: FoldState, event: PlanCreatedEvent): void {
+  const createdPlan = event.payload.plan
+  if (state.plans.has(createdPlan.planId)) {
+    throw new ProjectionError(event.seq, `计划已存在：${createdPlan.planId}`)
+  }
+  for (const feature of event.payload.features) {
+    if (state.features.has(feature.featureId)) {
+      throw new ProjectionError(event.seq, `Feature 已存在：${feature.featureId}`)
+    }
+  }
+  for (const task of event.payload.tasks) {
+    if (state.tasks.has(task.taskId)) {
+      throw new ProjectionError(event.seq, `任务已存在：${task.taskId}`)
+    }
+  }
+  state.plans.set(createdPlan.planId, createdPlan)
+  for (const feature of event.payload.features) state.features.set(feature.featureId, feature)
+  for (const task of event.payload.tasks) state.tasks.set(task.taskId, task)
+}
+
+function foldPlanPatchedEvent(state: FoldState, event: PlanPatchedEvent): void {
+  const current = requirePlan(state.plans, event.seq, event.payload.planId)
+  if (current.rev !== event.payload.fromRev) {
+    throw new ProjectionError(event.seq, `计划版本是 ${current.rev}，不是 ${event.payload.fromRev}`)
+  }
+  state.plans.set(event.payload.planId, { ...current, rev: event.payload.toRev, updatedAt: event.at })
+  for (const feature of event.payload.features) state.features.set(feature.featureId, feature)
+  for (const task of event.payload.tasks) state.tasks.set(task.taskId, task)
+}
+
+function foldPlanPolicyChangedEvent(state: FoldState, event: PlanPolicyChangedEvent): void {
+  const current = requirePlan(state.plans, event.seq, event.payload.planId)
+  let policies = [...current.policies]
+  if (event.payload.added !== null) policies = [...policies, event.payload.added]
+  if (event.payload.removedPolicyId !== null) {
+    const index = policies.findIndex((policy) => policy.policyId === event.payload.removedPolicyId)
+    if (index < 0) {
+      throw new ProjectionError(event.seq, `policy 不存在：${event.payload.removedPolicyId}`)
+    }
+    policies = [...policies.slice(0, index), ...policies.slice(index + 1)]
+  }
+  state.plans.set(event.payload.planId, {
+    ...current,
+    rev: event.payload.rev,
+    policiesRev: event.payload.policiesRev,
+    policies,
+    updatedAt: event.at,
+  })
+}
+
+function foldPlanMetadataEvent(state: FoldState, event: PlanMetadataEvent): void {
+  switch (event.type) {
+    case 'plan.status_changed': {
+      const current = requirePlan(state.plans, event.seq, event.payload.planId)
+      if (current.status !== event.payload.from) {
+        throw new ProjectionError(event.seq, `计划状态是 ${current.status}，不是 ${event.payload.from}`)
+      }
+      state.plans.set(event.payload.planId, {
+        ...current,
+        status: event.payload.to,
+        rev: event.payload.rev,
+        updatedAt: event.at,
+      })
+      break
+    }
+    case 'plan.patched':
+      foldPlanPatchedEvent(state, event)
+      break
+    case 'plan.policy_changed':
+      foldPlanPolicyChangedEvent(state, event)
+      break
+    case 'plan.deadline_changed': {
+      const current = requirePlan(state.plans, event.seq, event.payload.planId)
+      state.plans.set(event.payload.planId, {
+        ...current,
+        rev: event.payload.rev,
+        deadline: event.payload.deadline,
+        updatedAt: event.at,
+      })
+      break
+    }
+    case 'plan.run_params_changed': {
+      const current = requirePlan(state.plans, event.seq, event.payload.planId)
+      state.plans.set(event.payload.planId, {
+        ...current,
+        rev: event.payload.rev,
+        runParams: event.payload.runParams,
+        autonomy: event.payload.runParams.autonomy ?? current.autonomy,
+        updatedAt: event.at,
+      })
+      break
+    }
+    default:
+      unknownEvent(event)
+  }
+}
+
+function foldPlanProposalEvent(state: FoldState, event: PlanProposalEvent): void {
+  switch (event.type) {
+    case 'plan.patch_proposed': {
+      const proposal = event.payload.proposal
+      requirePlan(state.plans, event.seq, proposal.planId)
+      if (state.proposals.has(proposal.proposalId)) {
+        throw new ProjectionError(event.seq, `补丁提案已存在：${proposal.proposalId}`)
+      }
+      state.proposals.set(proposal.proposalId, proposal)
+      break
+    }
+    case 'plan.patch_resolved': {
+      const current = state.proposals.get(event.payload.proposalId)
+      if (current === undefined) throw new ProjectionError(event.seq, `补丁提案不存在：${event.payload.proposalId}`)
+      if (current.status !== 'open') {
+        throw new ProjectionError(event.seq, `补丁提案已结束：${event.payload.proposalId}`)
+      }
+      state.proposals.set(current.proposalId, { ...current, status: event.payload.status, resolvedAt: event.at })
+      break
+    }
+    default:
+      unknownEvent(event)
+  }
+}
+
+function foldTaskAndFeatureEvent(state: FoldState, event: TaskAndFeatureEvent): void {
+  switch (event.type) {
+    case 'feature.topic_bound': {
+      const current = requireFeature(state.features, event.seq, event.payload.featureId)
+      state.features.set(event.payload.featureId, { ...current, topicId: event.payload.topicId })
+      break
+    }
+    case 'task.status_changed': {
+      const current = requireTask(state.tasks, event.seq, event.payload.taskId)
+      if (current.status !== event.payload.from) {
+        throw new ProjectionError(event.seq, `任务状态是 ${current.status}，不是 ${event.payload.from}`)
+      }
+      if (!canTransition(event.payload.from, event.payload.to)) {
+        throw new ProjectionError(event.seq, `非法的任务状态转换：${event.payload.from} → ${event.payload.to}`)
+      }
+      state.tasks.set(event.payload.taskId, {
+        ...current,
+        status: event.payload.to,
+        readySince: event.payload.to === 'ready' ? event.at : event.payload.to === 'pending' ? null : current.readySince,
+        attempts: event.payload.to === 'dispatched' ? current.attempts + 1 : current.attempts,
+      })
+      break
+    }
+    default:
+      unknownEvent(event)
+  }
+}
+
+function foldAssignmentProgressEvent(state: FoldState, event: AssignmentProgressEvent): void {
+  const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
+  if (current.state === 'released') {
+    throw new ProjectionError(event.seq, '已释放的指派不能记录进展')
+  }
+  state.assignments.set(event.payload.assignmentId, {
+    ...current,
+    state: current.state === 'dispatched' ? 'running' : current.state,
+    startedAt: current.state === 'dispatched' ? event.payload.at : current.startedAt,
+    lastProgressAt: event.payload.at,
+    tokensAtStart: current.tokensAtStart === null && event.payload.sessionTokens !== null
+      ? event.payload.sessionTokens
+      : current.tokensAtStart,
+    tokensAtEnd: event.payload.sessionTokens ?? current.tokensAtEnd,
+    ...(event.payload.progress === undefined ? {} : { progress: event.payload.progress }),
+  })
+}
+
+function foldAssignmentEvent(state: FoldState, event: AssignmentEvent): void {
+  switch (event.type) {
+    case 'assignment.reserved': {
+      if (state.assignments.has(event.payload.assignment.assignmentId)) {
+        throw new ProjectionError(event.seq, `指派已存在：${event.payload.assignment.assignmentId}`)
+      }
+      state.assignments.set(event.payload.assignment.assignmentId, event.payload.assignment)
+      break
+    }
+    case 'assignment.dispatched': {
+      const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
+      if (current.state !== 'reserved') {
+        throw new ProjectionError(event.seq, `指派状态是 ${current.state}，不是 reserved`)
+      }
+      state.assignments.set(event.payload.assignmentId, {
+        ...current,
+        state: 'dispatched',
+        topicId: event.payload.topicId,
+        sessionId: event.payload.sessionId,
+        dispatchedAt: event.at,
+        tokensAtStart: event.payload.sessionTokens ?? current.tokensAtStart,
+      })
+      break
+    }
+    case 'assignment.progress':
+      foldAssignmentProgressEvent(state, event)
+      break
+    case 'assignment.released': {
+      const current = requireAssignment(state.assignments, event.seq, event.payload.assignmentId)
+      if (current.state === 'released') {
+        throw new ProjectionError(event.seq, '指派已经释放')
+      }
+      state.assignments.set(event.payload.assignmentId, { ...current, state: 'released', releasedAt: event.at })
+      break
+    }
+    default:
+      unknownEvent(event)
+  }
+}
+
+function foldInboxEvent(state: FoldState, event: InboxEvent): void {
+  switch (event.type) {
+    case 'inbox.item_added': {
+      if (state.inbox.has(event.payload.item.itemId)) {
+        throw new ProjectionError(event.seq, `收件箱条目已存在：${event.payload.item.itemId}`)
+      }
+      state.inbox.set(event.payload.item.itemId, event.payload.item)
+      break
+    }
+    case 'inbox.item_resolved': {
+      const current = requireInboxItem(state.inbox, event.seq, event.payload.itemId)
+      if (current.resolvedAt !== null) {
+        throw new ProjectionError(event.seq, '收件箱条目已经解决')
+      }
+      const { resolution } = event.payload
+      const split = resolution.indexOf('：')
+      state.inbox.set(event.payload.itemId, {
+        ...current,
+        resolvedAt: event.at,
+        resolution: split < 0
+          ? { actionId: resolution, note: null }
+          : { actionId: resolution.slice(0, split), note: resolution.slice(split + 1) },
+      })
+      break
+    }
+    default:
+      unknownEvent(event)
+  }
+}
+
+function foldMiscEvent(state: FoldState, event: MiscEvent): void {
+  switch (event.type) {
+    case 'host.suspended':
+      if (Date.parse(event.payload.to) > Date.parse(event.payload.from)) {
+        state.suspensions.push({ from: event.payload.from, to: event.payload.to })
+      }
+      break
+    case 'workitem.created': {
+      const taskId = event.payload.item.taskId
+      const task = taskId === null ? undefined : state.tasks.get(taskId)
+      if (task !== undefined && task.workItemId === null) {
+        state.tasks.set(task.taskId, { ...task, workItemId: event.payload.item.workItemId })
+      }
+      break
+    }
+    case 'project.run_params_changed':
+      state.projectRunParams = event.payload.runParams
+      break
+    default:
+      unknownEvent(event)
+  }
+}
+
+function foldEvent(state: FoldState, event: DomainEvent): void {
+  if (event.type === 'plan.created') {
+    foldPlanCreatedEvent(state, event)
+    return
+  }
+  if (isPlanMetadataEvent(event)) {
+    foldPlanMetadataEvent(state, event)
+    return
+  }
+  if (isPlanProposalEvent(event)) {
+    foldPlanProposalEvent(state, event)
+    return
+  }
+  if (isTaskAndFeatureEvent(event)) {
+    foldTaskAndFeatureEvent(state, event)
+    return
+  }
+  if (isAssignmentEvent(event)) {
+    foldAssignmentEvent(state, event)
+    return
+  }
+  if (isInboxEvent(event)) {
+    foldInboxEvent(state, event)
+    return
+  }
+  if (isMiscEvent(event)) {
+    foldMiscEvent(state, event)
+    return
+  }
+  if (isIgnoredEvent(event)) return
+  unknownEvent(event)
 }
 
 export function projectEvents(base: Projection, events: readonly DomainEvent[]): Projection {
   if (events.length === 0) return base
 
-  const plans = new Map(base.plans)
-  const features = new Map(base.features)
-  const tasks = new Map(base.tasks)
-  const assignments = new Map(base.assignments)
-  const suspensions = [...base.suspensions]
-  let projectRunParams = base.projectRunParams
-  const inbox = new Map(base.inbox)
-  const proposals = new Map(base.proposals)
+  const state: FoldState = {
+    plans: new Map(base.plans),
+    features: new Map(base.features),
+    tasks: new Map(base.tasks),
+    assignments: new Map(base.assignments),
+    inbox: new Map(base.inbox),
+    proposals: new Map(base.proposals),
+    suspensions: [...base.suspensions],
+    projectRunParams: base.projectRunParams,
+  }
   let seq = base.seq
 
   for (const event of events) {
@@ -131,251 +592,18 @@ export function projectEvents(base: Projection, events: readonly DomainEvent[]):
       throw new ProjectionError(event.seq, `事件序号必须严格递增（当前 ${seq}）`)
     }
     seq = event.seq
-
-    switch (event.type) {
-      case 'plan.created': {
-        const createdPlan = event.payload.plan
-        if (plans.has(createdPlan.planId)) {
-          throw new ProjectionError(event.seq, `计划已存在：${createdPlan.planId}`)
-        }
-        for (const feature of event.payload.features) {
-          if (features.has(feature.featureId)) {
-            throw new ProjectionError(event.seq, `Feature 已存在：${feature.featureId}`)
-          }
-        }
-        for (const task of event.payload.tasks) {
-          if (tasks.has(task.taskId)) {
-            throw new ProjectionError(event.seq, `任务已存在：${task.taskId}`)
-          }
-        }
-        plans.set(createdPlan.planId, createdPlan)
-        for (const feature of event.payload.features) features.set(feature.featureId, feature)
-        for (const task of event.payload.tasks) tasks.set(task.taskId, task)
-        break
-      }
-      case 'plan.status_changed': {
-        const current = requirePlan(plans, event.seq, event.payload.planId)
-        if (current.status !== event.payload.from) {
-          throw new ProjectionError(event.seq, `计划状态是 ${current.status}，不是 ${event.payload.from}`)
-        }
-        plans.set(event.payload.planId, {
-          ...current,
-          status: event.payload.to,
-          rev: event.payload.rev,
-          updatedAt: event.at,
-        })
-        break
-      }
-      case 'plan.patched': {
-        const current = requirePlan(plans, event.seq, event.payload.planId)
-        if (current.rev !== event.payload.fromRev) {
-          throw new ProjectionError(event.seq, `计划版本是 ${current.rev}，不是 ${event.payload.fromRev}`)
-        }
-        plans.set(event.payload.planId, { ...current, rev: event.payload.toRev, updatedAt: event.at })
-        for (const feature of event.payload.features) features.set(feature.featureId, feature)
-        for (const task of event.payload.tasks) tasks.set(task.taskId, task)
-        break
-      }
-      case 'plan.patch_proposed': {
-        const proposal = event.payload.proposal
-        requirePlan(plans, event.seq, proposal.planId)
-        if (proposals.has(proposal.proposalId)) {
-          throw new ProjectionError(event.seq, `补丁提案已存在：${proposal.proposalId}`)
-        }
-        proposals.set(proposal.proposalId, proposal)
-        break
-      }
-      case 'plan.patch_resolved': {
-        const current = proposals.get(event.payload.proposalId)
-        if (current === undefined) throw new ProjectionError(event.seq, `补丁提案不存在：${event.payload.proposalId}`)
-        if (current.status !== 'open') {
-          throw new ProjectionError(event.seq, `补丁提案已结束：${event.payload.proposalId}`)
-        }
-        proposals.set(current.proposalId, { ...current, status: event.payload.status, resolvedAt: event.at })
-        break
-      }
-      case 'plan.policy_changed': {
-        const current = requirePlan(plans, event.seq, event.payload.planId)
-        let policies = [...current.policies]
-        if (event.payload.added !== null) policies = [...policies, event.payload.added]
-        if (event.payload.removedPolicyId !== null) {
-          const index = policies.findIndex((policy) => policy.policyId === event.payload.removedPolicyId)
-          if (index < 0) {
-            throw new ProjectionError(event.seq, `policy 不存在：${event.payload.removedPolicyId}`)
-          }
-          policies = [...policies.slice(0, index), ...policies.slice(index + 1)]
-        }
-        plans.set(event.payload.planId, {
-          ...current,
-          rev: event.payload.rev,
-          policiesRev: event.payload.policiesRev,
-          policies,
-          updatedAt: event.at,
-        })
-        break
-      }
-      case 'plan.deadline_changed': {
-        const current = requirePlan(plans, event.seq, event.payload.planId)
-        plans.set(event.payload.planId, { ...current, rev: event.payload.rev, deadline: event.payload.deadline, updatedAt: event.at })
-        break
-      }
-      case 'feature.topic_bound': {
-        const current = requireFeature(features, event.seq, event.payload.featureId)
-        features.set(event.payload.featureId, { ...current, topicId: event.payload.topicId })
-        break
-      }
-      case 'task.status_changed': {
-        const current = requireTask(tasks, event.seq, event.payload.taskId)
-        if (current.status !== event.payload.from) {
-          throw new ProjectionError(event.seq, `任务状态是 ${current.status}，不是 ${event.payload.from}`)
-        }
-        if (!canTransition(event.payload.from, event.payload.to)) {
-          throw new ProjectionError(event.seq, `非法的任务状态转换：${event.payload.from} → ${event.payload.to}`)
-        }
-        tasks.set(event.payload.taskId, {
-          ...current,
-          status: event.payload.to,
-          readySince: event.payload.to === 'ready' ? event.at : event.payload.to === 'pending' ? null : current.readySince,
-          attempts: event.payload.to === 'dispatched' ? current.attempts + 1 : current.attempts,
-        })
-        break
-      }
-      case 'assignment.reserved': {
-        if (assignments.has(event.payload.assignment.assignmentId)) {
-          throw new ProjectionError(event.seq, `指派已存在：${event.payload.assignment.assignmentId}`)
-        }
-        assignments.set(event.payload.assignment.assignmentId, event.payload.assignment)
-        break
-      }
-      case 'assignment.dispatched': {
-        const current = requireAssignment(assignments, event.seq, event.payload.assignmentId)
-        if (current.state !== 'reserved') {
-          throw new ProjectionError(event.seq, `指派状态是 ${current.state}，不是 reserved`)
-        }
-        assignments.set(event.payload.assignmentId, {
-          ...current,
-          state: 'dispatched',
-          topicId: event.payload.topicId,
-          sessionId: event.payload.sessionId,
-          dispatchedAt: event.at,
-          tokensAtStart: event.payload.sessionTokens ?? current.tokensAtStart,
-        })
-        break
-      }
-      case 'assignment.progress': {
-        const current = requireAssignment(assignments, event.seq, event.payload.assignmentId)
-        if (current.state === 'released') {
-          throw new ProjectionError(event.seq, '已释放的指派不能记录进展')
-        }
-        assignments.set(event.payload.assignmentId, {
-          ...current,
-          state: current.state === 'dispatched' ? 'running' : current.state,
-          startedAt: current.state === 'dispatched' ? event.payload.at : current.startedAt,
-          lastProgressAt: event.payload.at,
-          tokensAtStart: current.tokensAtStart === null && event.payload.sessionTokens !== null
-            ? event.payload.sessionTokens
-            : current.tokensAtStart,
-          tokensAtEnd: event.payload.sessionTokens ?? current.tokensAtEnd,
-          ...(event.payload.progress === undefined ? {} : { progress: event.payload.progress }),
-        })
-        break
-      }
-      case 'assignment.released': {
-        const current = requireAssignment(assignments, event.seq, event.payload.assignmentId)
-        if (current.state === 'released') {
-          throw new ProjectionError(event.seq, '指派已经释放')
-        }
-        assignments.set(event.payload.assignmentId, { ...current, state: 'released', releasedAt: event.at })
-        break
-      }
-      case 'inbox.item_added': {
-        if (inbox.has(event.payload.item.itemId)) {
-          throw new ProjectionError(event.seq, `收件箱条目已存在：${event.payload.item.itemId}`)
-        }
-        inbox.set(event.payload.item.itemId, event.payload.item)
-        break
-      }
-      case 'inbox.item_resolved': {
-        const current = requireInboxItem(inbox, event.seq, event.payload.itemId)
-        if (current.resolvedAt !== null) {
-          throw new ProjectionError(event.seq, '收件箱条目已经解决')
-        }
-        const { resolution } = event.payload
-        const split = resolution.indexOf('：')
-        inbox.set(event.payload.itemId, {
-          ...current,
-          resolvedAt: event.at,
-          resolution: split < 0
-            ? { actionId: resolution, note: null }
-            : { actionId: resolution.slice(0, split), note: resolution.slice(split + 1) },
-        })
-        break
-      }
-      case 'plan.run_params_changed': {
-        const current = requirePlan(plans, event.seq, event.payload.planId)
-        plans.set(event.payload.planId, {
-          ...current,
-          rev: event.payload.rev,
-          runParams: event.payload.runParams,
-          autonomy: event.payload.runParams.autonomy ?? current.autonomy,
-          updatedAt: event.at,
-        })
-        break
-      }
-      case 'project.run_params_changed':
-        projectRunParams = event.payload.runParams
-        break
-      // 这些事件不在 Projection 里，只推进 seq。
-      case 'plan.validated':
-      case 'plan.proposed':
-      case 'interjection.classified':
-      case 'interjection.revoked':
-      case 'message.posted':
-      case 'message.delivered':
-      case 'message.retracted':
-      case 'timer.set':
-      case 'timer.fired':
-      case 'timer.cleared':
-      case 'watchdog.signal':
-      case 'decision.proposed':
-      case 'decision.resolved':
-        break
-      case 'host.suspended':
-        if (Date.parse(event.payload.to) > Date.parse(event.payload.from)) {
-          suspensions.push({ from: event.payload.from, to: event.payload.to })
-        }
-        break
-      case 'workitem.created': {
-        const taskId = event.payload.item.taskId
-        const task = taskId === null ? undefined : tasks.get(taskId)
-        if (task !== undefined && task.workItemId === null) {
-          tasks.set(task.taskId, { ...task, workItemId: event.payload.item.workItemId })
-        }
-        break
-      }
-      // 其余工作项事件由 work-item-projection.ts 折叠（P4）。
-      case 'workitem.revised':
-      case 'annotation.added':
-      case 'annotation.replied':
-      case 'annotation.resolved':
-      case 'annotation.asked':
-      case 'suggestion.proposed':
-      case 'suggestion.elements_proposed':
-      case 'review.recorded':
-      case 'workitem.confirmed':
-      case 'studio.asset_added':
-      case 'studio.asset_removed':
-      case 'studio.asset_updated':
-      case 'suggestion.resolved':
-      // P8（1.7.0）：会话观测与项目约定不在 Projection 里（见 plan-timeline.ts、project-memory.ts）。
-      case 'session.observed':
-      case 'project.convention_changed':
-      case 'notification.read':
-        break
-      default:
-        unknownEvent(event)
-    }
+    foldEvent(state, event)
   }
 
-  return { seq, plans, features, tasks, assignments, inbox, proposals, suspensions, projectRunParams }
+  return {
+    seq,
+    plans: state.plans,
+    features: state.features,
+    tasks: state.tasks,
+    assignments: state.assignments,
+    inbox: state.inbox,
+    proposals: state.proposals,
+    suspensions: state.suspensions,
+    projectRunParams: state.projectRunParams,
+  }
 }

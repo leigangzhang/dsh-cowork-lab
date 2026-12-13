@@ -96,6 +96,44 @@ function pathPresent(path: RepoPath, context: ValidationContext): boolean {
   return context.pathExists(`${path.slice(0, slash)}/`)
 }
 
+function groupTasksByFeature(tasks: readonly TaskDraft[]): ReadonlyMap<string, readonly TaskDraft[]> {
+  const tasksByFeature = new Map<string, TaskDraft[]>()
+  for (const task of tasks) {
+    const list = tasksByFeature.get(task.featureId)
+    if (list === undefined) tasksByFeature.set(task.featureId, [task])
+    else list.push(task)
+  }
+  return tasksByFeature
+}
+
+function linkTaskDependencies(
+  tasks: readonly TaskDraft[],
+  taskIds: ReadonlySet<TaskId>,
+  addEdge: (from: TaskId, to: TaskId) => void,
+): void {
+  for (const task of tasks) {
+    for (const dependencyId of task.dependsOn) {
+      if (taskIds.has(dependencyId)) addEdge(task.taskId, dependencyId)
+    }
+  }
+}
+
+function linkFeatureDependencies(
+  features: readonly PlanDraft['features'][number][],
+  tasksByFeature: ReadonlyMap<string, readonly TaskDraft[]>,
+  addEdge: (from: TaskId, to: TaskId) => void,
+): void {
+  for (const feature of features) {
+    const dependents = tasksByFeature.get(feature.featureId) ?? []
+    for (const dependencyFeatureId of feature.dependsOn) {
+      const dependencies = tasksByFeature.get(dependencyFeatureId) ?? []
+      for (const dependent of dependents) {
+        for (const dependency of dependencies) addEdge(dependent.taskId, dependency.taskId)
+      }
+    }
+  }
+}
+
 /** 任务依赖图：任务 dependsOn，加上 Feature 依赖展开后的任务→任务边。缺失端点忽略。 */
 function buildDependencyGraph(draft: PlanDraft): ReadonlyMap<TaskId, ReadonlySet<TaskId>> {
   const taskIds = new Set(draft.tasks.map((task) => task.taskId))
@@ -106,28 +144,8 @@ function buildDependencyGraph(draft: PlanDraft): ReadonlyMap<TaskId, ReadonlySet
     else targets.add(to)
   }
 
-  for (const task of draft.tasks) {
-    for (const dependencyId of task.dependsOn) {
-      if (taskIds.has(dependencyId)) addEdge(task.taskId, dependencyId)
-    }
-  }
-
-  const tasksByFeature = new Map<string, TaskDraft[]>()
-  for (const task of draft.tasks) {
-    const list = tasksByFeature.get(task.featureId)
-    if (list === undefined) tasksByFeature.set(task.featureId, [task])
-    else list.push(task)
-  }
-  for (const feature of draft.features) {
-    const dependents = tasksByFeature.get(feature.featureId) ?? []
-    for (const dependencyFeatureId of feature.dependsOn) {
-      const dependencies = tasksByFeature.get(dependencyFeatureId) ?? []
-      for (const dependent of dependents) {
-        for (const dependency of dependencies) addEdge(dependent.taskId, dependency.taskId)
-      }
-    }
-  }
-
+  linkTaskDependencies(draft.tasks, taskIds, addEdge)
+  linkFeatureDependencies(draft.features, groupTasksByFeature(draft.tasks), addEdge)
   return edges
 }
 
@@ -152,9 +170,9 @@ function reachability(
   return reachable
 }
 
-export function validatePlanDraft(draft: PlanDraft, context: ValidationContext): readonly PlanIssue[] {
-  const buckets = new Map<PlanIssue['code'], PlanIssue[]>()
+type IssueBuckets = Map<PlanIssue['code'], PlanIssue[]>
 
+function checkDuplicateIds(draft: PlanDraft, buckets: IssueBuckets): void {
   const featureCounts = new Map<string, number>()
   for (const feature of draft.features) {
     featureCounts.set(feature.featureId, (featureCounts.get(feature.featureId) ?? 0) + 1)
@@ -169,7 +187,9 @@ export function validatePlanDraft(draft: PlanDraft, context: ValidationContext):
   for (const [taskId, count] of taskCounts) {
     if (count > 1) pushIssue(buckets, 'duplicate_id', `任务 id 重复 ${count} 次：${taskId}`, [taskId])
   }
+}
 
+function checkUnknownReferences(draft: PlanDraft, buckets: IssueBuckets): void {
   const featureIds = new Set(draft.features.map((feature) => feature.featureId))
   const taskIds = new Set(draft.tasks.map((task) => task.taskId))
 
@@ -178,7 +198,6 @@ export function validatePlanDraft(draft: PlanDraft, context: ValidationContext):
       pushIssue(buckets, 'unknown_feature', `任务 ${task.taskId} 指向不存在的 Feature：${task.featureId}`, [task.taskId])
     }
   }
-
   for (const task of draft.tasks) {
     const unknown = task.dependsOn.filter((dependencyId) => !taskIds.has(dependencyId))
     if (unknown.length > 0) {
@@ -191,14 +210,20 @@ export function validatePlanDraft(draft: PlanDraft, context: ValidationContext):
       pushIssue(buckets, 'unknown_dependency', `Feature ${feature.featureId} 依赖不存在的 Feature：${unknown.join('、')}`)
     }
   }
+}
 
-  const edges = buildDependencyGraph(draft)
-  const reachable = reachability(edges)
+function checkCycles(
+  taskIds: ReadonlySet<TaskId>,
+  reachable: ReadonlyMap<TaskId, ReadonlySet<TaskId>>,
+  buckets: IssueBuckets,
+): void {
   const cyclic = [...taskIds].filter((taskId) => reachable.get(taskId)?.has(taskId) === true).sort(compareText)
   if (cyclic.length > 0) {
     pushIssue(buckets, 'cycle', `任务依赖成环：${cyclic.join('、')}`, cyclic)
   }
+}
 
+function checkGlobs(draft: PlanDraft, buckets: IssueBuckets): void {
   for (const task of draft.tasks) {
     if (task.contract.inScope.some(hasGlob) || task.contract.outOfScope.some(hasGlob)) {
       pushIssue(buckets, 'glob_in_scope', `任务 ${task.taskId} 的写集合含 glob`, [task.taskId])
@@ -209,28 +234,44 @@ export function validatePlanDraft(draft: PlanDraft, context: ValidationContext):
       pushIssue(buckets, 'glob_in_scope', `Feature ${feature.featureId} 的 ownedScope 含 glob`)
     }
   }
+}
 
-  if (draft.tasks.length > PLAN_MAX_TASKS) {
-    pushIssue(buckets, 'too_many_tasks', `任务数 ${draft.tasks.length} 超过上限 ${PLAN_MAX_TASKS}`)
-  }
-
+function checkPathExistence(draft: PlanDraft, context: ValidationContext, buckets: IssueBuckets): void {
   for (const task of draft.tasks) {
     const missing = task.contract.inScope.filter((path) => !hasGlob(path) && !pathPresent(path, context))
     if (missing.length > 0) {
       pushIssue(buckets, 'path_missing', `任务 ${task.taskId} 的 inScope 路径不存在：${missing.join('、')}`, [task.taskId])
     }
   }
+}
 
+function overlapCandidate(leftTask: TaskDraft, rightTask: TaskDraft): boolean {
+  if (leftTask.featureId === rightTask.featureId) return false
+  if (leftTask.contract.inScope.length === 0 || rightTask.contract.inScope.length === 0) return false
+  return scopesOverlap(leftTask.contract.inScope, rightTask.contract.inScope)
+}
+
+function reachableEitherWay(
+  leftTask: TaskDraft,
+  rightTask: TaskDraft,
+  reachable: ReadonlyMap<TaskId, ReadonlySet<TaskId>>,
+): boolean {
+  const leftReachesRight = reachable.get(leftTask.taskId)?.has(rightTask.taskId) === true
+  const rightReachesLeft = reachable.get(rightTask.taskId)?.has(leftTask.taskId) === true
+  return leftReachesRight || rightReachesLeft
+}
+
+function checkScopeOverlaps(
+  draft: PlanDraft,
+  reachable: ReadonlyMap<TaskId, ReadonlySet<TaskId>>,
+  buckets: IssueBuckets,
+): void {
   for (let left = 0; left < draft.tasks.length; left++) {
     const leftTask = draft.tasks[left] as TaskDraft
     for (let right = left + 1; right < draft.tasks.length; right++) {
       const rightTask = draft.tasks[right] as TaskDraft
-      if (leftTask.featureId === rightTask.featureId) continue
-      if (leftTask.contract.inScope.length === 0 || rightTask.contract.inScope.length === 0) continue
-      if (!scopesOverlap(leftTask.contract.inScope, rightTask.contract.inScope)) continue
-      const leftReachesRight = reachable.get(leftTask.taskId)?.has(rightTask.taskId) === true
-      const rightReachesLeft = reachable.get(rightTask.taskId)?.has(leftTask.taskId) === true
-      if (leftReachesRight || rightReachesLeft) continue
+      if (!overlapCandidate(leftTask, rightTask)) continue
+      if (reachableEitherWay(leftTask, rightTask, reachable)) continue
       pushIssue(
         buckets,
         'scope_overlap',
@@ -239,13 +280,17 @@ export function validatePlanDraft(draft: PlanDraft, context: ValidationContext):
       )
     }
   }
+}
 
+function checkHighRisk(draft: PlanDraft, buckets: IssueBuckets): void {
   for (const task of draft.tasks) {
     if (task.contract.risk === 'high') {
       pushIssue(buckets, 'high_risk_gate', `高敏感任务 ${task.taskId} 需要人工门`, [task.taskId])
     }
   }
+}
 
+function orderedIssues(buckets: IssueBuckets): PlanIssue[] {
   const issues: PlanIssue[] = []
   for (const code of PLAN_ISSUE_ORDER) {
     const bucket = buckets.get(code)
@@ -253,4 +298,25 @@ export function validatePlanDraft(draft: PlanDraft, context: ValidationContext):
     issues.push(...[...bucket].sort(compareIssues))
   }
   return issues
+}
+
+export function validatePlanDraft(draft: PlanDraft, context: ValidationContext): readonly PlanIssue[] {
+  const buckets: IssueBuckets = new Map()
+
+  checkDuplicateIds(draft, buckets)
+  checkUnknownReferences(draft, buckets)
+
+  const taskIds = new Set(draft.tasks.map((task) => task.taskId))
+  const reachable = reachability(buildDependencyGraph(draft))
+  checkCycles(taskIds, reachable, buckets)
+  checkGlobs(draft, buckets)
+
+  if (draft.tasks.length > PLAN_MAX_TASKS) {
+    pushIssue(buckets, 'too_many_tasks', `任务数 ${draft.tasks.length} 超过上限 ${PLAN_MAX_TASKS}`)
+  }
+
+  checkPathExistence(draft, context, buckets)
+  checkScopeOverlaps(draft, reachable, buckets)
+  checkHighRisk(draft, buckets)
+  return orderedIssues(buckets)
 }

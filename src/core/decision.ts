@@ -55,6 +55,7 @@ import {
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
 import type { PlanStore } from './plan-store.ts'
+import type { Projection } from './plan-projection.ts'
 import { EMPTY_WORK_ITEMS, projectWorkItems } from './work-item.ts'
 
 /** 类别的中文名（活动流、工作室卡片用）。 */
@@ -247,27 +248,36 @@ export function createDecisions(deps: DecisionDeps): Decisions {
     for (const event of written) ports.publisher.publish(projectId, { type: 'event', event })
   }
 
+  const proposeRejection = async (
+    input: Parameters<Decisions['propose']>[0],
+    snapshot: Projection,
+  ): Promise<DecisionResult | null> => {
+    if (input.planId !== undefined && !snapshot.plans.has(input.planId)) return fail(`计划不存在：${input.planId}`)
+    if (input.taskId !== undefined) {
+      const task = snapshot.tasks.get(input.taskId)
+      const feature = task === undefined ? undefined : snapshot.features.get(task.featureId)
+      if (task === undefined || (input.planId !== undefined && feature?.planId !== input.planId)) {
+        return fail(`任务不存在：${input.taskId}`)
+      }
+    }
+    if (input.supersedes !== undefined) {
+      const old = projectDecisions(await ports.events.read()).get(input.supersedes)
+      if (old === undefined) return fail(`要推翻的记录不存在：${input.supersedes}`)
+      if (old.status !== 'implemented') return fail(`只能推翻已落地的记录：${old.status}`)
+    }
+    const issues = checkDecisionBody('proposed', input.body)
+    if (issues.length > 0) return fail(`正文不合 proposed 骨架：${issues.join('；')}`)
+    return null
+  }
+
   return {
     async propose(input) {
       const title = input.title.trim()
       if (title === '') return fail('标题为空')
       if (!(DECISION_CLASSES as readonly string[]).includes(input.class)) return fail(`未知类别：${input.class}`)
       const snapshot = await store.snapshot()
-      if (input.planId !== undefined && !snapshot.plans.has(input.planId)) return fail(`计划不存在：${input.planId}`)
-      if (input.taskId !== undefined) {
-        const task = snapshot.tasks.get(input.taskId)
-        const feature = task === undefined ? undefined : snapshot.features.get(task.featureId)
-        if (task === undefined || (input.planId !== undefined && feature?.planId !== input.planId)) {
-          return fail(`任务不存在：${input.taskId}`)
-        }
-      }
-      if (input.supersedes !== undefined) {
-        const old = projectDecisions(await ports.events.read()).get(input.supersedes)
-        if (old === undefined) return fail(`要推翻的记录不存在：${input.supersedes}`)
-        if (old.status !== 'implemented') return fail(`只能推翻已落地的记录：${old.status}`)
-      }
-      const issues = checkDecisionBody('proposed', input.body)
-      if (issues.length > 0) return fail(`正文不合 proposed 骨架：${issues.join('；')}`)
+      const rejected = await proposeRejection(input, snapshot)
+      if (rejected !== null) return rejected
 
       const now = ports.clock.now()
       const decisionId = deps.newDecisionId()

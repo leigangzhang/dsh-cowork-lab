@@ -84,63 +84,92 @@ export type MergeDecision =
       readonly crossTopic: CrossTopic | null
     }
 
-export function mergePermit(request: MergeRequest): MergeDecision {
-  const { task, feature, head, changedPaths, gates, requiredGates, review } = request
+interface GateIssues {
+  readonly missing: boolean
+  readonly failed: boolean
+  readonly reviewMissing: boolean
+  readonly reviewNotPass: boolean
+}
+
+function gateIssues(request: MergeRequest): GateIssues {
+  const { task, head, gates, requiredGates, review } = request
   const reviewPolicy = task.contract.reviewPolicy
-
-  const missingGates = requiredGates.some((command) => !gates.some((gate) => gate.command === command))
-  const failedGates = gates.some((gate) => gate.exitCode !== 0)
-  const reviewMissing = reviewPolicy !== 'none' && (review === null || review.head !== head)
-  const reviewNotPass = reviewPolicy !== 'none'
-    && review !== null
-    && review.head === head
-    && review.verdict !== 'pass'
-
-  const outOfScopePaths = changedPaths.filter((path) => !pathWithin(path, feature.ownedScope))
-  const otherFeatureHits = (path: RepoPath): readonly FeatureId[] =>
-    request.otherFeatures
-      .filter((other) => other.featureId !== feature.featureId && other.ownedScope.some((scope) => pathOverlaps(path, scope)))
-      .map((other) => other.featureId)
-  const inFlightHits = (path: RepoPath): readonly TaskId[] =>
-    request.inFlight
-      .filter((assignment) => assignment.featureId !== feature.featureId
-        && assignment.lockedPaths.some((lock) => pathOverlaps(path, lock)))
-      .map((assignment) => assignment.taskId)
-  const crossPaths = outOfScopePaths.filter((path) => otherFeatureHits(path).length > 0 || inFlightHits(path).length > 0)
-
-  const reasons: MergeBlockReason[] = []
-  if (head === null || head === '') reasons.push('no_head')
-  if (missingGates) reasons.push('gates_missing')
-  if (failedGates) reasons.push('gates_failed')
-  if (reviewMissing) reasons.push('review_missing')
-  if (reviewNotPass) reasons.push('review_not_pass')
-  if (outOfScopePaths.length > 0) reasons.push('out_of_scope')
-  if (crossPaths.length > 0) reasons.push('cross_topic')
-  if (task.contract.risk === 'high') reasons.push('high_risk')
-
-  let crossTopic: CrossTopic | null = null
-  if (reasons.includes('cross_topic')) {
-    const featureIds: FeatureId[] = []
-    for (const other of request.otherFeatures) {
-      if (other.featureId === feature.featureId) continue
-      if (!crossPaths.some((path) => other.ownedScope.some((scope) => pathOverlaps(path, scope)))) continue
-      if (!featureIds.includes(other.featureId)) featureIds.push(other.featureId)
-    }
-    const taskIds: TaskId[] = []
-    for (const assignment of request.inFlight) {
-      if (assignment.featureId === feature.featureId) continue
-      if (!crossPaths.some((path) => assignment.lockedPaths.some((lock) => pathOverlaps(path, lock)))) continue
-      if (!taskIds.includes(assignment.taskId)) taskIds.push(assignment.taskId)
-      if (!featureIds.includes(assignment.featureId)) featureIds.push(assignment.featureId)
-    }
-    crossTopic = {
-      paths: crossPaths,
-      featureIds,
-      taskIds,
-      suggestion: taskIds.length === 0 ? 'sequence' : 'integration',
-    }
+  return {
+    missing: requiredGates.some((command) => !gates.some((gate) => gate.command === command)),
+    failed: gates.some((gate) => gate.exitCode !== 0),
+    reviewMissing: reviewPolicy !== 'none' && (review === null || review.head !== head),
+    reviewNotPass: reviewPolicy !== 'none'
+      && review !== null
+      && review.head === head
+      && review.verdict !== 'pass',
   }
+}
 
+function outOfScopePaths(request: MergeRequest): readonly RepoPath[] {
+  return request.changedPaths.filter((path) => !pathWithin(path, request.feature.ownedScope))
+}
+
+function crossPathsOf(request: MergeRequest, outOfScope: readonly RepoPath[]): readonly RepoPath[] {
+  const { feature, otherFeatures, inFlight } = request
+  const hitsOtherFeature = (path: RepoPath): boolean =>
+    otherFeatures.some((other) => other.featureId !== feature.featureId && other.ownedScope.some((scope) => pathOverlaps(path, scope)))
+  const hitsInFlight = (path: RepoPath): boolean =>
+    inFlight.some((assignment) => assignment.featureId !== feature.featureId
+      && assignment.lockedPaths.some((lock) => pathOverlaps(path, lock)))
+  return outOfScope.filter((path) => hitsOtherFeature(path) || hitsInFlight(path))
+}
+
+function mergeBlockReasons(request: MergeRequest, gates: GateIssues, outOfScope: readonly RepoPath[], crossPaths: readonly RepoPath[]): MergeBlockReason[] {
+  const reasons: MergeBlockReason[] = []
+  if (request.head === null || request.head === '') reasons.push('no_head')
+  if (gates.missing) reasons.push('gates_missing')
+  if (gates.failed) reasons.push('gates_failed')
+  if (gates.reviewMissing) reasons.push('review_missing')
+  if (gates.reviewNotPass) reasons.push('review_not_pass')
+  if (outOfScope.length > 0) reasons.push('out_of_scope')
+  if (crossPaths.length > 0) reasons.push('cross_topic')
+  if (request.task.contract.risk === 'high') reasons.push('high_risk')
+  return reasons
+}
+
+function hitsFeatureScope(crossPaths: readonly RepoPath[], scope: readonly RepoPath[]): boolean {
+  return crossPaths.some((path) => scope.some((entry) => pathOverlaps(path, entry)))
+}
+
+function hitsAssignmentLock(crossPaths: readonly RepoPath[], lockedPaths: readonly RepoPath[]): boolean {
+  return crossPaths.some((path) => lockedPaths.some((lock) => pathOverlaps(path, lock)))
+}
+
+function unique<T>(values: readonly T[]): T[] {
+  return [...new Set(values)]
+}
+
+function crossTopicOf(request: MergeRequest, crossPaths: readonly RepoPath[]): CrossTopic {
+  const { feature, otherFeatures, inFlight } = request
+  const hitAssignments = inFlight.filter((assignment) => assignment.featureId !== feature.featureId
+    && hitsAssignmentLock(crossPaths, assignment.lockedPaths))
+  const featureIds = unique([
+    ...otherFeatures
+      .filter((other) => other.featureId !== feature.featureId && hitsFeatureScope(crossPaths, other.ownedScope))
+      .map((other) => other.featureId),
+    ...hitAssignments.map((assignment) => assignment.featureId),
+  ])
+  const taskIds = unique(hitAssignments.map((assignment) => assignment.taskId))
+  return {
+    paths: crossPaths,
+    featureIds,
+    taskIds,
+    suggestion: taskIds.length === 0 ? 'sequence' : 'integration',
+  }
+}
+
+export function mergePermit(request: MergeRequest): MergeDecision {
+  const gates = gateIssues(request)
+  const outOfScope = outOfScopePaths(request)
+  const crossPaths = crossPathsOf(request, outOfScope)
+  const reasons = mergeBlockReasons(request, gates, outOfScope, crossPaths)
+
+  const crossTopic = reasons.includes('cross_topic') ? crossTopicOf(request, crossPaths) : null
   if (reasons.includes('out_of_scope') || reasons.includes('cross_topic')) {
     return { kind: 'escalate', target: 'master', reasons, crossTopic }
   }

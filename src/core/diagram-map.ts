@@ -257,27 +257,34 @@ function parseChain(text: string): Chain | null {
   return { first: first.nodes, steps }
 }
 
+interface StatementScanState {
+  readonly depth: number
+  readonly quoted: boolean
+  readonly skip: boolean
+}
+
+function scanStatementChar(state: StatementScanState, char: string): StatementScanState {
+  if (state.skip) return { ...state, skip: false }
+  if (state.quoted && char === '\\') return { ...state, skip: true }
+  if (char === '"') return { ...state, quoted: !state.quoted }
+  if (state.quoted) return state
+  if (char === '[' || char === '(' || char === '{') return { ...state, depth: state.depth + 1 }
+  if (char === ']' || char === ')' || char === '}') {
+    return state.depth > 0 ? { ...state, depth: state.depth - 1 } : state
+  }
+  return state
+}
+
 /** 按不在 [] () {} 或双引号里的 ';' 切语句，去首尾空白、丢掉空语句。 */
 function splitStatements(text: string): string[] {
   const parts: string[] = []
   let start = 0
-  let depth = 0
-  let quoted = false
+  let state: StatementScanState = { depth: 0, quoted: false, skip: false }
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]
-    if (quoted && char === '\\') {
-      index += 1
-      continue
-    }
-    if (char === '"') {
-      quoted = !quoted
-      continue
-    }
-    if (quoted) continue
-    if (char === '[' || char === '(' || char === '{') depth += 1
-    else if (char === ']' || char === ')' || char === '}') {
-      if (depth > 0) depth -= 1
-    } else if (char === ';' && depth === 0) {
+    const skipped = state.skip
+    state = scanStatementChar(state, char)
+    if (!skipped && char === ';' && state.depth === 0 && !state.quoted) {
       parts.push(text.slice(start, index))
       start = index + 1
     }
@@ -393,6 +400,18 @@ function parseFlowchart(lines: readonly string[], headerIndex: number): readonly
     order.push(elementId)
   }
 
+  const processChain = (chain: Chain, line: number): void => {
+    for (const node of chain.first) touchNode(node, line)
+    let left = chain.first
+    for (const step of chain.steps) {
+      for (const node of step.right) touchNode(node, line)
+      for (const from of left) {
+        for (const to of step.right) touchEdge(from.id, to.id, step.label, line)
+      }
+      left = step.right
+    }
+  }
+
   const processStatement = (statement: string, line: number): void => {
     if (SKIPPED_STATEMENT.test(statement)) return
     if (statement === 'end') {
@@ -406,16 +425,7 @@ function parseFlowchart(lines: readonly string[], headerIndex: number): readonly
       return
     }
     const chain = parseChain(statement)
-    if (chain === null) return
-    for (const node of chain.first) touchNode(node, line)
-    let left = chain.first
-    for (const step of chain.steps) {
-      for (const node of step.right) touchNode(node, line)
-      for (const from of left) {
-        for (const to of step.right) touchEdge(from.id, to.id, step.label, line)
-      }
-      left = step.right
-    }
+    if (chain !== null) processChain(chain, line)
   }
 
   const emit = (text: string, line: number): void => {
@@ -433,6 +443,28 @@ function parseFlowchart(lines: readonly string[], headerIndex: number): readonly
     if (element !== undefined) result.push(toDiagramElement(element))
   }
   return result
+}
+
+interface SequenceParticipant {
+  readonly id: string
+  readonly label: string | null
+  readonly declared: boolean
+}
+
+function sequenceParticipants(statement: string): readonly SequenceParticipant[] {
+  const participant = SEQUENCE_PARTICIPANT.exec(statement)
+  if (participant !== null) {
+    const alias = participant[2] === undefined ? null : participant[2].trim()
+    return [{ id: participant[1], label: alias === '' ? null : alias, declared: true }]
+  }
+  const message = SEQUENCE_MESSAGE.exec(statement)
+  if (message !== null) {
+    return [
+      { id: message[1], label: null, declared: false },
+      { id: message[3], label: null, declared: false },
+    ]
+  }
+  return []
 }
 
 function parseSequence(lines: readonly string[], start: number): readonly DiagramElement[] {
@@ -461,16 +493,8 @@ function parseSequence(lines: readonly string[], start: number): readonly Diagra
   for (let index = start; index < lines.length; index += 1) {
     const statement = lines[index].trim()
     if (statement === '') continue
-    const participant = SEQUENCE_PARTICIPANT.exec(statement)
-    if (participant !== null) {
-      const alias = participant[2] === undefined ? null : participant[2].trim()
-      touch(participant[1], alias === '' ? null : alias, index + 1, true)
-      continue
-    }
-    const message = SEQUENCE_MESSAGE.exec(statement)
-    if (message !== null) {
-      touch(message[1], null, index + 1, false)
-      touch(message[3], null, index + 1, false)
+    for (const participant of sequenceParticipants(statement)) {
+      touch(participant.id, participant.label, index + 1, participant.declared)
     }
   }
 

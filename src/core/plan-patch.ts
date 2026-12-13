@@ -64,6 +64,7 @@ import type {
   Feature,
   FeatureDraft,
   PatchApprovalReason,
+  PatchOp,
   Plan,
   PlanDraft,
   PlanIssue,
@@ -198,288 +199,349 @@ function normalizeDependencies(ids: readonly TaskId[], selfId: TaskId): TaskId[]
   return result
 }
 
-export function planPatch(input: PatchInput, patch: PlanPatch, ctx: ValidationContext): PatchOutcome {
-  const plan = input.plan
-  if (patch.planId !== plan.planId || patch.baseRev !== plan.rev) {
-    return {
-      issues: [makeIssue('stale_rev', `补丁基于版本 ${patch.baseRev}，当前版本是 ${plan.rev}`)],
-      result: null,
-    }
-  }
-  if (plan.status === 'done' || plan.status === 'cancelled') {
-    return { issues: [makeIssue('plan_closed', `计划已结束：${plan.status}`)], result: null }
-  }
+/** 补丁计算的工作副本：操作按顺序改这里，最后统一校验并汇总结果。 */
+interface PatchState {
+  readonly input: PatchInput
+  readonly plan: Plan
+  readonly toRev: number
+  readonly originalById: ReadonlyMap<TaskId, Task>
+  readonly features: Feature[]
+  readonly tasks: Task[]
+  readonly taskIndex: Map<TaskId, number>
+  readonly featureIds: Set<string>
+  readonly taskIds: Set<TaskId>
+  readonly newFeatures: Feature[]
+  readonly newTaskIds: TaskId[]
+  readonly changedOriginalIds: Set<TaskId>
+  readonly newlyCancelled: Set<TaskId>
+  readonly updateTargets: Set<TaskId>
+  readonly issues: PlanIssue[]
+}
 
-  const toRev = plan.rev + 1
-  const issues: PlanIssue[] = []
+type AddPatchOp = Extract<PatchOp, { readonly op: 'add' }>
+type CancelPatchOp = Extract<PatchOp, { readonly op: 'cancel' }>
+type SplitPatchOp = Extract<PatchOp, { readonly op: 'split' }>
+type MergePatchOp = Extract<PatchOp, { readonly op: 'merge' }>
+type ReorderPatchOp = Extract<PatchOp, { readonly op: 'reorder' }>
+type ReassignPatchOp = Extract<PatchOp, { readonly op: 'reassign' }>
+type UpdateContractPatchOp = Extract<PatchOp, { readonly op: 'updateContract' }>
+
+function createPatchState(input: PatchInput): PatchState {
   const features: Feature[] = input.features.map((feature) => ({ ...feature }))
   const tasks: Task[] = input.tasks.map((task) => ({ ...task }))
-  const taskIndex = new Map<TaskId, number>(tasks.map((task, index) => [task.taskId, index]))
-  const featureIds = new Set(features.map((feature) => feature.featureId))
-  const taskIds = new Set(tasks.map((task) => task.taskId))
-  const originalTasks = new Map(input.tasks.map((task) => [task.taskId, task]))
-  const newFeatures: Feature[] = []
-  const newTaskIds: TaskId[] = []
-  const changedOriginalIds = new Set<TaskId>()
-  const newlyCancelled = new Set<TaskId>()
-  const updateTargets = new Set<TaskId>()
+  return {
+    input,
+    plan: input.plan,
+    toRev: input.plan.rev + 1,
+    originalById: new Map<TaskId, Task>(input.tasks.map((task) => [task.taskId, task])),
+    features,
+    tasks,
+    taskIndex: new Map<TaskId, number>(tasks.map((task, index) => [task.taskId, index])),
+    featureIds: new Set(features.map((feature) => feature.featureId)),
+    taskIds: new Set(tasks.map((task) => task.taskId)),
+    newFeatures: [],
+    newTaskIds: [],
+    changedOriginalIds: new Set(),
+    newlyCancelled: new Set(),
+    updateTargets: new Set(),
+    issues: [],
+  }
+}
 
-  const isDuplicateFeatureId = (featureId: string): boolean =>
-    featureIds.has(featureId) || input.takenIds.has(featureId)
-  const isDuplicateTaskId = (taskId: TaskId): boolean => taskIds.has(taskId) || input.takenIds.has(taskId)
+function isDuplicateFeatureId(state: PatchState, featureId: string): boolean {
+  return state.featureIds.has(featureId) || state.input.takenIds.has(featureId)
+}
 
-  const createFeature = (draft: FeatureDraft): Feature => ({
+function isDuplicateTaskId(state: PatchState, taskId: TaskId): boolean {
+  return state.taskIds.has(taskId) || state.input.takenIds.has(taskId)
+}
+
+function createFeature(state: PatchState, draft: FeatureDraft): Feature {
+  return {
     ...draft,
-    planId: plan.planId,
+    planId: state.plan.planId,
     topicId: draft.topicId ?? null,
     status: 'pending',
-  })
-  const createTask = (draft: TaskDraft): Task => ({
+  }
+}
+
+function createTask(state: PatchState, draft: TaskDraft): Task {
+  return {
     ...draft,
-    planId: plan.planId,
-    contract: { ...draft.contract, policiesRev: plan.policiesRev },
+    planId: state.plan.planId,
+    contract: { ...draft.contract, policiesRev: state.plan.policiesRev },
     status: 'pending',
     gate: draft.contract.risk === 'high' ? 'pending' : 'none',
     attempts: 0,
-    planRev: toRev,
+    planRev: state.toRev,
     readySince: null,
     workItemId: null,
-  })
+  }
+}
 
-  const appendFeature = (draft: FeatureDraft): Feature => {
-    const created = createFeature(draft)
-    features.push(created)
-    newFeatures.push(created)
-    featureIds.add(created.featureId)
-    return created
+function appendFeature(state: PatchState, draft: FeatureDraft): Feature {
+  const created = createFeature(state, draft)
+  state.features.push(created)
+  state.newFeatures.push(created)
+  state.featureIds.add(created.featureId)
+  return created
+}
+
+function appendTask(state: PatchState, draft: TaskDraft): Task {
+  const created = createTask(state, draft)
+  state.taskIndex.set(created.taskId, state.tasks.length)
+  state.tasks.push(created)
+  state.newTaskIds.push(created.taskId)
+  state.taskIds.add(created.taskId)
+  return created
+}
+
+function cancelTaskAt(state: PatchState, index: number): void {
+  const task = state.tasks[index] as Task
+  state.tasks[index] = { ...task, status: 'cancelled' }
+  state.newlyCancelled.add(task.taskId)
+}
+
+function markChanged(state: PatchState, taskId: TaskId): void {
+  if (state.originalById.has(taskId)) state.changedOriginalIds.add(taskId)
+}
+
+/** split / merge 后把其他未取消任务里的原任务依赖换成新任务。 */
+function replaceDependencies(
+  state: PatchState,
+  replaced: ReadonlySet<TaskId>,
+  replacement: readonly TaskId[],
+): void {
+  for (let index = 0; index < state.tasks.length; index++) {
+    const task = state.tasks[index] as Task
+    if (task.status === 'cancelled') continue
+    if (!task.dependsOn.some((dependencyId) => replaced.has(dependencyId))) continue
+    const next = normalizeDependencies(
+      task.dependsOn.flatMap((dependencyId) => (replaced.has(dependencyId) ? replacement : [dependencyId])),
+      task.taskId,
+    )
+    if (sameList(task.dependsOn, next)) continue
+    state.tasks[index] = { ...task, dependsOn: next }
+    markChanged(state, task.taskId)
   }
-  const appendTask = (draft: TaskDraft): Task => {
-    const created = createTask(draft)
-    taskIndex.set(created.taskId, tasks.length)
-    tasks.push(created)
-    newTaskIds.push(created.taskId)
-    taskIds.add(created.taskId)
-    return created
+}
+
+/** 本计划里存在且状态可编辑的任务下标；不满足时记一条问题并返回 undefined。 */
+function findPatchableTaskIndex(state: PatchState, taskId: TaskId): number | undefined {
+  const index = state.taskIndex.get(taskId)
+  if (index === undefined) {
+    state.issues.push(makeIssue('unknown_task', `任务不存在：${taskId}`, [taskId]))
+    return undefined
   }
-  const cancelTask = (index: number): void => {
-    const task = tasks[index] as Task
-    tasks[index] = { ...task, status: 'cancelled' }
-    newlyCancelled.add(task.taskId)
+  const task = state.tasks[index] as Task
+  if (!EDITABLE_STATUSES.includes(task.status)) {
+    state.issues.push(makeIssue('task_locked', `任务状态不可编辑：${taskId}`, [taskId]))
+    return undefined
   }
-  const markChanged = (taskId: TaskId): void => {
-    if (originalTasks.has(taskId)) changedOriginalIds.add(taskId)
+  return index
+}
+
+function applyAddOp(state: PatchState, op: AddPatchOp): void {
+  for (const draft of op.features ?? []) {
+    if (isDuplicateFeatureId(state, draft.featureId)) {
+      state.issues.push(makeIssue('duplicate_id', `Feature id 已存在：${draft.featureId}`))
+      continue
+    }
+    appendFeature(state, draft)
   }
-  /** split / merge 后把其他未取消任务里的原任务依赖换成新任务。 */
-  const replaceDependencies = (replaced: ReadonlySet<TaskId>, replacement: readonly TaskId[]): void => {
-    for (let index = 0; index < tasks.length; index++) {
-      const task = tasks[index] as Task
-      if (task.status === 'cancelled') continue
-      if (!task.dependsOn.some((dependencyId) => replaced.has(dependencyId))) continue
-      const next = normalizeDependencies(
-        task.dependsOn.flatMap((dependencyId) => (replaced.has(dependencyId) ? replacement : [dependencyId])),
-        task.taskId,
-      )
-      if (sameList(task.dependsOn, next)) continue
-      tasks[index] = { ...task, dependsOn: next }
-      markChanged(task.taskId)
+  for (const draft of op.tasks) {
+    if (isDuplicateTaskId(state, draft.taskId)) {
+      state.issues.push(makeIssue('duplicate_id', `任务 id 已存在：${draft.taskId}`, [draft.taskId]))
+      continue
+    }
+    appendTask(state, draft)
+  }
+}
+
+function applyCancelOp(state: PatchState, op: CancelPatchOp): void {
+  for (const taskId of op.taskIds) {
+    const index = state.taskIndex.get(taskId)
+    if (index === undefined) {
+      state.issues.push(makeIssue('unknown_task', `任务不存在：${taskId}`, [taskId]))
+      continue
+    }
+    const task = state.tasks[index] as Task
+    if (task.status === 'done' || task.status === 'cancelled') {
+      state.issues.push(makeIssue('task_locked', `任务已结束，不能取消：${taskId}`, [taskId]))
+      continue
+    }
+    cancelTaskAt(state, index)
+  }
+}
+
+function duplicateIntoIds(state: PatchState, into: readonly TaskDraft[]): TaskId[] {
+  const seen = new Set<TaskId>()
+  const duplicates: TaskId[] = []
+  for (const draft of into) {
+    if (isDuplicateTaskId(state, draft.taskId) || seen.has(draft.taskId)) duplicates.push(draft.taskId)
+    seen.add(draft.taskId)
+  }
+  return duplicates
+}
+
+function applySplitOp(state: PatchState, op: SplitPatchOp): void {
+  const index = findPatchableTaskIndex(state, op.taskId)
+  if (index === undefined) return
+  const duplicates = duplicateIntoIds(state, op.into)
+  if (duplicates.length > 0) {
+    for (const duplicateId of duplicates) {
+      state.issues.push(makeIssue('duplicate_id', `任务 id 已存在：${duplicateId}`, [duplicateId]))
+    }
+    return
+  }
+  cancelTaskAt(state, index)
+  const intoIds: TaskId[] = []
+  for (const draft of op.into) intoIds.push(appendTask(state, draft).taskId)
+  replaceDependencies(state, new Set([op.taskId]), intoIds)
+}
+
+function checkMergeTargets(state: PatchState, taskIds: readonly TaskId[]): boolean {
+  let failed = false
+  for (const taskId of taskIds) {
+    const index = state.taskIndex.get(taskId)
+    if (index === undefined) {
+      state.issues.push(makeIssue('unknown_task', `任务不存在：${taskId}`, [taskId]))
+      failed = true
+      continue
+    }
+    const task = state.tasks[index] as Task
+    if (!EDITABLE_STATUSES.includes(task.status)) {
+      state.issues.push(makeIssue('task_locked', `任务状态不可编辑：${taskId}`, [taskId]))
+      failed = true
     }
   }
+  return failed
+}
 
-  for (const op of patch.ops) {
-    switch (op.op) {
-      case 'add': {
-        for (const draft of op.features ?? []) {
-          if (isDuplicateFeatureId(draft.featureId)) {
-            issues.push(makeIssue('duplicate_id', `Feature id 已存在：${draft.featureId}`))
-            continue
-          }
-          appendFeature(draft)
-        }
-        for (const draft of op.tasks) {
-          if (isDuplicateTaskId(draft.taskId)) {
-            issues.push(makeIssue('duplicate_id', `任务 id 已存在：${draft.taskId}`, [draft.taskId]))
-            continue
-          }
-          appendTask(draft)
-        }
-        break
-      }
-      case 'cancel': {
-        for (const taskId of op.taskIds) {
-          const index = taskIndex.get(taskId)
-          if (index === undefined) {
-            issues.push(makeIssue('unknown_task', `任务不存在：${taskId}`, [taskId]))
-            continue
-          }
-          const task = tasks[index] as Task
-          if (task.status === 'done' || task.status === 'cancelled') {
-            issues.push(makeIssue('task_locked', `任务已结束，不能取消：${taskId}`, [taskId]))
-            continue
-          }
-          cancelTask(index)
-        }
-        break
-      }
-      case 'split': {
-        const index = taskIndex.get(op.taskId)
-        if (index === undefined) {
-          issues.push(makeIssue('unknown_task', `任务不存在：${op.taskId}`, [op.taskId]))
-          break
-        }
-        const target = tasks[index] as Task
-        if (!EDITABLE_STATUSES.includes(target.status)) {
-          issues.push(makeIssue('task_locked', `任务状态不可编辑：${op.taskId}`, [op.taskId]))
-          break
-        }
-        const seen = new Set<TaskId>()
-        const duplicates: TaskId[] = []
-        for (const draft of op.into) {
-          if (isDuplicateTaskId(draft.taskId) || seen.has(draft.taskId)) duplicates.push(draft.taskId)
-          seen.add(draft.taskId)
-        }
-        if (duplicates.length > 0) {
-          for (const duplicateId of duplicates) {
-            issues.push(makeIssue('duplicate_id', `任务 id 已存在：${duplicateId}`, [duplicateId]))
-          }
-          break
-        }
-        cancelTask(index)
-        const intoIds: TaskId[] = []
-        for (const draft of op.into) intoIds.push(appendTask(draft).taskId)
-        replaceDependencies(new Set([op.taskId]), intoIds)
-        break
-      }
-      case 'merge': {
-        let failed = false
-        for (const taskId of op.taskIds) {
-          const index = taskIndex.get(taskId)
-          if (index === undefined) {
-            issues.push(makeIssue('unknown_task', `任务不存在：${taskId}`, [taskId]))
-            failed = true
-            continue
-          }
-          const task = tasks[index] as Task
-          if (!EDITABLE_STATUSES.includes(task.status)) {
-            issues.push(makeIssue('task_locked', `任务状态不可编辑：${taskId}`, [taskId]))
-            failed = true
-          }
-        }
-        if (failed) break
-        if (isDuplicateTaskId(op.into.taskId)) {
-          issues.push(makeIssue('duplicate_id', `任务 id 已存在：${op.into.taskId}`, [op.into.taskId]))
-          break
-        }
-        for (const taskId of op.taskIds) {
-          const index = taskIndex.get(taskId)
-          if (index !== undefined) cancelTask(index)
-        }
-        appendTask(op.into)
-        replaceDependencies(new Set(op.taskIds), [op.into.taskId])
-        break
-      }
-      case 'reorder': {
-        const index = taskIndex.get(op.taskId)
-        if (index === undefined) {
-          issues.push(makeIssue('unknown_task', `任务不存在：${op.taskId}`, [op.taskId]))
-          break
-        }
-        const target = tasks[index] as Task
-        if (!EDITABLE_STATUSES.includes(target.status)) {
-          issues.push(makeIssue('task_locked', `任务状态不可编辑：${op.taskId}`, [op.taskId]))
-          break
-        }
-        const next = normalizeDependencies(op.dependsOn, op.taskId)
-        if (!sameList(target.dependsOn, next)) {
-          tasks[index] = { ...target, dependsOn: next }
-          markChanged(op.taskId)
-        }
-        break
-      }
-      case 'reassign': {
-        const index = taskIndex.get(op.taskId)
-        if (index === undefined) {
-          issues.push(makeIssue('unknown_task', `任务不存在：${op.taskId}`, [op.taskId]))
-          break
-        }
-        const target = tasks[index] as Task
-        if (!EDITABLE_STATUSES.includes(target.status)) {
-          issues.push(makeIssue('task_locked', `任务状态不可编辑：${op.taskId}`, [op.taskId]))
-          break
-        }
-        if (target.featureId !== op.featureId) {
-          tasks[index] = { ...target, featureId: op.featureId }
-          markChanged(op.taskId)
-        }
-        break
-      }
-      case 'updateContract': {
-        const index = taskIndex.get(op.taskId)
-        if (index === undefined) {
-          issues.push(makeIssue('unknown_task', `任务不存在：${op.taskId}`, [op.taskId]))
-          break
-        }
-        const target = tasks[index] as Task
-        if (!EDITABLE_STATUSES.includes(target.status)) {
-          issues.push(makeIssue('task_locked', `任务状态不可编辑：${op.taskId}`, [op.taskId]))
-          break
-        }
-        const contract = { ...target.contract, ...op.contract }
-        let gate = target.gate
-        if (contract.risk === 'high' && gate === 'none') gate = 'pending'
-        else if (contract.risk === 'low' && gate === 'pending') gate = 'none'
-        updateTargets.add(op.taskId)
-        if (!deepEqual(target.contract, contract) || gate !== target.gate) {
-          tasks[index] = { ...target, contract, gate }
-          markChanged(op.taskId)
-        }
-        break
-      }
-    }
+function applyMergeOp(state: PatchState, op: MergePatchOp): void {
+  if (checkMergeTargets(state, op.taskIds)) return
+  if (isDuplicateTaskId(state, op.into.taskId)) {
+    state.issues.push(makeIssue('duplicate_id', `任务 id 已存在：${op.into.taskId}`, [op.into.taskId]))
+    return
   }
+  for (const taskId of op.taskIds) {
+    const index = state.taskIndex.get(taskId)
+    if (index !== undefined) cancelTaskAt(state, index)
+  }
+  appendTask(state, op.into)
+  replaceDependencies(state, new Set(op.taskIds), [op.into.taskId])
+}
 
-  const taskById = new Map(tasks.map((task) => [task.taskId, task]))
-  const cancelledIds = new Set(tasks.filter((task) => task.status === 'cancelled').map((task) => task.taskId))
+function applyReorderOp(state: PatchState, op: ReorderPatchOp): void {
+  const index = findPatchableTaskIndex(state, op.taskId)
+  if (index === undefined) return
+  const target = state.tasks[index] as Task
+  const next = normalizeDependencies(op.dependsOn, op.taskId)
+  if (sameList(target.dependsOn, next)) return
+  state.tasks[index] = { ...target, dependsOn: next }
+  markChanged(state, op.taskId)
+}
 
-  // 四、补丁后校验：草稿里先摘掉指向已取消任务的依赖，交给 cancelled_dependency 单独报。
-  const draftTasks: TaskDraft[] = tasks
-    .filter((task) => task.status !== 'cancelled')
-    .map((task) => ({
-      ...task,
-      dependsOn: task.dependsOn.filter((dependencyId) => !cancelledIds.has(dependencyId)),
-    }))
-  const draft: PlanDraft = {
-    goal: plan.goal,
-    features: features.map((feature) => ({
+function applyReassignOp(state: PatchState, op: ReassignPatchOp): void {
+  const index = findPatchableTaskIndex(state, op.taskId)
+  if (index === undefined) return
+  const target = state.tasks[index] as Task
+  if (target.featureId === op.featureId) return
+  state.tasks[index] = { ...target, featureId: op.featureId }
+  markChanged(state, op.taskId)
+}
+
+function applyUpdateContractOp(state: PatchState, op: UpdateContractPatchOp): void {
+  const index = findPatchableTaskIndex(state, op.taskId)
+  if (index === undefined) return
+  const target = state.tasks[index] as Task
+  const contract = { ...target.contract, ...op.contract }
+  let gate = target.gate
+  if (contract.risk === 'high' && gate === 'none') gate = 'pending'
+  else if (contract.risk === 'low' && gate === 'pending') gate = 'none'
+  state.updateTargets.add(op.taskId)
+  if (!deepEqual(target.contract, contract) || gate !== target.gate) {
+    state.tasks[index] = { ...target, contract, gate }
+    markChanged(state, op.taskId)
+  }
+}
+
+function applyPatchOp(state: PatchState, op: PatchOp): void {
+  switch (op.op) {
+    case 'add':
+      applyAddOp(state, op)
+      return
+    case 'cancel':
+      applyCancelOp(state, op)
+      return
+    case 'split':
+      applySplitOp(state, op)
+      return
+    case 'merge':
+      applyMergeOp(state, op)
+      return
+    case 'reorder':
+      applyReorderOp(state, op)
+      return
+    case 'reassign':
+      applyReassignOp(state, op)
+      return
+    case 'updateContract':
+      applyUpdateContractOp(state, op)
+      return
+  }
+}
+
+function collectCancelledIds(state: PatchState): Set<TaskId> {
+  return new Set(state.tasks.filter((task) => task.status === 'cancelled').map((task) => task.taskId))
+}
+
+function buildPatchDraft(state: PatchState, cancelledIds: ReadonlySet<TaskId>): PlanDraft {
+  return {
+    goal: state.plan.goal,
+    features: state.features.map((feature) => ({
       featureId: feature.featureId,
       title: feature.title,
       dependsOn: feature.dependsOn,
       ownedScope: feature.ownedScope,
       ...(feature.topicId === null ? {} : { topicId: feature.topicId }),
     })),
-    tasks: draftTasks,
+    tasks: state.tasks
+      .filter((task) => task.status !== 'cancelled')
+      .map((task) => ({
+        ...task,
+        dependsOn: task.dependsOn.filter((dependencyId) => !cancelledIds.has(dependencyId)),
+      })),
   }
-  const relevantTaskIds = new Set<TaskId>([...newTaskIds, ...changedOriginalIds])
-  for (const issue of validatePlanDraft(draft, ctx)) {
-    if (issue.severity === 'warning' && !issue.taskIds.some((taskId) => relevantTaskIds.has(taskId))) continue
-    issues.push(issue)
-  }
-  for (const task of tasks) {
+}
+
+function pushCancelledDependencyIssues(state: PatchState, cancelledIds: ReadonlySet<TaskId>): void {
+  for (const task of state.tasks) {
     if (task.status === 'cancelled' || task.status === 'done') continue
     if (task.dependsOn.some((dependencyId) => cancelledIds.has(dependencyId))) {
-      issues.push(makeIssue('cancelled_dependency', `任务 ${task.taskId} 依赖已取消的任务`, [task.taskId]))
+      state.issues.push(makeIssue('cancelled_dependency', `任务 ${task.taskId} 依赖已取消的任务`, [task.taskId]))
     }
   }
+}
 
-  const sortedIssues = [...issues].sort(compareIssues)
-  const hasError = sortedIssues.some((issue) => issue.severity === 'error')
+/** 四、补丁后校验：草稿里先摘掉指向已取消任务的依赖，交给 cancelled_dependency 单独报。 */
+function collectPostPatchIssues(state: PatchState, ctx: ValidationContext): void {
+  const cancelledIds = collectCancelledIds(state)
+  const relevantTaskIds = new Set<TaskId>([...state.newTaskIds, ...state.changedOriginalIds])
+  for (const issue of validatePlanDraft(buildPatchDraft(state, cancelledIds), ctx)) {
+    if (issue.severity === 'warning' && !issue.taskIds.some((taskId) => relevantTaskIds.has(taskId))) continue
+    state.issues.push(issue)
+  }
+  pushCancelledDependencyIssues(state, cancelledIds)
+}
 
-  // 五、结果（只有 warning 或没有问题时才算）。
-  const remainingTasks = tasks.filter((task) => task.status !== 'cancelled')
-  const remainingById = new Map(remainingTasks.map((task) => [task.taskId, task]))
-  const predecessors = taskPredecessors({ features, tasks: remainingTasks })
+function buildTransitions(state: PatchState): PatchTransition[] {
+  const remainingTasks = state.tasks.filter((task) => task.status !== 'cancelled')
+  const remainingById = new Map<TaskId, Task>(remainingTasks.map((task) => [task.taskId, task]))
+  const predecessors = taskPredecessors({ features: state.features, tasks: remainingTasks })
   const transitions: PatchTransition[] = []
-  for (const original of input.tasks) {
-    if (newlyCancelled.has(original.taskId)) {
+  for (const original of state.input.tasks) {
+    if (state.newlyCancelled.has(original.taskId)) {
       transitions.push({ taskId: original.taskId, from: original.status, to: 'cancelled', cause: 'patch_applied' })
       continue
     }
@@ -496,47 +558,92 @@ export function planPatch(input: PatchInput, patch: PlanPatch, ctx: ValidationCo
       transitions.push({ taskId: original.taskId, from: 'ready', to: 'pending', cause: 'patch_applied' })
     }
   }
+  return transitions
+}
 
+function buildResultTasks(state: PatchState, taskById: ReadonlyMap<TaskId, Task>): Task[] {
   const resultTasks: Task[] = []
-  for (const original of input.tasks) {
-    if (!changedOriginalIds.has(original.taskId)) continue
+  for (const original of state.input.tasks) {
+    if (!state.changedOriginalIds.has(original.taskId)) continue
     const current = taskById.get(original.taskId)
     if (current === undefined || current.status === 'cancelled') continue
-    resultTasks.push({ ...current, status: original.status, planRev: toRev })
+    resultTasks.push({ ...current, status: original.status, planRev: state.toRev })
   }
-  for (const taskId of newTaskIds) {
+  for (const taskId of state.newTaskIds) {
     const current = taskById.get(taskId)
-    if (current !== undefined) resultTasks.push({ ...current, planRev: toRev })
+    if (current !== undefined) resultTasks.push({ ...current, planRev: state.toRev })
   }
+  return resultTasks
+}
 
-  const releases = input.assignments
-    .filter((assignment) => newlyCancelled.has(assignment.taskId) && assignment.state !== 'released')
+function buildReleases(state: PatchState): PatchResult['releases'] {
+  return state.input.assignments
+    .filter((assignment) => state.newlyCancelled.has(assignment.taskId) && assignment.state !== 'released')
     .map((assignment) => ({ assignmentId: assignment.assignmentId, reason: 'cancelled' as const }))
-  const cancelledTaskIds = tasks.filter((task) => newlyCancelled.has(task.taskId)).map((task) => task.taskId)
+}
 
-  const approvalReasons: PatchApprovalReason[] = []
-  if (plan.status !== 'draft') {
-    if (plan.autonomy === 'manual') approvalReasons.push('manual')
-    const highRisk = newTaskIds.some((taskId) => taskById.get(taskId)?.contract.risk === 'high')
-      || [...updateTargets].some((taskId) => taskById.get(taskId)?.contract.risk === 'high')
-    if (plan.autonomy !== 'auto' && highRisk) approvalReasons.push('high_risk')
-    const cancelsActive = [...newlyCancelled].some((taskId) => {
-      const before = originalTasks.get(taskId)
-      return before !== undefined && !EDITABLE_STATUSES.includes(before.status)
-    })
-    if (plan.autonomy !== 'auto' && cancelsActive) approvalReasons.push('cancels_active')
-    if (input.replans >= plan.budgets.maxReplans) approvalReasons.push('replan_budget')
-  }
+function buildCancelledTaskIds(state: PatchState): TaskId[] {
+  return state.tasks.filter((task) => state.newlyCancelled.has(task.taskId)).map((task) => task.taskId)
+}
 
-  const result: PatchResult = {
-    toRev,
-    features: newFeatures,
-    tasks: resultTasks,
-    transitions,
-    releases,
-    cancelledTaskIds,
+function hasHighRiskTask(state: PatchState, taskById: ReadonlyMap<TaskId, Task>): boolean {
+  if (state.newTaskIds.some((taskId) => taskById.get(taskId)?.contract.risk === 'high')) return true
+  return [...state.updateTargets].some((taskId) => taskById.get(taskId)?.contract.risk === 'high')
+}
+
+function cancelsActiveTask(state: PatchState): boolean {
+  return [...state.newlyCancelled].some((taskId) => {
+    const before = state.originalById.get(taskId)
+    return before !== undefined && !EDITABLE_STATUSES.includes(before.status)
+  })
+}
+
+function collectApprovalReasons(
+  state: PatchState,
+  taskById: ReadonlyMap<TaskId, Task>,
+): PatchApprovalReason[] {
+  const reasons: PatchApprovalReason[] = []
+  if (state.plan.status === 'draft') return reasons
+  if (state.plan.autonomy === 'manual') reasons.push('manual')
+  if (state.plan.autonomy !== 'auto' && hasHighRiskTask(state, taskById)) reasons.push('high_risk')
+  if (state.plan.autonomy !== 'auto' && cancelsActiveTask(state)) reasons.push('cancels_active')
+  if (state.input.replans >= state.plan.budgets.maxReplans) reasons.push('replan_budget')
+  return reasons
+}
+
+function buildPatchResult(state: PatchState): PatchResult {
+  const taskById = new Map<TaskId, Task>(state.tasks.map((task) => [task.taskId, task]))
+  const approvalReasons = collectApprovalReasons(state, taskById)
+  return {
+    toRev: state.toRev,
+    features: state.newFeatures,
+    tasks: buildResultTasks(state, taskById),
+    transitions: buildTransitions(state),
+    releases: buildReleases(state),
+    cancelledTaskIds: buildCancelledTaskIds(state),
     approvalReasons,
     needsApproval: approvalReasons.length > 0,
   }
+}
+
+export function planPatch(input: PatchInput, patch: PlanPatch, ctx: ValidationContext): PatchOutcome {
+  const plan = input.plan
+  if (patch.planId !== plan.planId || patch.baseRev !== plan.rev) {
+    return {
+      issues: [makeIssue('stale_rev', `补丁基于版本 ${patch.baseRev}，当前版本是 ${plan.rev}`)],
+      result: null,
+    }
+  }
+  if (plan.status === 'done' || plan.status === 'cancelled') {
+    return { issues: [makeIssue('plan_closed', `计划已结束：${plan.status}`)], result: null }
+  }
+
+  const state = createPatchState(input)
+  for (const op of patch.ops) applyPatchOp(state, op)
+  collectPostPatchIssues(state, ctx)
+
+  const sortedIssues = [...state.issues].sort(compareIssues)
+  const hasError = sortedIssues.some((issue) => issue.severity === 'error')
+  const result = buildPatchResult(state)
   return { issues: sortedIssues, result: hasError ? null : result }
 }

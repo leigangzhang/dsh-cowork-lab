@@ -57,6 +57,7 @@
  *  interject 的输入给了 sessionId（不是 undefined）时 Interjection 带上 sessionId，否则不带这个字段（旧用例不变）。
  */
 import type {
+  Assignment,
   Convention,
   DomainEvent,
   InboxItemId,
@@ -72,6 +73,7 @@ import type {
   ProjectMemoryView,
   RuleView,
   RunParamRule,
+  Task,
 } from '../protocol/index.ts'
 import type { Ports } from '../ports/index.ts'
 import type { Projection } from './plan-projection.ts'
@@ -107,70 +109,110 @@ function resendRev(key: string): number {
   return Number.isFinite(rev) ? rev : 0
 }
 
-export function projectMemoryView(input: ProjectMemoryInput): ProjectMemoryView {
-  const { projection } = input
-  const events = [...input.events].sort((a, b) => a.seq - b.seq)
-  const plans = [...projection.plans.values()]
-  const tasks = [...projection.tasks.values()]
-  const assignments = [...projection.assignments.values()]
+type MemoryProjection = ProjectMemoryInput['projection']
 
-  // 1. 规则
-  const resendByAssignment = new Map<string, number>()
-  const violations = new Map<string, number>()
-  const addEvents = new Map<string, Extract<DomainEvent, { type: 'plan.policy_changed' }>>()
-  const interjectionByPolicy = new Map<string, Extract<DomainEvent, { type: 'interjection.classified' }>['payload']['interjection']>()
-  for (const event of events) {
-    if (event.type === 'watchdog.signal') {
-      const p = event.payload
-      if (p.dryRun) continue
-      if (p.action === 'resend_policies' && p.assignmentId !== null) {
-        resendByAssignment.set(p.assignmentId, Math.max(resendByAssignment.get(p.assignmentId) ?? 0, resendRev(p.key)))
-      }
-      if (p.policyId !== undefined) violations.set(p.policyId, (violations.get(p.policyId) ?? 0) + 1)
-    } else if (event.type === 'plan.policy_changed') {
-      if (event.payload.added !== null) addEvents.set(`${event.payload.planId}\u0000${event.payload.added.policyId}`, event)
-    } else if (event.type === 'interjection.classified') {
-      const { interjection } = event.payload
-      if (interjection.effect.kind === 'policy_added') interjectionByPolicy.set(interjection.effect.policyId, interjection)
-    }
-  }
+type PolicyChangedEvent = Extract<DomainEvent, { readonly type: 'plan.policy_changed' }>
+type InterjectionRecord = Extract<DomainEvent, { readonly type: 'interjection.classified' }>['payload']['interjection']
 
-  const rules: RuleView[] = []
-  for (const plan of plans) {
-    if (plan.status === 'cancelled') continue
-    const planTasks = new Map(tasks.filter((task) => task.planId === plan.planId).map((task) => [task.taskId, task]))
-    const inFlight = assignments.filter(
-      (a) => planTasks.has(a.taskId) && a.state !== 'released' && a.dispatchedAt !== null && a.sessionId !== null,
-    )
-    const delivered = inFlight.map((a) =>
-      Math.max(planTasks.get(a.taskId)?.contract.policiesRev ?? 0, resendByAssignment.get(a.assignmentId) ?? 0),
-    )
-    for (const policy of plan.policies) {
-      const add = addEvents.get(`${plan.planId}\u0000${policy.policyId}`)
-      const rev = add === undefined ? 0 : add.payload.policiesRev
-      const interjection = interjectionByPolicy.get(policy.policyId)
-      const source: RuleView['source'] = interjection !== undefined
-        ? { kind: 'user', sessionId: interjection.sessionId ?? null, quote: interjection.text, interjectionId: interjection.interjectionId }
-        : { kind: add === undefined ? 'plan' : add.actor === 'user' ? 'panel' : 'master', sessionId: null, quote: null, interjectionId: null }
-      rules.push({
-        policy,
-        planId: plan.planId,
-        rev,
-        source,
-        delivered: delivered.filter((d) => d >= rev).length,
-        inFlight: inFlight.length,
-        violations: violations.get(policy.policyId) ?? 0,
-      })
-    }
+interface PolicySignalMaps {
+  readonly resendByAssignment: Map<string, number>
+  readonly violations: Map<string, number>
+  readonly addEvents: Map<string, PolicyChangedEvent>
+  readonly interjectionByPolicy: Map<string, InterjectionRecord>
+}
+
+function recordWatchdogSignal(
+  event: Extract<DomainEvent, { readonly type: 'watchdog.signal' }>,
+  maps: PolicySignalMaps,
+): void {
+  const p = event.payload
+  if (p.dryRun) return
+  if (p.action === 'resend_policies' && p.assignmentId !== null) {
+    maps.resendByAssignment.set(p.assignmentId, Math.max(maps.resendByAssignment.get(p.assignmentId) ?? 0, resendRev(p.key)))
   }
+  if (p.policyId !== undefined) maps.violations.set(p.policyId, (maps.violations.get(p.policyId) ?? 0) + 1)
+}
+
+function recordPolicySignal(event: DomainEvent, maps: PolicySignalMaps): void {
+  if (event.type === 'watchdog.signal') {
+    recordWatchdogSignal(event, maps)
+    return
+  }
+  if (event.type === 'plan.policy_changed') {
+    if (event.payload.added !== null) maps.addEvents.set(`${event.payload.planId}\u0000${event.payload.added.policyId}`, event)
+    return
+  }
+  if (event.type === 'interjection.classified') {
+    const { interjection } = event.payload
+    if (interjection.effect.kind === 'policy_added') maps.interjectionByPolicy.set(interjection.effect.policyId, interjection)
+  }
+}
+
+function collectPolicySignals(events: readonly DomainEvent[]): PolicySignalMaps {
+  const maps: PolicySignalMaps = {
+    resendByAssignment: new Map(),
+    violations: new Map(),
+    addEvents: new Map(),
+    interjectionByPolicy: new Map(),
+  }
+  for (const event of events) recordPolicySignal(event, maps)
+  return maps
+}
+
+function ruleViewOf(
+  plan: Plan,
+  policy: Policy,
+  inFlight: readonly Assignment[],
+  delivered: readonly number[],
+  signals: PolicySignalMaps,
+): RuleView {
+  const add = signals.addEvents.get(`${plan.planId}\u0000${policy.policyId}`)
+  const rev = add === undefined ? 0 : add.payload.policiesRev
+  const interjection = signals.interjectionByPolicy.get(policy.policyId)
+  const source: RuleView['source'] = interjection !== undefined
+    ? { kind: 'user', sessionId: interjection.sessionId ?? null, quote: interjection.text, interjectionId: interjection.interjectionId }
+    : { kind: add === undefined ? 'plan' : add.actor === 'user' ? 'panel' : 'master', sessionId: null, quote: null, interjectionId: null }
+  return {
+    policy,
+    planId: plan.planId,
+    rev,
+    source,
+    delivered: delivered.filter((d) => d >= rev).length,
+    inFlight: inFlight.length,
+    violations: signals.violations.get(policy.policyId) ?? 0,
+  }
+}
+
+function planRules(
+  plan: Plan,
+  tasks: readonly Task[],
+  assignments: readonly Assignment[],
+  signals: PolicySignalMaps,
+): RuleView[] {
+  if (plan.status === 'cancelled') return []
+  const planTasks = new Map(tasks.filter((task) => task.planId === plan.planId).map((task) => [task.taskId, task]))
+  const inFlight = assignments.filter(
+    (a) => planTasks.has(a.taskId) && a.state !== 'released' && a.dispatchedAt !== null && a.sessionId !== null,
+  )
+  const delivered = inFlight.map((a) =>
+    Math.max(planTasks.get(a.taskId)?.contract.policiesRev ?? 0, signals.resendByAssignment.get(a.assignmentId) ?? 0),
+  )
+  return plan.policies.map((policy) => ruleViewOf(plan, policy, inFlight, delivered, signals))
+}
+
+function buildRules(
+  plans: readonly Plan[],
+  tasks: readonly Task[],
+  assignments: readonly Assignment[],
+  signals: PolicySignalMaps,
+): RuleView[] {
+  const rules = plans.flatMap((plan) => planRules(plan, tasks, assignments, signals))
   rules.sort((a, b) =>
     Date.parse(a.policy.createdAt) - Date.parse(b.policy.createdAt) || compare(a.policy.policyId, b.policy.policyId))
+  return rules
+}
 
-  // 2. 约定
-  const conventions = [...foldConventions(events).values()].sort((a, b) =>
-    Date.parse(a.createdAt) - Date.parse(b.createdAt) || compare(a.conventionId, b.conventionId))
-
-  // 3. 所有权
+function buildOwnership(plans: readonly Plan[], projection: MemoryProjection): OwnershipEntry[] {
   const openPlans = new Set(plans.filter((plan) => plan.status !== 'cancelled').map((plan) => plan.planId))
   const ownership: OwnershipEntry[] = []
   for (const feature of projection.features.values()) {
@@ -179,52 +221,73 @@ export function projectMemoryView(input: ProjectMemoryInput): ProjectMemoryView 
       ownership.push({ path, featureId: feature.featureId, planId: feature.planId, topicId: feature.topicId })
     }
   }
+  return ownership
+}
 
-  // 4. 计划摘要
-  const planSummaries: PlanSummary[] = []
-  for (const plan of plans) {
-    if (plan.status !== 'done' && plan.status !== 'cancelled') continue
-    const status = plan.status
-    let finishedAt = plan.updatedAt
-    let replans = 0
-    for (const event of events) {
-      if (event.type === 'plan.status_changed' && event.payload.planId === plan.planId && event.payload.to === status) {
-        finishedAt = event.at
-      }
-      if (event.type === 'plan.patched' && event.payload.planId === plan.planId) replans += 1
+function planSummaryOf(
+  plan: Plan,
+  events: readonly DomainEvent[],
+  tasks: readonly Task[],
+  assignments: readonly Assignment[],
+  projection: MemoryProjection,
+): PlanSummary | null {
+  if (plan.status !== 'done' && plan.status !== 'cancelled') return null
+  const status = plan.status
+  let finishedAt = plan.updatedAt
+  let replans = 0
+  for (const event of events) {
+    if (event.type === 'plan.status_changed' && event.payload.planId === plan.planId && event.payload.to === status) {
+      finishedAt = event.at
     }
-    const planTasks = tasks.filter((task) => task.planId === plan.planId)
-    const taskIds = new Set(planTasks.map((task) => task.taskId))
-    const observation = observePlan({
-      now: finishedAt,
-      plan,
-      features: [...projection.features.values()].filter((feature) => feature.planId === plan.planId),
-      tasks: planTasks,
-      assignments: assignments.filter((a) => taskIds.has(a.taskId)),
-      suspensions: projection.suspensions,
-    })
-    const openInboxItemIds: InboxItemId[] = [...projection.inbox.values()]
-      .filter((item) => item.resolvedAt === null && (item.planId === plan.planId || (item.taskId !== null && taskIds.has(item.taskId))))
-      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
-      .map((item) => item.itemId)
-    planSummaries.push({
-      planId: plan.planId,
-      goal: plan.goal,
-      status,
-      finishedAt,
-      activeMinutes: observation.activeMinutes,
-      tokensUsed: observation.tokensUsed,
-      replans,
-      tasksDone: planTasks.filter((task) => task.status === 'done').length,
-      tasksCancelled: planTasks.filter((task) => task.status === 'cancelled').length,
-      openInboxItemIds,
-    })
+    if (event.type === 'plan.patched' && event.payload.planId === plan.planId) replans += 1
   }
-  planSummaries.sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt) || compare(a.planId, b.planId))
+  const planTasks = tasks.filter((task) => task.planId === plan.planId)
+  const taskIds = new Set(planTasks.map((task) => task.taskId))
+  const observation = observePlan({
+    now: finishedAt,
+    plan,
+    features: [...projection.features.values()].filter((feature) => feature.planId === plan.planId),
+    tasks: planTasks,
+    assignments: assignments.filter((a) => taskIds.has(a.taskId)),
+    suspensions: projection.suspensions,
+  })
+  const openInboxItemIds: InboxItemId[] = [...projection.inbox.values()]
+    .filter((item) => item.resolvedAt === null && (item.planId === plan.planId || (item.taskId !== null && taskIds.has(item.taskId))))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    .map((item) => item.itemId)
+  return {
+    planId: plan.planId,
+    goal: plan.goal,
+    status,
+    finishedAt,
+    activeMinutes: observation.activeMinutes,
+    tokensUsed: observation.tokensUsed,
+    replans,
+    tasksDone: planTasks.filter((task) => task.status === 'done').length,
+    tasksCancelled: planTasks.filter((task) => task.status === 'cancelled').length,
+    openInboxItemIds,
+  }
+}
 
-  // 5. 运行参数规则
+function buildPlanSummaries(
+  plans: readonly Plan[],
+  events: readonly DomainEvent[],
+  tasks: readonly Task[],
+  assignments: readonly Assignment[],
+  projection: MemoryProjection,
+): PlanSummary[] {
+  const summaries: PlanSummary[] = []
+  for (const plan of plans) {
+    const summary = planSummaryOf(plan, events, tasks, assignments, projection)
+    if (summary !== null) summaries.push(summary)
+  }
+  summaries.sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt) || compare(a.planId, b.planId))
+  return summaries
+}
+
+function buildRunParamRules(plans: readonly Plan[], projection: MemoryProjection): RunParamRule[] {
   const defaults = projectRunParamsDefaults(projection.projectRunParams)
-  const runParamRules: RunParamRule[] = defaults.blackoutWindows.map((window) => ({
+  const rules: RunParamRule[] = defaults.blackoutWindows.map((window) => ({
     field: 'blackoutWindows',
     text: blackoutText(window.from, window.to, defaults.utcOffsetMinutes),
     planId: null,
@@ -233,10 +296,26 @@ export function projectMemoryView(input: ProjectMemoryInput): ProjectMemoryView 
     if (isClosed(plan) || plan.runParams.blackoutWindows === undefined) continue
     const offset = plan.runParams.utcOffsetMinutes ?? defaults.utcOffsetMinutes
     for (const window of plan.runParams.blackoutWindows) {
-      runParamRules.push({ field: 'blackoutWindows', text: blackoutText(window.from, window.to, offset), planId: plan.planId })
+      rules.push({ field: 'blackoutWindows', text: blackoutText(window.from, window.to, offset), planId: plan.planId })
     }
   }
+  return rules
+}
 
+export function projectMemoryView(input: ProjectMemoryInput): ProjectMemoryView {
+  const { projection } = input
+  const events = [...input.events].sort((a, b) => a.seq - b.seq)
+  const plans = [...projection.plans.values()]
+  const tasks = [...projection.tasks.values()]
+  const assignments = [...projection.assignments.values()]
+  const signals = collectPolicySignals(events)
+
+  const rules = buildRules(plans, tasks, assignments, signals)
+  const conventions = [...foldConventions(events).values()].sort((a, b) =>
+    Date.parse(a.createdAt) - Date.parse(b.createdAt) || compare(a.conventionId, b.conventionId))
+  const ownership = buildOwnership(plans, projection)
+  const planSummaries = buildPlanSummaries(plans, events, tasks, assignments, projection)
+  const runParamRules = buildRunParamRules(plans, projection)
   return { rules, runParamRules, conventions, ownership, planSummaries }
 }
 
@@ -250,23 +329,32 @@ export function blackoutText(from: string, to: string, utcOffsetMinutes: number)
   return `${from}–${to} 不开新会话（${zone}）`
 }
 
+function normalizeForbidPath(check: Extract<PolicyCheck, { readonly kind: 'forbid_path' }>): PolicyCheck | null {
+  if (!Array.isArray(check.paths) || check.paths.length === 0) return null
+  const paths = check.paths.map((path) => path.trim())
+  return paths.some((path) => path === '') ? null : { kind: 'forbid_path', paths }
+}
+
+function normalizeForbidCommand(check: Extract<PolicyCheck, { readonly kind: 'forbid_command' }>): PolicyCheck | null {
+  const pattern = typeof check.pattern === 'string' ? check.pattern.trim() : ''
+  return pattern === '' ? null : { kind: 'forbid_command', pattern }
+}
+
+function normalizeRequireBefore(check: Extract<PolicyCheck, { readonly kind: 'require_before' }>): PolicyCheck | null {
+  const trigger = typeof check.trigger === 'string' ? check.trigger.trim() : ''
+  const required = typeof check.required === 'string' ? check.required.trim() : ''
+  return trigger === '' || required === '' ? null : { kind: 'require_before', trigger, required }
+}
+
 /** 第二节 addPolicy 的 check 校验；不合格为 null。 */
 function normalizeCheck(check: PolicyCheck): PolicyCheck | null {
   switch (check.kind) {
-    case 'forbid_path': {
-      if (!Array.isArray(check.paths) || check.paths.length === 0) return null
-      const paths = check.paths.map((path) => path.trim())
-      return paths.some((path) => path === '') ? null : { kind: 'forbid_path', paths }
-    }
-    case 'forbid_command': {
-      const pattern = typeof check.pattern === 'string' ? check.pattern.trim() : ''
-      return pattern === '' ? null : { kind: 'forbid_command', pattern }
-    }
-    case 'require_before': {
-      const trigger = typeof check.trigger === 'string' ? check.trigger.trim() : ''
-      const required = typeof check.required === 'string' ? check.required.trim() : ''
-      return trigger === '' || required === '' ? null : { kind: 'require_before', trigger, required }
-    }
+    case 'forbid_path':
+      return normalizeForbidPath(check)
+    case 'forbid_command':
+      return normalizeForbidCommand(check)
+    case 'require_before':
+      return normalizeRequireBefore(check)
     default:
       return null
   }
@@ -313,6 +401,25 @@ export interface MemoryCommands {
   removeConvention(conventionId: string): Promise<{ readonly ok: boolean }>
 }
 
+function selectPolicyPlan(
+  snapshot: Awaited<ReturnType<PlanStore['snapshot']>>,
+  planId: PlanId | undefined,
+): Plan | undefined {
+  if (planId !== undefined) return snapshot.plans.get(planId)
+  let plan: Plan | undefined
+  for (const candidate of snapshot.plans.values()) {
+    if (isClosed(candidate)) continue
+    if (
+      plan === undefined
+      || Date.parse(candidate.updatedAt) > Date.parse(plan.updatedAt)
+      || (Date.parse(candidate.updatedAt) === Date.parse(plan.updatedAt) && candidate.planId > plan.planId)
+    ) {
+      plan = candidate
+    }
+  }
+  return plan
+}
+
 export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
   const { projectId, ports, store } = deps
   const REJECTED: AddPolicyResult = { ok: false, policyId: null, rev: null }
@@ -329,21 +436,7 @@ export function createMemoryCommands(deps: MemoryCommandsDeps): MemoryCommands {
       const check = input.check === undefined ? undefined : normalizeCheck(input.check)
       if (check === null) return REJECTED
       const snapshot = await store.snapshot()
-      let plan: Plan | undefined
-      if (input.planId !== undefined) {
-        plan = snapshot.plans.get(input.planId)
-      } else {
-        for (const candidate of snapshot.plans.values()) {
-          if (isClosed(candidate)) continue
-          if (
-            plan === undefined
-            || Date.parse(candidate.updatedAt) > Date.parse(plan.updatedAt)
-            || (Date.parse(candidate.updatedAt) === Date.parse(plan.updatedAt) && candidate.planId > plan.planId)
-          ) {
-            plan = candidate
-          }
-        }
-      }
+      const plan = selectPolicyPlan(snapshot, input.planId)
       if (plan === undefined || isClosed(plan)) return REJECTED
       const now = ports.clock.now()
       const policy: Policy = {

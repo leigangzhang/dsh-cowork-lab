@@ -127,45 +127,47 @@ function matchTopic(
   return { topic: knownTopics.get(top.topicId)! }
 }
 
-export function routeTask(input: RouterInput): RouteDecision {
-  const { task, feature } = input
-  const topicById = new Map(input.topics.map((topic) => [topic.topicId, topic]))
-  const runtimeById = new Map(input.runtime.map((topicRuntime) => [topicRuntime.topicId, topicRuntime]))
-
-  const boundTopic = feature.topicId === null ? undefined : topicById.get(feature.topicId)
-  if (boundTopic !== undefined && !boundTopic.archived) {
-    const topicRuntime = runtimeById.get(boundTopic.topicId)
-    if (topicRuntime?.running === true) {
-      return { kind: 'wait', topicId: boundTopic.topicId, reason: 'busy' }
-    }
-    if (topicRuntime?.pendingReview === true) {
-      return { kind: 'wait', topicId: boundTopic.topicId, reason: 'pending_review' }
-    }
-    if (hasPathConflict(task, topicRuntime)) {
-      return { kind: 'wait', topicId: boundTopic.topicId, reason: 'path_conflict' }
-    }
-    if (boundTopic.sessionId === null) {
-      return { kind: 'rotate', topicId: boundTopic.topicId, fromSessionId: null, reason: 'no_session' }
-    }
-    if (isContextFull(task, topicRuntime, input.params.rotation, input.params.safetyMarginTokens)) {
-      return {
-        kind: 'rotate',
-        topicId: boundTopic.topicId,
-        fromSessionId: boundTopic.sessionId,
-        reason: 'context_full',
-      }
-    }
+function routeBoundTopic(
+  input: RouterInput,
+  topic: TopicProfile,
+  runtimeById: ReadonlyMap<TopicId, TopicRuntime>,
+): RouteDecision {
+  const { task } = input
+  const topicRuntime = runtimeById.get(topic.topicId)
+  if (topicRuntime?.running === true) {
+    return { kind: 'wait', topicId: topic.topicId, reason: 'busy' }
+  }
+  if (topicRuntime?.pendingReview === true) {
+    return { kind: 'wait', topicId: topic.topicId, reason: 'pending_review' }
+  }
+  if (hasPathConflict(task, topicRuntime)) {
+    return { kind: 'wait', topicId: topic.topicId, reason: 'path_conflict' }
+  }
+  if (topic.sessionId === null) {
+    return { kind: 'rotate', topicId: topic.topicId, fromSessionId: null, reason: 'no_session' }
+  }
+  if (isContextFull(task, topicRuntime, input.params.rotation, input.params.safetyMarginTokens)) {
     return {
-      kind: 'reuse',
-      topicId: boundTopic.topicId,
-      sessionId: boundTopic.sessionId,
-      reason: 'feature_affinity',
+      kind: 'rotate',
+      topicId: topic.topicId,
+      fromSessionId: topic.sessionId,
+      reason: 'context_full',
     }
   }
+  return {
+    kind: 'reuse',
+    topicId: topic.topicId,
+    sessionId: topic.sessionId,
+    reason: 'feature_affinity',
+  }
+}
 
-  const knownTopics = new Map(
-    input.topics.filter((topic) => !topic.archived).map((topic) => [topic.topicId, topic]),
-  )
+function routeUnbound(
+  input: RouterInput,
+  knownTopics: ReadonlyMap<TopicId, TopicProfile>,
+  runtimeById: ReadonlyMap<TopicId, TopicRuntime>,
+): RouteDecision {
+  const { task, feature } = input
   const matched = matchTopic(input.candidates, knownTopics)
   if (!('topic' in matched)) {
     return { kind: 'create', profile: createProfile(feature), reason: matched.reason }
@@ -186,4 +188,20 @@ export function routeTask(input: RouterInput): RouteDecision {
     return { kind: 'create', profile: createProfile(feature), reason: 'candidate_busy' }
   }
   return { kind: 'reuse', topicId: topic.topicId, sessionId: topic.sessionId, reason: 'profile_match' }
+}
+
+export function routeTask(input: RouterInput): RouteDecision {
+  const { feature } = input
+  const topicById = new Map(input.topics.map((topic) => [topic.topicId, topic]))
+  const runtimeById = new Map(input.runtime.map((topicRuntime) => [topicRuntime.topicId, topicRuntime]))
+
+  const boundTopic = feature.topicId === null ? undefined : topicById.get(feature.topicId)
+  if (boundTopic !== undefined && !boundTopic.archived) {
+    return routeBoundTopic(input, boundTopic, runtimeById)
+  }
+
+  const knownTopics = new Map(
+    input.topics.filter((topic) => !topic.archived).map((topic) => [topic.topicId, topic]),
+  )
+  return routeUnbound(input, knownTopics, runtimeById)
 }
