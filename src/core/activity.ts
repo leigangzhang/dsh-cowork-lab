@@ -349,8 +349,6 @@ function planActivity(event: PlanEvent, context: ActivityContext): ActivityEntry
         target: { kind: 'plan', planId },
       })
     }
-    default:
-      return null
   }
 }
 
@@ -459,8 +457,6 @@ function assetActivity(event: AssetEvent, context: ActivityContext): ActivityEnt
       return confirmedDocumentActivity(event, context)
     case 'studio.asset_added':
       return studioAssetActivity(event)
-    default:
-      return null
   }
 }
 
