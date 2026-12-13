@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [src/core]
 accept: [npm run check]
 dependsOn: []
@@ -44,7 +44,7 @@ created: 2026-12-12
 
 ### 2026-12-12 · DSH（第 1 轮）
 
-结论：本单验收项全部满足，`status: delivered`。只改了 `src/core/`，未提交 git，改动留在工作区。
+结论：本单验收项全部满足，`status: accepted`。只改了 `src/core/`，未提交 git，改动留在工作区。
 
 #### 度量前后对比
 
@@ -138,3 +138,5 @@ exit=0
 工作区未提交，按文件 `git restore -- <path>` 即可；新增的 `src/core/work-item-projection.ts` 直接删除。不要用 `git restore .`，以免误伤其它并行会话的改动。
 
 ## 评审
+
+2026-12-12 Claude 验收通过：超阈值 51 → 0，导出未变。合并后复验：全仓超阈值 0，check 725/725，e2e 299 passed，visual:diff 数字与合并前一致。

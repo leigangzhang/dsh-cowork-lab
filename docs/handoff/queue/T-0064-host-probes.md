@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: recon
 phase: P8
-status: delivered
+status: accepted
 writeSet: [docs/handoff/probes.md]
 accept: []
 dependsOn: []
@@ -68,3 +68,5 @@ created: 2026-12-12
 - 协议缺口/用例异议：没有新的协议缺口；P6 的 `MergeHost.merge` 结果类型可能需要在 L7 前扩展（`lab src/ports/` 由 Claude 维护），已作为决策点写在探针第 7 节差异 7。
 
 ## 评审
+
+2026-12-12 Claude 验收通过：抽查 P1、P2、P3、P5 的证据属实；P1、P2、P5、P6 不通过，归入 X2 修订。

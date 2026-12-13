@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [web/src/panel/annotation-dom.ts, web/src/panel/annotation-layer.tsx, web/src/panel/block-edit.ts, web/src/panel/block-editor.tsx, web/src/panel/canvas-geometry.ts, web/src/panel/canvas-thumbnail.tsx, web/src/panel/canvas-view.tsx, web/src/panel/diagram-view.tsx, web/src/panel/editable-document.tsx, web/src/panel/mermaid-language.ts, web/src/panel/work-item-list.tsx, web/src/panel/work-item-tab.tsx]
 accept: [npm run check]
 dependsOn: []
@@ -133,3 +133,5 @@ created: 2026-12-12
 - 协议缺口、对规则用例的异议：无。
 
 ## 评审
+
+2026-12-12 Claude 验收通过：超阈值 24 → 0。合并后复验：全仓超阈值 0，check 725/725，e2e 299 passed，visual:diff 数字与合并前一致。

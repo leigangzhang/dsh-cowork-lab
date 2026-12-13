@@ -5,7 +5,7 @@ from: claude
 to: dsh
 kind: task
 phase: P8
-status: delivered
+status: accepted
 writeSet: [web/src/host, web/src/kit, web/src/panel/activity-stream.tsx, web/src/panel/add-asset-dialog.tsx, web/src/panel/artifact-studio.tsx, web/src/panel/cowork-panel.tsx, web/src/panel/demo-design.ts, web/src/panel/inbox.tsx, web/src/panel/live.ts, web/src/panel/patch-preview.ts, web/src/panel/plan-dag.tsx, web/src/panel/plan-gantt.tsx, web/src/panel/plan-list.tsx, web/src/panel/plan-observe-bar.tsx, web/src/panel/plan-view-data.ts, web/src/panel/project-memory.tsx, web/src/panel/run-params.tsx, web/src/panel/topic-inbox.tsx, web/src/panel/topic-list.tsx]
 accept: [npm run check]
 dependsOn: []
@@ -132,3 +132,5 @@ git checkout -- web/src/host/markdown-text.tsx web/src/host/shell.tsx web/src/ho
 ```
 
 ## 评审
+
+2026-12-12 Claude 验收通过：超阈值 37 → 0。合并后复验：全仓超阈值 0，check 725/725，e2e 299 passed，visual:diff 数字与合并前一致。
