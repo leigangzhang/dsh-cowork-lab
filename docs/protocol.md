@@ -65,6 +65,8 @@
 
 `host.suspended { from, to }`（P3）：宿主在这段时间没跑看门狗 tick（睡眠或卡住），由对账在唤醒宽限 tick 写入；overrun 和运行观测的耗时扣掉这段。
 
+评审事件（1.11.0）：`review.recorded { taskId, verdict: pass | needs_revision, note, topicId, topicName, sessionId }`，由编排器的 `recordReview` 写在它引起的 `task.status_changed` 之前、同一次 append。计划投影把它当空操作；工作室用 `projectReviews` 生成「报告 · 评审」卡片。
+
 工作项事件（P4）：`workitem.created / revised`、`annotation.added / replied / resolved / asked`、`suggestion.proposed / resolved`。计划投影把它们当空操作，只推进 seq；由 `projectWorkItems` 单独折叠。`workitem.revised` 是整篇替换，revision 必须是当前 + 1，折叠时重定位该工作项的批注和待处理建议。
 
 补丁提案事件（P5）：`plan.patch_proposed { proposal }`（随后同一次 append 写收件箱 replan 条目）、`plan.patch_resolved { proposalId, status: applied | rejected | stale, toRev }`（applied 时同一次 append 里先写 plan.patched）。计划投影的 `proposals` 折叠它们；面板快照带 `patchProposals`，DAG 补丁预览叠加 status = open 的提案。
@@ -144,7 +146,7 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 - 图表源码映射（`diagram-map.ts`，P6）：Pele SVG 只带 `data-id`（节点、分组、参与者 id；连线 `L_<起点>_<终点>_<序号>`），不带行号。`diagramSourceMap` 从 Mermaid 源码（flowchart、sequence）算出元素的定义行与出现行；`elementsAtLine`（源码 → 图）、`resolveDiagramElement`（图 → 源码，连线去掉序号按整对映射）、`elementDefinitionRange`（元素批注的文字锚点）。
 - 画布场景（`canvas-scene.ts`，P6）：`parseCanvasScene` / `serializeCanvasScene`（规范化：丢软删除元素、固定外壳）；`checkElementChanges` / `applyElementChanges`（按 version 判断元素是否已变）；`mergeCanvasScenes`（按元素三方合并）。
 - `cowork_work_item` P6 加 `suggest_elements { workItemId, changes, rationale, threadId }`：画布按元素提一条建议；`suggest` 对画布逐条回 wrong_kind。
-- 工作室与工作项阶段（`studio.ts`，P6 补充，协议 `src/protocol/studio.ts`）：左侧主区 Cowork 标签是 Artifact 工作室，条目来自工作项、重规划提案（报告）和资料（`StudioAsset`，role input / output，source upload / link / file）。资料事件 `studio.asset_added` / `studio.asset_removed` / `studio.asset_updated`，接口 `GET /studio`、`POST /studio/assets`、`POST /studio/assets/:assetId/update`（资料卡「编辑」：角色、标题、地址）、`POST /studio/assets/:assetId/remove`。`workItemStage` 把工作项分到 confirm / feedback / active / done（右侧「工作项」标签按它分组）。决策记录类别由决策记录（`decision.ts`，P7 1.4.0）填。
+- 工作室与工作项阶段（`studio.ts`，P6 补充，协议 `src/protocol/studio.ts`）：左侧主区 Cowork 标签是 Artifact 工作室，条目来自工作项、重规划提案与评审结果（报告）和资料（`StudioAsset`，role input / output，source upload / link / file）。资料事件 `studio.asset_added` / `studio.asset_removed` / `studio.asset_updated`，接口 `GET /studio`、`POST /studio/assets`、`POST /studio/assets/:assetId/update`（资料卡「编辑」：角色、标题、地址）、`POST /studio/assets/:assetId/remove`。`workItemStage` 把工作项分到 confirm / feedback / active / done（右侧「工作项」标签按它分组）。决策记录类别由决策记录（`decision.ts`，P7 1.4.0）填。
 - 工作项确认（`work-item.ts` 第五条，P6 补充）：`POST /work-items/:workItemId/confirm { revision }` 写 `workitem.confirmed`；`WorkItemView.confirmedRevision` 等于当前版本即「已完成」，改版后回到其他阶段。
 - 活动流（`activity.ts`，P6 补充）：`activityEntries(events, ctx)` 从事件日志生成右侧「活动」标签的条目（category plan / topic / merge / asset / rule），只读。
 
@@ -173,5 +175,6 @@ P0 先落在 `.dsh-cowork/events.jsonl`；R2 事件日志落地后迁入，信�
 | 1.8.0 | 2026-12-11 | P8 第二批：`PolicyCheck` 与 `policy_violation` 信号；通知（`NOTIFICATION_KINDS`、`NotificationEntry`、`NotificationsView`、事件 `notification.read`、路由 `GET /notifications`、`POST /notifications/read`）；`assignment.progress.progress?`、`Assignment.progress?`、`PlanTimeline.mergeQueue`；`TaskEstimate.minutes?`、`TaskObservation.estimateMinutes`；`ProjectMemoryView.runParamRules`；只读文档（`DOCUMENT_KINDS`、路由 `GET /documents`、`GET /documents/:docId`、`message.posted.handoff?`） |
 | 1.9.0 | 2026-12-11 | P8 第三批：`STUDIO_ASSET_SOURCES` 加 `export`、`StudioAsset.exportOf?`、`EXPORT_FORMATS`、`ExportRef`、`LibraryItem`、`OutlineEntry`；路由 `POST /work-items/:workItemId/export`、`GET /studio/library` |
 | 1.10.0 | 2026-12-12 | 收件箱权限审批与处理结果（用户定）：`INBOX_KINDS` 加 `approval`、`ApprovalRequest`、`APPROVAL_DECISIONS`、`InboxItem.approval?` / `resolution?`；端口 `ObservedSession.pendingApproval?`、`ApprovalSignal.tool? / command?`、`SessionHost.decideApproval?`。审批只在用户点「允许一次 / 拒绝」时转给宿主，插件从不自动代答；宿主不支持时仍只给「打开会话」。规则见 `src/core/reconcile.ts`、`inbox-resolve.ts`、`approval-tracker.ts` |
+| 1.11.0 | 2026-12-12 | 评审结果事件（用户定）：`REVIEW_VERDICTS`、事件 `review.recorded`；工作室多出「评审」报告卡片。规则见 `src/core/orchestrator.ts`、`studio.ts` |
 
 面板连接状态显示「协议 x.y.z」（hello 里的 `protocolVersion`）；改版本号要同时更新 `e2e/shell.spec.ts` 与 shell 截图基线。

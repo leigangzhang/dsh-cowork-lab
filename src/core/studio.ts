@@ -37,6 +37,11 @@
  *    subtitle = `<状态名> · 取消 <cancelledTaskIds 数> 个任务 · 改动 <tasks 数> 个任务`，状态名 open 待审核、applied 已应用、
  *    rejected 已拒绝、stale 已失效；at = resolvedAt ?? createdAt；linked true；
  *    target：open → { kind: 'inbox', itemId: inboxItemId }，否则 { kind: 'plan', planId }；sessionId null；removable false。
+ *  - 报告（评审，1.11.0）：input.reviews（可选，projectReviews 的结果）每次评审一条，任务不在投影里的跳过。
+ *    entryId `report:review-<seq>`；subtype '评审'；title = `评审报告：<taskId> <任务标题>`；
+ *    subtitle = `reviewer 子代理 · 主题「<topicName>」· <结论>`（topicName 为 null 时省掉主题一段；引号与后面的间隔号之间不空格，照设计稿），结论 pass → 'pass'、
+ *    needs_revision → '退回'；at = 事件时间；linked = sessionId !== null；target { kind: 'plan', planId: task.planId }；
+ *    sessionId；removable false。
  *  - 资料：每个资料一条。category = role；entryId `<role>:<assetId>`；subtype：link → '链接'，upload → '上传'，export → '导出'（1.9.0），
  *    file → location 最后一个 '/' 之后的部分里最后一个 '.' 之后的扩展名转大写（没有扩展名为 '文件'）；title；
  *    refs = plans.tasks 里状态不是 cancelled、contract.inputs 有 ref === location 的任务 id（字符串升序）；
@@ -54,6 +59,10 @@ import type {
   DecisionId,
   DecisionRecord,
   DomainEvent,
+  IsoTime,
+  ReviewVerdict,
+  SessionId,
+  TaskId,
   NewDomainEvent,
   ProjectId,
   StudioAsset,
@@ -310,11 +319,35 @@ export function createStudioCommands(deps: StudioCommandDeps): StudioCommands {
   }
 }
 
+export interface ReviewReport {
+  readonly seq: number
+  readonly at: IsoTime
+  readonly taskId: TaskId
+  readonly verdict: ReviewVerdict
+  readonly topicName: string | null
+  readonly sessionId: SessionId | null
+}
+
+/** 从事件日志取出历次评审，按 seq 顺序。 */
+export function projectReviews(events: readonly DomainEvent[]): ReviewReport[] {
+  return events.flatMap((event) => event.type === 'review.recorded'
+    ? [{
+        seq: event.seq,
+        at: event.at,
+        taskId: event.payload.taskId,
+        verdict: event.payload.verdict,
+        topicName: event.payload.topicName,
+        sessionId: event.payload.sessionId,
+      }]
+    : [])
+}
+
 export function studioEntries(input: {
   readonly plans: Projection
   readonly workItems: WorkItemProjection
   readonly assets: StudioAssetProjection
   readonly decisions?: ReadonlyMap<DecisionId, DecisionRecord>
+  readonly reviews?: readonly ReviewReport[]
 }): StudioEntry[] {
   const entries: StudioEntry[] = []
   const decisions = input.decisions ?? new Map<DecisionId, DecisionRecord>()
@@ -367,6 +400,25 @@ export function studioEntries(input: {
         ? { kind: 'inbox', itemId: proposal.inboxItemId }
         : { kind: 'plan', planId: proposal.planId },
       sessionId: null,
+      removable: false,
+    })
+  }
+
+  for (const review of input.reviews ?? []) {
+    const task = input.plans.tasks.get(review.taskId)
+    if (task === undefined) continue
+    // 间隔号的空格照设计稿：主题名的引号后面紧跟间隔号。
+    const topic = review.topicName === null ? ' ' : ` · 主题「${review.topicName}」`
+    entries.push({
+      entryId: `report:review-${review.seq}`,
+      category: 'report',
+      subtype: '评审',
+      title: `评审报告：${task.taskId} ${task.title}`,
+      subtitle: `reviewer 子代理${topic}· ${review.verdict === 'pass' ? 'pass' : '退回'}`,
+      at: review.at,
+      linked: review.sessionId !== null,
+      target: { kind: 'plan', planId: task.planId },
+      sessionId: review.sessionId,
       removable: false,
     })
   }

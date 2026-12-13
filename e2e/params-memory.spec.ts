@@ -127,7 +127,8 @@ test('项目记忆：分类计数、规则按项目汇总与强制状态', async
   await expect(page.getByTestId('project-memory-policy-policy-1')).toContainText('不要改 docs/protocol.md')
   await expect(page.getByTestId('project-memory-policy-state-policy-1')).toHaveText('写在任务契约')
   await expect(page.getByTestId('project-memory-policy-meta-policy-1')).toContainText('r1 · 来自计划 v')
-  await expect(page.getByTestId('project-memory-policy-meta-policy-1')).toContainText('2026-12-05 09:16 UTC')
+  // 设计稿的规则行只显示来源；完整创建时间放在 title 里，仍可核对。
+  await expect(page.getByTestId('project-memory-policy-meta-policy-1')).toHaveAttribute('title', /2026-12-05 09:16 UTC/)
   await expect(page.getByTestId('project-memory-conventions')).toHaveText('还没有约定。')
   await expect(page.getByTestId('project-memory-section-plan-summary')).toContainText('计划结束时由插件写入')
 })
@@ -142,14 +143,18 @@ test('项目记忆：点分类滚动到对应区块', async ({ page }) => {
   await expect(page.getByTestId('project-memory-section-rules')).toBeInViewport()
 })
 
-test('项目记忆（?runparams=1）：policies r2、两条规则，r2 已强制并显示强制方式', async ({ page }) => {
+test('项目记忆（?runparams=1）：policies r2、两条规则 + 禁开时段，r2 已强制并显示强制方式', async ({ page }) => {
   await page.goto('/?hb=0&demo=live&runparams=1')
   await page.getByTestId('panel-tab-memory').click()
-  await expect(page.getByTestId('project-memory-count-rules')).toHaveText('2')
+  await expect(page.getByTestId('project-memory-count-rules')).toHaveText('3')
   await expect(page.getByTestId('project-memory-count-changes')).toHaveText('2')
   await expect(page.getByTestId('project-memory-policies-rev')).toHaveText('policies r2')
   await expect(page.getByTestId('project-memory-policy-state-r2')).toHaveText('已强制')
-  await expect(page.getByTestId('project-memory-policy-meta-r2')).toContainText('强制方式：subagentModel')
+  await expect(page.getByTestId('project-memory-policy-meta-r2')).toContainText('强制方式：子代理模型配置')
+  await expect(page.getByTestId('project-memory-runparam-rule-0')).toContainText('09:00–12:00 不开新会话')
+  // 设计稿这一行不显示时区；完整文案（含 UTC+8）留在 title 里，信息不丢。
+  await expect(page.getByTestId('project-memory-runparam-rule-0').locator('.cwl-mem-card-title'))
+    .toHaveAttribute('title', /（UTC\+8）$/)
   await expect(page.getByTestId('project-memory-run-params-0')).toContainText('主题会话模型')
   await expect(page.getByTestId('project-memory-run-params-1')).toContainText('项目默认')
 })

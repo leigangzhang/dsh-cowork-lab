@@ -59,7 +59,7 @@ const ACTION_LABEL: Readonly<Record<string, string>> = {
 const APPROVE_ACTIONS = ['approve', 'allow_once', 'apply_patch'] as const
 const RETURN_ACTIONS = ['revise', 'reject', 'reject_patch'] as const
 
-function firstLine(body: string): string {
+export function inboxFirstLine(body: string): string {
   return body.split('\n').map((s) => s.trim()).find((s) => s !== '') ?? ''
 }
 
@@ -81,7 +81,7 @@ export function sortInbox(items: readonly InboxItem[]): InboxItem[] {
 const NOTE_ACTIONS = new Set(['answer', 'revise'])
 
 /** 「刚刚 / N 分钟 / N 小时 / N 天」；设计稿不带「前」。 */
-function relativeTime(at: IsoTime, now: IsoTime): string {
+export function relativeTime(at: IsoTime, now: IsoTime): string {
   const minutes = Math.max(0, Math.floor((Date.parse(now) - Date.parse(at)) / 60_000))
   if (minutes < 1) return '刚刚'
   if (minutes < 60) return `${minutes} 分钟`
@@ -90,12 +90,12 @@ function relativeTime(at: IsoTime, now: IsoTime): string {
   return `${Math.floor(hours / 24)} 天`
 }
 
-function actionLabel(item: InboxItem, resolution: InboxResolution): string {
+export function actionLabel(item: InboxItem, resolution: InboxResolution): string {
   const action = item.actions.find((candidate) => candidate.actionId === resolution.actionId)
   return action?.label ?? ACTION_LABEL[resolution.actionId] ?? resolution.actionId
 }
 
-function resolveErrorText(error: unknown): string {
+export function resolveErrorText(error: unknown): string {
   if (error instanceof InboxResolveError) {
     if (error.code === 'approval_gone') return '审批请求已不在挂起中，请打开会话重新发起。'
     return error.message
@@ -305,7 +305,7 @@ export function Inbox({ items, onResolve, onOpenSession, onSelectTask, now, noti
             const done = showDone(item)
             const isDone = done !== undefined || item.resolvedAt !== null
             const wantsNote = !isDone && item.actions.some((action) => NOTE_ACTIONS.has(action.actionId))
-            const preview = firstLine(item.body)
+            const preview = inboxFirstLine(item.body)
             return (
               <li
                 key={item.itemId}

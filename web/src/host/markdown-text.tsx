@@ -137,11 +137,44 @@ function element(tag: string, attrs: ElementAttrs, children: readonly ReactNode[
   return createElement(tag, attrs, ...children)
 }
 
+export interface MarkdownHighlight {
+  readonly text: string
+  readonly className: string
+  readonly replacement?: string
+  readonly replacementClassName?: string
+}
+
+function renderHighlightedText(
+  content: string,
+  key: string,
+  highlights: readonly MarkdownHighlight[],
+): ReactNode {
+  if (highlights.length === 0 || content === '') return content
+  for (let i = 0; i < highlights.length; i++) {
+    const hl = highlights[i]
+    if (hl === undefined || hl.text === '') continue
+    const at = content.indexOf(hl.text)
+    if (at < 0) continue
+    const before = content.slice(0, at)
+    const after = content.slice(at + hl.text.length)
+    const rest = highlights.filter((_, idx) => idx !== i)
+    const parts: ReactNode[] = []
+    if (before !== '') parts.push(renderHighlightedText(before, `${key}-b`, rest))
+    parts.push(createElement('span', { key: `${key}-m`, className: hl.className }, hl.text))
+    if (hl.replacement !== undefined && hl.replacement !== '') {
+      parts.push(createElement('span', { key: `${key}-r`, className: hl.replacementClassName }, hl.replacement))
+    }
+    if (after !== '') parts.push(renderHighlightedText(after, `${key}-a`, rest))
+    return createElement('span', { key }, ...parts)
+  }
+  return content
+}
+
 /** 没有子 token 的元素：文本、行内代码、换行、代码块、分割线、图片（原型只显示替代文字）。 */
-function leafOf(token: Token, key: string): ReactNode {
+function leafOf(token: Token, key: string, highlights: readonly MarkdownHighlight[]): ReactNode {
   switch (token.type) {
     case 'text':
-      return token.content
+      return renderHighlightedText(token.content, key, highlights)
     case 'code_inline':
       return createElement('code', { key }, token.content)
     case 'softbreak':
@@ -183,6 +216,36 @@ interface Frame {
   readonly children: ReactNode[]
 }
 
+const TASK_PREFIX = /^\[([ xX])\]\s+/
+
+function extractTaskItem(children: readonly ReactNode[]): { readonly checked: boolean; readonly rest: readonly ReactNode[] } | null {
+  if (children.length === 0) return null
+  const first = children[0]
+  if (typeof first === 'string') {
+    const match = TASK_PREFIX.exec(first)
+    if (match === null) return null
+    return {
+      checked: match[1] !== ' ',
+      rest: [first.slice(match[0].length), ...children.slice(1)],
+    }
+  }
+  if (first !== null && typeof first === 'object' && 'type' in first && (first as ReactElement).type === 'p') {
+    const pEl = first as ReactElement<{ readonly children?: ReactNode }>
+    const pChildren = Array.isArray(pEl.props.children)
+      ? (pEl.props.children as readonly ReactNode[])
+      : pEl.props.children === undefined ? [] : [pEl.props.children]
+    const head = pChildren[0]
+    if (typeof head !== 'string') return null
+    const match = TASK_PREFIX.exec(head)
+    if (match === null) return null
+    return {
+      checked: match[1] !== ' ',
+      rest: [head.slice(match[0].length), ...pChildren.slice(1), ...children.slice(1)],
+    }
+  }
+  return null
+}
+
 /**
  * 把 token 流折成 React 元素。nesting 为 1 / -1 的 token 用栈配对，
  * 因此列表、引用、表格（thead/tr/th/td）都不用为每种嵌套写一遍递归。
@@ -200,7 +263,12 @@ function artifactPreview(): ReactElement {
   )
 }
 
-function renderTokens(tokens: readonly Token[], prefix: string, onOpenPath?: (path: string) => void): ReactNode[] {
+function renderTokens(
+  tokens: readonly Token[],
+  prefix: string,
+  highlights: readonly MarkdownHighlight[],
+  onOpenPath?: (path: string) => void,
+): ReactNode[] {
   const root: ReactNode[] = []
   const stack: Frame[] = []
   const append = (node: ReactNode): void => {
@@ -211,7 +279,7 @@ function renderTokens(tokens: readonly Token[], prefix: string, onOpenPath?: (pa
 
   tokens.forEach((token, index) => {
     if (token.type === 'inline') {
-      for (const child of renderTokens(token.children ?? [], `${prefix}-${index}`, onOpenPath)) append(child)
+      for (const child of renderTokens(token.children ?? [], `${prefix}-${index}`, highlights, onOpenPath)) append(child)
       return
     }
     if (token.nesting === 1) {
@@ -221,15 +289,42 @@ function renderTokens(tokens: readonly Token[], prefix: string, onOpenPath?: (pa
     if (token.nesting === -1) {
       const frame = stack.pop()
       if (frame === undefined) return
+      const tag = tagOf(frame.token)
+      const attrs = { key: `${prefix}-${frame.index}`, ...attrsOf(frame.token, onOpenPath) }
+      if (tag === 'li') {
+        const task = extractTaskItem(frame.children)
+        if (task !== null) {
+          const check = createElement('input', {
+            key: 'check',
+            type: 'checkbox',
+            checked: task.checked,
+            readOnly: true,
+            className: 'cwl-md-check',
+            tabIndex: -1,
+          })
+          const text = createElement(
+            'span',
+            { key: 'text', className: task.checked ? 'cwl-md-check-done' : undefined },
+            ...task.rest,
+          )
+          const label = createElement('label', { key: 'label', className: 'cwl-md-task' }, check, text)
+          append(element('li', { ...attrs, className: 'cwl-md-task-item' }, [label]))
+          return
+        }
+      }
+      if (tag === 'ul' && frame.children.some((child) => (
+        child !== null && typeof child === 'object' && 'props' in child
+        && (child as ReactElement<{ readonly className?: string }>).props.className === 'cwl-md-task-item'
+      ))) {
+        append(element('ul', { ...attrs, className: 'cwl-md-task-list' }, frame.children))
+        return
+      }
       const href = frame.token.type === 'link_open' ? safeHref(attrText(frame.token, 'href')) : null
       const children = href !== null && ARTIFACT_HREF.test(href) ? [artifactPreview(), ...frame.children] : frame.children
-      append(element(tagOf(frame.token), {
-        key: `${prefix}-${frame.index}`,
-        ...attrsOf(frame.token, onOpenPath),
-      }, children))
+      append(element(tag, attrs, children))
       return
     }
-    const node = leafOf(token, `${prefix}-${index}`)
+    const node = leafOf(token, `${prefix}-${index}`, highlights)
     if (node !== null) append(node)
   })
 
@@ -239,12 +334,15 @@ function renderTokens(tokens: readonly Token[], prefix: string, onOpenPath?: (pa
 export interface MarkdownTextProps {
   readonly text: string
   readonly className?: string
+  readonly highlights?: readonly MarkdownHighlight[]
   /** 图稿链接的宿主打开方式；不给时按普通链接跳转。 */
   readonly onOpenPath?: (path: string) => void
 }
 
+const NO_HIGHLIGHTS: readonly MarkdownHighlight[] = []
+
 /** 阅读态正文；块级元素带源码行范围，批注层用 [data-source-line-start] 定位。 */
-export function MarkdownText({ text, className, onOpenPath }: MarkdownTextProps): ReactElement {
-  const nodes = useMemo(() => renderTokens(MARKDOWN.parse(text, {}), 'md', onOpenPath), [text, onOpenPath])
+export function MarkdownText({ text, className, highlights = NO_HIGHLIGHTS, onOpenPath }: MarkdownTextProps): ReactElement {
+  const nodes = useMemo(() => renderTokens(MARKDOWN.parse(text, {}), 'md', highlights, onOpenPath), [text, highlights, onOpenPath])
   return <div className={className === undefined ? 'cwl-md' : `cwl-md ${className}`}>{nodes}</div>
 }
