@@ -164,9 +164,14 @@ export interface MergeHost {
   acquire(taskId: TaskId): Promise<boolean>
   /** 放锁；不是持有者时什么也不做。 */
   release(taskId: TaskId): Promise<void>
-  /** 在锁内把 head 合进主干。冲突时不落盘，回冲突路径。 */
+  /**
+   * 在锁内把 head 合进主干（main）。冲突时不落盘，回冲突路径。仓库状态不满足合并前提（当前不在 main、
+   * 工作区不干净、分支 HEAD 已不是 head、宿主合并门禁未通过）时不合并，回 refused 与给人看的原因。
+   */
   merge(input: { readonly taskId: TaskId; readonly head: string }): Promise<
-    { readonly ok: true; readonly commit: string } | { readonly ok: false; readonly conflicts: readonly RepoPath[] }
+    | { readonly ok: true; readonly commit: string }
+    | { readonly ok: false; readonly conflicts: readonly RepoPath[] }
+    | { readonly ok: false; readonly refused: string }
   >
 }
 

@@ -216,10 +216,11 @@ export function createMemoryPorts(start?: IsoTime): MemoryPorts {
   }
 }
 
-/** 合并端口的内存模拟（P7）：项目级锁；conflicts 里登记的 head 合并时报冲突，其余成功，提交号 merge-1、merge-2…。 */
+/** 合并端口的内存模拟（P7）：项目级锁；conflicts 里登记的 head 合并时报冲突，refusals 里登记的回拒绝原因，其余成功，提交号 merge-1、merge-2…。 */
 export class MemoryMergeHost implements MergeHost {
   holder: TaskId | null = null
   readonly conflicts = new Map<string, readonly RepoPath[]>()
+  readonly refusals = new Map<string, string>()
   readonly merged: Array<{ readonly taskId: TaskId; readonly head: string; readonly commit: string }> = []
 
   async acquire(taskId: TaskId): Promise<boolean> {
@@ -233,11 +234,15 @@ export class MemoryMergeHost implements MergeHost {
   }
 
   async merge(input: { readonly taskId: TaskId; readonly head: string }): Promise<
-    { readonly ok: true; readonly commit: string } | { readonly ok: false; readonly conflicts: readonly RepoPath[] }
+    | { readonly ok: true; readonly commit: string }
+    | { readonly ok: false; readonly conflicts: readonly RepoPath[] }
+    | { readonly ok: false; readonly refused: string }
   > {
     if (this.holder !== input.taskId) throw new Error(`合并前要先拿锁：${input.taskId}`)
     const conflicts = this.conflicts.get(input.head)
     if (conflicts !== undefined) return { ok: false, conflicts }
+    const refused = this.refusals.get(input.head)
+    if (refused !== undefined) return { ok: false, refused }
     const commit = `merge-${this.merged.length + 1}`
     this.merged.push({ taskId: input.taskId, head: input.head, commit })
     return { ok: true, commit }
