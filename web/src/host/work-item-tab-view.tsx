@@ -10,7 +10,7 @@ import { WorkItemTab } from '../panel/work-item-tab.tsx'
 import { workItemActions } from '../panel/work-item-actions.ts'
 import { useWorkItemSummaries } from '../panel/work-item-list.tsx'
 import { EmptyState } from '../shared/ui/empty-state.tsx'
-import { openWorkItem, sidebarRightTabs, type SimulatedEventStream } from './host-sim.ts'
+import { openCoworkPanel, openWorkItem, type SimulatedEventStream } from './host-sim.ts'
 
 export interface WorkItemTabHostProps {
   readonly live: LiveCore
@@ -41,16 +41,21 @@ export function WorkItemTabHost({ live, stream, workItemId }: WorkItemTabHostPro
   const taskId = state.view.item.taskId
   const task = taskId === null ? null : panel.projection.tasks.get(taskId) ?? null
   const feature = task === null ? null : panel.projection.features.get(task.featureId) ?? null
-  const topicId = feature?.topicId ?? null
-  const topicTitle = topicId === null ? null : panel.runtime?.topics.find((topic) => topic.topicId === topicId)?.title ?? null
+  const topic = feature?.topicId === null || feature?.topicId === undefined
+    ? null
+    : panel.runtime?.topics.find((candidate) => candidate.topicId === feature.topicId) ?? null
+  const topicName = topic?.title ?? null
+  const topicActive = topic !== null && task !== null && task.status !== 'done' && task.status !== 'cancelled'
   return (
     <WorkItemTab
       view={state.view}
       actions={actions}
       task={task === null ? null : { taskId: task.taskId, title: task.title }}
-      topicTitle={topicTitle}
+      topicName={topicName}
+      topicActive={topicActive}
+      topicTitle={topicName}
+      onBack={() => openCoworkPanel('work-items')}
       utcOffsetMinutes={DEFAULT_RUN_PARAMS.utcOffsetMinutes}
-      onBack={() => sidebarRightTabs.activate('cowork')}
       onOpenPath={openPath}
     />
   )
