@@ -168,3 +168,20 @@ test('planTimeline：releasedAt 为 null 时 assignment 窗口右端开放，审
     [`${at(10)}|awaiting_approval|null`, `${at(10)}|idle_unreported|null`],
   )
 })
+
+test('planTimeline：桶长非正数或非有限时用默认值，不会死循环', { timeout: 5_000 }, () => {
+  seq = 0
+  for (const bucketMinutes of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const result = planTimeline({
+      now: at(60),
+      plan: plan(),
+      features: [feature('F1', { topicId: 'tA' })],
+      tasks: [task('T1', 'F1')],
+      assignments: [],
+      events: [],
+      window: { from: at(0), to: at(10), bucketMinutes },
+    })
+    assert.equal(result.tokenBucketMinutes, 5)
+    assert.deepEqual(result.tokenBuckets.map((bucket) => bucket.from), [at(0), at(5)])
+  }
+})

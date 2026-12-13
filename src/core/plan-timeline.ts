@@ -25,7 +25,7 @@
  *    assignment.progress 收尾（to = 事件 at）。窗口结束处理同上。
  *  - spans 排序：from 升序，再 taskId 升序，再 TIMELINE_SPAN_KINDS 顺序。
  *  - rotations：assignment.dispatched 里 route = rotate、assignmentId 属于本计划的 → { at: 事件 at, taskId, topicId, sessionId }，按 seq。
- *  - token 桶：bucketMinutes = window.bucketMinutes ?? 5；to = window.to ?? now；from = window.from ?? 本计划 assignments 最早的
+ *  - token 桶：bucketMinutes = window.bucketMinutes ?? 5，非正数或非有限值也用 5（它来自路由查询参数）；to = window.to ?? now；from = window.from ?? 本计划 assignments 最早的
  *    dispatchedAt，没有则 now − 60 分钟。桶 k 覆盖 [from + k·b, from + (k+1)·b)，k 从 0 起直到桶起点 ≥ to（to ≤ from 时没有桶）。
  *    每个 assignment 的读数序列：assignment.dispatched 的 sessionTokens（非 null 时）、之后每条 assignment.progress 的
  *    sessionTokens（非 null 时），按 seq。相邻两次读数的增量 max(0, 后 − 前) 记到后一次读数事件的 at 所在的桶；
@@ -419,7 +419,8 @@ function buildTokenTimeline(
   window: TimelineWindow | undefined,
   now: IsoTime,
 ): TokenTimeline {
-  const bucketMinutes = window?.bucketMinutes ?? DEFAULT_TOKEN_BUCKET_MINUTES
+  const requested = window?.bucketMinutes ?? DEFAULT_TOKEN_BUCKET_MINUTES
+  const bucketMinutes = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_TOKEN_BUCKET_MINUTES
   const bucketMilliseconds = bucketMinutes * MILLISECONDS_PER_MINUTE
   const to = window?.to ?? now
   const from = window?.from ?? firstDispatchedAt(context.assignments) ?? defaultTimelineStart(now)
