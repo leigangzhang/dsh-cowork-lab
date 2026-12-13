@@ -697,7 +697,8 @@ export function DiagramView({
     const host = svgHostRef.current
     if (host === null) return undefined
     const measure = (): void => {
-      const origin = host.getBoundingClientRect()
+      // 批注点定位在画布里，原点要取画布：host 自己带缩放和平移，拿它当原点点会偏掉。
+      const origin = (host.parentElement ?? host).getBoundingClientRect()
       const next = new Map<string, { left: number; top: number }>()
       for (const elementId of threadsByElement.keys()) {
         let left = Number.POSITIVE_INFINITY

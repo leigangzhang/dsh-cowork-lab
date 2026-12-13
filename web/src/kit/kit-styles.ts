@@ -490,6 +490,20 @@ button.cwl-card:hover { background: var(--cwk-surfaceMuted); }
   .cwl-plan-quad:not([data-overview="true"]) .cwl-plan-head-extra > * { justify-content: flex-start; flex-wrap: wrap; }
 }
 
+/* 列表和甘特的头部工具不多，总览宽度下也和标题排在同一行（DAG 的工具保留第二行）。 */
+.cwl-plan-quad[data-overview="true"]:not([data-view="dag"]) .cwl-plan-head { flex-wrap: nowrap; gap: 8px; }
+.cwl-plan-quad[data-overview="true"]:not([data-view="dag"]) .cwl-plan-planner { display: none; }
+.cwl-plan-quad[data-overview="true"]:not([data-view="dag"]) .cwl-plan-title { flex: none; }
+.cwl-plan-quad[data-overview="true"]:not([data-view="dag"]) .cwl-plan-seg { margin-left: 0; }
+.cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra {
+  display: flex; flex: 1 1 auto; min-width: 0; align-items: center; justify-content: flex-end; gap: 8px;
+}
+.cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra > .cwl-gantt-eta,
+.cwl-plan-quad:not([data-view="dag"]) .cwl-plan-head-extra > .cwl-gantt-controls { flex: 0 0 auto; margin-left: 0; }
+@container (max-width: 700px) {
+  .cwl-plan-quad .cwl-gantt-eta-label { display: none; }
+}
+
 /* 左下：运行观测区（四卡 + 按 Feature 时间线 + 指标明细） */
 .cwl-obs-section { display: flex; flex-direction: column; gap: 14px; }
 .cwl-obs-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }

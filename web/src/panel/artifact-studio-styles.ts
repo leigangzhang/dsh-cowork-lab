@@ -326,6 +326,14 @@ export const ARTIFACT_STUDIO_CSS = `
 .cwl-studio-filterbar { flex-wrap: wrap; row-gap: 8px; }
 .cwl-studio-filterbar .cwl-studio-search { margin-left: auto; }
 
+/* 窄栏：每一行都左右对齐到边，类别单行左右滑动，搜索框占满一行。 */
+@container (max-width: 560px) {
+  .cwl-studio-tools { width: 100%; margin-left: 0; justify-content: space-between; flex-wrap: nowrap; }
+  .cwl-studio-chips { flex: 1 0 100%; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+  .cwl-studio-chips > * { flex: none; }
+  .cwl-studio-filterbar .cwl-studio-search { flex: 1 0 100%; width: 100%; margin-left: 0; }
+}
+
 /* 添加资料弹窗（版式参照 Office 插入本地文件）。 */
 .cwl-add-dialog {
   border: 0; padding: 0; width: min(620px, 92vw); border-radius: var(--cwk-radius-lg);
